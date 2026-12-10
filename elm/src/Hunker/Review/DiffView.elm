@@ -8,14 +8,14 @@ module Hunker.Review.DiffView exposing
     , closeOptions
     , fileFailed
     , fileFullFile
-    , fileIsCollapsed
-    , fileIsHunkCollapsed
     , fileIsReviewed
     , fileIsSourceFoldCollapsed
     , fileLoaded
     , fileState
+    , fileVisibility
     , filter
     , filterText
+    , hunkVisibility
     , init
     , isFolderCollapsed
     , matches
@@ -24,10 +24,10 @@ module Hunker.Review.DiffView exposing
     , revealFile
     , searchMode
     , selectSearchMode
-    , toggleFile
+    , setFileVisibility
+    , setHunkVisibility
     , toggleFolder
     , toggleFullFile
-    , toggleHunk
     , toggleOptions
     , toggleReviewed
     , toggleSourceFold
@@ -36,6 +36,7 @@ module Hunker.Review.DiffView exposing
 import Dict exposing (Dict)
 import Hunker.ApiError exposing (ApiError)
 import Hunker.Domain.Review exposing (FullFile)
+import Hunker.Domain.Settings exposing (Visibility(..))
 import Hunker.PreparedDiff exposing (PreparedFile)
 import Hunker.Remote exposing (Remote(..))
 import Hunker.Review.Session as Session
@@ -54,13 +55,21 @@ type alias Details =
     , searchMode : SearchMode
     , filter : Filter
     , collapsedFolders : Set String
-    , options : Disclosure
+    , options : OptionsMenu
     }
 
 
-type Disclosure
-    = Open
-    | Closed
+type OptionsMenu
+    = MenuOpen
+    | MenuClosed
+
+
+{-| A file panel follows its role's default until the user opens or closes
+it; then their choice sticks.
+-}
+type Override
+    = Automatic
+    | Forced Visibility
 
 
 {-| Per-file UI state. Files without an entry use `emptyFileState`, one
@@ -69,8 +78,8 @@ shared value, so their lazily rendered panels keep a stable identity.
 type FileState
     = FileState
         { fullFile : Remote FullFileRequest ApiError FullFile
-        , collapsed : Bool
-        , collapsedHunks : Set String
+        , override : Override
+        , hunks : Dict String Visibility
         , reviewed : Bool
         , collapsedSourceFolds : Set String
         }
@@ -103,7 +112,7 @@ init session =
         , searchMode = Literal
         , filter = NoFilter
         , collapsedFolders = Set.empty
-        , options = Closed
+        , options = MenuClosed
         }
 
 
@@ -111,8 +120,8 @@ emptyFileState : FileState
 emptyFileState =
     FileState
         { fullFile = NotAsked
-        , collapsed = False
-        , collapsedHunks = Set.empty
+        , override = Automatic
+        , hunks = Dict.empty
         , reviewed = False
         , collapsedSourceFolds = Set.empty
         }
@@ -182,7 +191,7 @@ matches compiled file =
 
 optionsOpen : Model -> Bool
 optionsOpen (Model details) =
-    details.options == Open
+    details.options == MenuOpen
 
 
 toggleOptions : Model -> Model
@@ -191,17 +200,17 @@ toggleOptions (Model details) =
         { details
             | options =
                 case details.options of
-                    Open ->
-                        Closed
+                    MenuOpen ->
+                        MenuClosed
 
-                    Closed ->
-                        Open
+                    MenuClosed ->
+                        MenuOpen
         }
 
 
 closeOptions : Model -> Model
 closeOptions (Model details) =
-    Model { details | options = Closed }
+    Model { details | options = MenuClosed }
 
 
 fileFullFile : FileState -> Remote FullFileRequest ApiError FullFile
@@ -284,32 +293,44 @@ isFolderCollapsed path (Model details) =
     Set.member path details.collapsedFolders
 
 
-toggleFile : String -> Model -> Model
-toggleFile path =
-    updateFile path (\(FileState state) -> FileState { state | collapsed = not state.collapsed })
+{-| Opens or closes a file panel. The choice overrides the role default for
+the rest of the review.
+-}
+setFileVisibility : String -> Visibility -> Model -> Model
+setFileVisibility path visibility =
+    updateFile path (\(FileState state) -> FileState { state | override = Forced visibility })
 
 
-fileIsCollapsed : FileState -> Bool
-fileIsCollapsed (FileState state) =
-    state.collapsed
+{-| The panel's visibility, given its role default.
+-}
+fileVisibility : Visibility -> FileState -> Visibility
+fileVisibility default (FileState state) =
+    case state.override of
+        Automatic ->
+            default
+
+        Forced visibility ->
+            visibility
 
 
 revealFile : String -> Model -> Model
 revealFile path =
-    updateFile path (\(FileState state) -> FileState { state | collapsed = False })
+    setFileVisibility path Expanded
 
 
-toggleHunk : String -> String -> Model -> Model
-toggleHunk path hunkId =
-    updateFile path (\(FileState state) -> FileState { state | collapsedHunks = toggleSet hunkId state.collapsedHunks })
+setHunkVisibility : String -> String -> Visibility -> Model -> Model
+setHunkVisibility path hunkId visibility =
+    updateFile path (\(FileState state) -> FileState { state | hunks = Dict.insert hunkId visibility state.hunks })
 
 
-fileIsHunkCollapsed : String -> FileState -> Bool
-fileIsHunkCollapsed hunkId (FileState state) =
-    Set.member hunkId state.collapsedHunks
+{-| A hunk's visibility, given whether the server found it foldable.
+-}
+hunkVisibility : Visibility -> String -> FileState -> Visibility
+hunkVisibility default hunkId (FileState state) =
+    Dict.get hunkId state.hunks |> Maybe.withDefault default
 
 
-{-| Marking a file reviewed also collapses it.
+{-| Marking a file reviewed also collapses it; unmarking opens it again.
 -}
 toggleReviewed : String -> Model -> Model
 toggleReviewed path =
@@ -318,7 +339,14 @@ toggleReviewed path =
             FileState
                 { state
                     | reviewed = not state.reviewed
-                    , collapsed = not state.reviewed
+                    , override =
+                        Forced
+                            (if state.reviewed then
+                                Expanded
+
+                             else
+                                Collapsed
+                            )
                 }
         )
 

@@ -1030,6 +1030,66 @@
     @apply truncate text-xs leading-5;
   }
 
+  .hunk-note {
+    @apply ml-auto shrink-0 truncate rounded-full border border-[#cabee7] bg-white/70 px-2 py-0.5 font-mono text-[9px];
+  }
+
+  .diff-file-header .file-delta {
+    @apply ml-0 shrink-0 text-[10px];
+  }
+
+  .role-badge {
+    @apply shrink-0 rounded-full border border-line bg-slate-100 px-2 py-0.5 text-[9px] font-bold tracking-wide text-slate-600 uppercase;
+  }
+
+  .role-test,
+  .role-fixture,
+  .role-snapshot {
+    @apply border-sky-200 bg-sky-50 text-sky-800;
+  }
+
+  .role-config {
+    @apply border-amber-200 bg-amber-50 text-amber-800;
+  }
+
+  .role-lockfile,
+  .role-generated,
+  .role-vendored {
+    @apply border-slate-200 bg-slate-100 text-slate-500;
+  }
+
+  .dependency-summary {
+    @apply flex flex-wrap items-center gap-2 border-b border-line bg-slate-50 px-4 py-2 text-xs;
+  }
+
+  .dependency-empty {
+    @apply text-muted;
+  }
+
+  .dependency-chips {
+    @apply flex min-w-0 flex-wrap gap-1;
+  }
+
+  .dependency-chip {
+    @apply rounded-full border border-line bg-white px-2 py-1 font-mono text-[9px] break-all;
+  }
+
+  .dependency-chip.is-added {
+    @apply text-emerald-700;
+  }
+
+  .dependency-chip.is-deleted {
+    @apply text-red-700;
+  }
+
+  .file-group + .file-group {
+    @apply mt-2 border-t border-line pt-2;
+  }
+
+  .file-group-header {
+    @apply flex items-center gap-2 px-2 py-1 text-[9px] font-extrabold tracking-wider text-muted uppercase;
+  }
+
   .diff-line-chunk {
     content-visibility: auto;
   }

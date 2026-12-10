@@ -3,9 +3,11 @@ module DomainTest exposing (suite)
 import Dict
 import Expect
 import Hunker.Diff as Diff exposing (DiffLine(..), Kind(..))
+import Hunker.Domain.FileRole as FileRole
 import Hunker.Domain.Git as Git
 import Hunker.Domain.Repository as Repository exposing (PullRequestState(..), SearchMode(..))
 import Hunker.Domain.Review as Review exposing (MovedBlock)
+import Hunker.Domain.Settings as Settings
 import Hunker.Domain.Source as Source
 import Hunker.FileTree as FileTree exposing (Tree(..))
 import Hunker.Generated.ContractFixtures as ContractFixtures
@@ -13,6 +15,7 @@ import Hunker.Review.View.DiffPanel as DiffPanel
 import Hunker.Route as Route exposing (PullView(..), RepositoryView(..), Route(..), Search(..))
 import Hunker.SemanticMove as SemanticMove exposing (Endpoint(..))
 import Json.Decode as Decode
+import Json.Encode as Encode
 import Set
 import Test exposing (Test, describe, test)
 import Time
@@ -322,6 +325,57 @@ suite =
 
                                         _ ->
                                             Expect.fail "Expected a completed word diff"
+                                , \_ ->
+                                    case Dict.get "src/main.rs" snapshot.files |> Maybe.map .hunks of
+                                        Just (Review.FeatureComplete notes) ->
+                                            Expect.equal
+                                                [ ( 1, Review.ImportHunk { added = 2, removed = 1 } )
+                                                , ( 20, Review.TestHunk )
+                                                , ( 40, Review.MovedHunk "src/a.rs" )
+                                                ]
+                                                (List.map (\note -> ( note.oldStart, note.kind )) notes)
+
+                                        _ ->
+                                            Expect.fail "Expected completed hunk notes"
+                                , \_ ->
+                                    case Dict.get "Cargo.lock" snapshot.files |> Maybe.map .dependencies of
+                                        Just (Review.FeatureComplete changes) ->
+                                            Expect.equal
+                                                [ Review.DependencyUpdated "serde" { from = [ "1.0.200" ], to = [ "1.0.210" ] }
+                                                , Review.DependencyAdded "tokio-util" [ "0.7.0" ]
+                                                , Review.DependencyRemoved "old" [ "0.1.0" ]
+                                                ]
+                                                changes
+
+                                        _ ->
+                                            Expect.fail "Expected completed dependency changes"
+                                ]
+                                ()
+            , test "decodes file roles on review files" <|
+                \() ->
+                    expectDecodes Review.reviewDecoder ContractFixtures.reviewDocument <|
+                        \document -> Expect.equal [ FileRole.Source, FileRole.Test ] (List.map .role document.files)
+            , test "decodes default collapsed roles and edits them in table order" <|
+                \() ->
+                    expectDecodes Settings.documentDecoder ContractFixtures.settingsDocument <|
+                        \document ->
+                            let
+                                settings =
+                                    document.settings
+
+                                docsCollapsed =
+                                    Settings.apply (Settings.SetRoleVisibility FileRole.Docs Settings.Collapsed) settings
+
+                                testsExpanded =
+                                    Settings.apply (Settings.SetRoleVisibility FileRole.Test Settings.Expanded) docsCollapsed
+                            in
+                            Expect.all
+                                [ \_ -> Expect.equal [ FileRole.Test, FileRole.Fixture, FileRole.Snapshot, FileRole.Lockfile, FileRole.Generated, FileRole.Vendored ] settings.collapsedRoles
+                                , \_ -> Expect.equal Settings.Expanded (Settings.roleVisibility settings FileRole.Source)
+                                , \_ -> Expect.equal [ FileRole.Fixture, FileRole.Snapshot, FileRole.Lockfile, FileRole.Generated, FileRole.Vendored, FileRole.Docs ] testsExpanded.collapsedRoles
+                                , \_ ->
+                                    expectDecodes Settings.decoder (Encode.encode 0 (Settings.encode testsExpanded)) <|
+                                        \roundTrip -> Expect.equal testsExpanded roundTrip
                                 ]
                                 ()
             ]

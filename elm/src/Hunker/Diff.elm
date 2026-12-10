@@ -6,6 +6,7 @@ module Hunker.Diff exposing
     , SideLine
     , SplitRow
     , fullFileRows
+    , hunkId
     , lastAnchor
     , lineAnchor
     , lineKind
@@ -191,7 +192,7 @@ patchLines patch =
 
 finish : Builder -> Hunk
 finish builder =
-    { id = String.fromInt builder.header.oldStart ++ "-" ++ String.fromInt builder.header.newStart
+    { id = hunkId builder.header.oldStart builder.header.newStart
     , header = builder.raw
     , oldStart = builder.header.oldStart
     , oldCount = builder.header.oldCount
@@ -199,6 +200,14 @@ finish builder =
     , newCount = builder.header.newCount
     , lines = List.reverse builder.lines
     }
+
+
+{-| A hunk's identity within its file: the starts of its header ranges, which
+the server also uses to annotate hunks.
+-}
+hunkId : Int -> Int -> String
+hunkId oldStart newStart =
+    String.fromInt oldStart ++ "-" ++ String.fromInt newStart
 
 
 appendLine : String -> Builder -> Builder

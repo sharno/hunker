@@ -8,13 +8,15 @@ module Hunker.Review.FileIndex exposing
     , files
     , fromChanges
     , get
+    , hunkNote
     , moveAt
     , prepared
     , withAnalysis
     )
 
 import Dict exposing (Dict)
-import Hunker.Domain.Review exposing (AnalysisFeature(..), AnalysisFile, AnalysisSnapshot, FileChange, MovedBlock)
+import Hunker.Diff as Diff
+import Hunker.Domain.Review exposing (AnalysisFeature(..), AnalysisFile, AnalysisSnapshot, FileChange, HunkNote, MovedBlock)
 import Hunker.PreparedDiff as PreparedDiff exposing (PreparedFile)
 import Hunker.Review.MoveIndex as MoveIndex exposing (FileMoves)
 import Hunker.SemanticMove exposing (Endpoint)
@@ -38,6 +40,7 @@ type File
         { prepared : PreparedFile
         , analysis : Maybe AnalysisFile
         , moves : FileMoves
+        , hunkNotes : Dict String HunkNote
         }
 
 
@@ -50,6 +53,7 @@ fromChanges orderedChanges =
                     { prepared = PreparedDiff.prepare fileChange
                     , analysis = Nothing
                     , moves = MoveIndex.emptyFile
+                    , hunkNotes = Dict.empty
                     }
             )
             orderedChanges
@@ -106,6 +110,13 @@ moveAt endpoint line (File file) =
     MoveIndex.get endpoint line file.moves
 
 
+{-| Why the server marked a hunk foldable, if it did.
+-}
+hunkNote : String -> File -> Maybe HunkNote
+hunkNote hunkId (File file) =
+    Dict.get hunkId file.hunkNotes
+
+
 clearAnalysis : FileIndex -> FileIndex
 clearAnalysis =
     mapFiles
@@ -115,6 +126,7 @@ clearAnalysis =
                     | prepared = PreparedDiff.clearWordRanges file.prepared
                     , analysis = Nothing
                     , moves = MoveIndex.emptyFile
+                    , hunkNotes = Dict.empty
                 }
         )
 
@@ -151,5 +163,18 @@ withAnalysis snapshot =
                                 file.prepared
                     , analysis = analyzed
                     , moves = MoveIndex.file path moves
+                    , hunkNotes =
+                        case Maybe.map .hunks analyzed of
+                            Just (FeatureComplete notes) ->
+                                Dict.fromList (List.map (\note -> ( Diff.hunkId note.oldStart note.newStart, note )) notes)
+
+                            Just FeatureDisabled ->
+                                Dict.empty
+
+                            Just (FeatureSkipped _) ->
+                                Dict.empty
+
+                            Nothing ->
+                                Dict.empty
                 }
         )

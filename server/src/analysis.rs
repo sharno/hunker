@@ -11,6 +11,9 @@ use crate::{
     character_diff::{self, WordChanges},
     diff,
     error::{AppError, AppResult},
+    file_role::FileRole,
+    hunks::HunkNote,
+    lockfile::{self, DependencyChange},
     revision::{Backing, FilePairs, RevisionKey, RevisionSnapshot},
     semantic::{MovedBlock, SemanticResult},
     source_presentation::FilePresentation,
@@ -71,6 +74,8 @@ pub struct FileAnalysis {
     pub semantic: AnalysisFeature<SemanticResult>,
     pub syntax: AnalysisFeature<FilePresentation>,
     pub word_diff: AnalysisFeature<WordChanges>,
+    pub hunks: AnalysisFeature<Vec<HunkNote>>,
+    pub dependencies: AnalysisFeature<Vec<DependencyChange>>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -130,6 +135,7 @@ struct SyntaxResults {
     semantic: HashMap<RelativePath, SemanticResult>,
     presentations: HashMap<RelativePath, FilePresentation>,
     moves: Vec<MovedBlock>,
+    hunks: HashMap<RelativePath, Vec<HunkNote>>,
 }
 
 pub async fn build(
@@ -137,15 +143,21 @@ pub async fn build(
     revision: Arc<RevisionSnapshot>,
     options: AnalysisOptions,
 ) -> AppResult<AnalysisSnapshot> {
-    let (syntax, words, not_text) = if options.requests_nothing() {
-        (SyntaxResults::default(), HashMap::new(), HashSet::new())
+    let (syntax, words, dependencies, not_text) = if options.requests_nothing() {
+        (
+            SyntaxResults::default(),
+            HashMap::new(),
+            HashMap::new(),
+            HashSet::new(),
+        )
     } else {
         let pairs = revision.file_pairs(backing).await?;
         let (syntax, words) = tokio::try_join!(
             syntax_analysis(backing, &revision, options),
             word_analysis(Arc::clone(&pairs), options),
         )?;
-        (syntax, words, pairs.not_text.clone())
+        let dependencies = dependency_analysis(&pairs, options.semantic);
+        (syntax, words, dependencies, pairs.not_text.clone())
     };
     let inline_toggle = match options.inline_diff {
         InlineDiff::Off => Toggle::Disabled,
@@ -185,6 +197,18 @@ pub async fn build(
                         words.get(&file.path),
                         "This file has no textual hunk to compare.",
                     ),
+                    hunks: AnalysisFeature::from_lookup(
+                        options.semantic,
+                        readability,
+                        syntax.hunks.get(&file.path),
+                        "This file has no syntax tree to fold hunks with.",
+                    ),
+                    dependencies: AnalysisFeature::from_lookup(
+                        options.semantic,
+                        readability,
+                        dependencies.get(&file.path),
+                        "This file is not a lockfile Hunker can read.",
+                    ),
                     path: file.path.clone(),
                 }
             })
@@ -202,12 +226,17 @@ async fn syntax_analysis(
         return Ok(SyntaxResults::default());
     }
     let prepared = revision.prepared(backing).await?;
+    let changes = Arc::clone(&revision.files);
     tokio::task::spawn_blocking(move || match (options.semantic, options.syntax) {
-        (Toggle::Enabled, syntax) => SyntaxResults {
-            semantic: prepared.file_results().into_iter().collect(),
-            presentations: presentations(&prepared, syntax),
-            moves: prepared.moves(),
-        },
+        (Toggle::Enabled, syntax) => {
+            let moves = prepared.moves();
+            SyntaxResults {
+                semantic: prepared.file_results().into_iter().collect(),
+                presentations: presentations(&prepared, syntax),
+                hunks: prepared.hunk_notes(&changes, &moves),
+                moves,
+            }
+        }
         (Toggle::Disabled, syntax) => SyntaxResults {
             presentations: presentations(&prepared, syntax),
             ..SyntaxResults::default()
@@ -215,6 +244,27 @@ async fn syntax_analysis(
     })
     .await
     .map_err(|error| AppError::internal(format!("Syntax analysis stopped: {error}")))
+}
+
+/// Dependency changes of every readable lockfile. They are part of semantic
+/// analysis: what changed, rather than how the text changed.
+fn dependency_analysis(
+    pairs: &FilePairs,
+    semantic: Toggle,
+) -> HashMap<RelativePath, Vec<DependencyChange>> {
+    match semantic {
+        Toggle::Disabled => HashMap::new(),
+        Toggle::Enabled => pairs
+            .text
+            .iter()
+            .filter(|pair| pair.role == FileRole::Lockfile)
+            .filter_map(|pair| {
+                let changes =
+                    lockfile::changes(pair.path.as_str(), &pair.old_text, &pair.new_text)?;
+                Some((pair.path.clone(), changes))
+            })
+            .collect(),
+    }
 }
 
 fn presentations(

@@ -2,9 +2,10 @@ module ReviewSessionTest exposing (suite)
 
 import Dict
 import Expect exposing (Expectation)
+import Hunker.Domain.FileRole as FileRole
 import Hunker.Domain.Git as Git
 import Hunker.Domain.Review exposing (CommentAnchor(..), CommentSide(..), FileChange, FileStatus(..), ReviewAction(..), ReviewComment)
-import Hunker.Domain.Settings exposing (Feature(..), InlineDiffMode(..), Whitespace(..))
+import Hunker.Domain.Settings exposing (Feature(..), InlineDiffMode(..), Visibility(..), Whitespace(..))
 import Hunker.Domain.Source as Source
 import Hunker.Remote exposing (Remote(..))
 import Hunker.Review.Analysis as Analysis
@@ -197,7 +198,7 @@ suite =
                                 DiffView.init firstSession
 
                             updated =
-                                DiffView.toggleHunk "src/first.elm" "hunk-1" initial
+                                DiffView.setHunkVisibility "src/first.elm" "hunk-1" Collapsed initial
                         in
                         Expect.equal (DiffView.fileState "src/second.elm" initial) (DiffView.fileState "src/second.elm" updated)
         , test "a reply draft preserves unrelated file collaboration" <|
@@ -330,4 +331,5 @@ changedFile =
     , additions = 1
     , deletions = 1
     , patch = "@@ -1 +1 @@\n-old\n+new"
+    , role = FileRole.Source
     }

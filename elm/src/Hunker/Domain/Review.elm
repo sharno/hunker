@@ -5,10 +5,13 @@ module Hunker.Domain.Review exposing
     , CharacterRange
     , CommentAnchor(..)
     , CommentSide(..)
+    , DependencyChange(..)
     , FileChange
     , FileStatus(..)
     , FullFile
     , HeadFreshness(..)
+    , HunkKind(..)
+    , HunkNote
     , LineWords
     , MovedBlock
     , PullCommit
@@ -38,6 +41,7 @@ module Hunker.Domain.Review exposing
 
 import Dict exposing (Dict)
 import Hunker.Decode exposing (andMap)
+import Hunker.Domain.FileRole as FileRole exposing (FileRole)
 import Hunker.Domain.Git as Git exposing (Oid)
 import Hunker.Domain.Source as Source exposing (FilePresentation)
 import Json.Decode as Decode exposing (Decoder)
@@ -50,6 +54,7 @@ type alias FileChange =
     , additions : Int
     , deletions : Int
     , patch : String
+    , role : FileRole
     }
 
 
@@ -152,7 +157,33 @@ type alias AnalysisFile =
     , semantic : AnalysisFeature SemanticResult
     , syntax : AnalysisFeature FilePresentation
     , wordDiff : AnalysisFeature WordChanges
+    , hunks : AnalysisFeature (List HunkNote)
+    , dependencies : AnalysisFeature (List DependencyChange)
     }
+
+
+{-| A hunk the server found foldable, keyed by its header starts.
+-}
+type alias HunkNote =
+    { oldStart : Int
+    , newStart : Int
+    , kind : HunkKind
+    }
+
+
+type HunkKind
+    = TestHunk
+    | ImportHunk { added : Int, removed : Int }
+    | MovedHunk String
+
+
+{-| One package a lockfile change touched. `Updated` lists only the versions
+each side does not share.
+-}
+type DependencyChange
+    = DependencyAdded String (List String)
+    | DependencyRemoved String (List String)
+    | DependencyUpdated String { from : List String, to : List String }
 
 
 type AnalysisFeature value
@@ -313,7 +344,7 @@ reviewDecoder =
 
 fileChangeDecoder : Decoder FileChange
 fileChangeDecoder =
-    Decode.map5 FileChange
+    Decode.map6 FileChange
         (Decode.field "path" Decode.string)
         (Hunker.Decode.tagged "status"
             "file status"
@@ -326,6 +357,7 @@ fileChangeDecoder =
         (Decode.field "additions" Decode.int)
         (Decode.field "deletions" Decode.int)
         (Decode.field "patch" Decode.string)
+        (Decode.field "role" FileRole.decoder)
 
 
 commitsDecoder : Decoder (List PullCommit)
@@ -430,11 +462,55 @@ analysisSnapshotDecoder =
 
 analysisFileDecoder : Decoder AnalysisFile
 analysisFileDecoder =
-    Decode.map4 AnalysisFile
+    Decode.map6 AnalysisFile
         (Decode.field "path" Decode.string)
         (Decode.field "semantic" (analysisFeatureDecoder semanticDecoder))
         (Decode.field "syntax" (analysisFeatureDecoder Source.fileDecoder))
         (Decode.field "wordDiff" (analysisFeatureDecoder wordChangesDecoder))
+        (Decode.field "hunks" (analysisFeatureDecoder (Decode.list hunkNoteDecoder)))
+        (Decode.field "dependencies" (analysisFeatureDecoder (Decode.list dependencyChangeDecoder)))
+
+
+hunkNoteDecoder : Decoder HunkNote
+hunkNoteDecoder =
+    Decode.map3 HunkNote
+        (Decode.field "oldStart" Decode.int)
+        (Decode.field "newStart" Decode.int)
+        (Decode.field "kind"
+            (Hunker.Decode.tagged "_tag"
+                "hunk kind"
+                [ ( "Tests", Decode.succeed TestHunk )
+                , ( "Imports"
+                  , Decode.map2 (\added removed -> ImportHunk { added = added, removed = removed })
+                        (Decode.field "added" Decode.int)
+                        (Decode.field "removed" Decode.int)
+                  )
+                , ( "Moved", Decode.map MovedHunk (Decode.field "path" Decode.string) )
+                ]
+            )
+        )
+
+
+dependencyChangeDecoder : Decoder DependencyChange
+dependencyChangeDecoder =
+    let
+        name =
+            Decode.field "name" Decode.string
+
+        versions field =
+            Decode.field field (Decode.list Decode.string)
+    in
+    Hunker.Decode.tagged "_tag"
+        "dependency change"
+        [ ( "Added", Decode.map2 DependencyAdded name (versions "versions") )
+        , ( "Removed", Decode.map2 DependencyRemoved name (versions "versions") )
+        , ( "Updated"
+          , Decode.map3 (\package from to -> DependencyUpdated package { from = from, to = to })
+                name
+                (versions "from")
+                (versions "to")
+          )
+        ]
 
 
 analysisFeatureDecoder : Decoder value -> Decoder (AnalysisFeature value)

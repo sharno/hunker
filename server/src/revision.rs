@@ -5,7 +5,9 @@ use serde::Serialize;
 use tokio::sync::OnceCell;
 
 use crate::{
+    attributes::{self, Attributes},
     cache::SingleFlightCache,
+    command::Git,
     diff,
     error::{AppError, AppResult},
     github::{GitHub, PullNumber},
@@ -141,17 +143,40 @@ pub async fn load(backing: Backing<'_>, key: RevisionKey) -> AppResult<RevisionS
         .local
         .load_diff(&key.repository, &key.base_oid, &key.head_oid, backing.pull)
         .await?;
-    let diff_text = match local_diff {
-        Some(text) => text,
-        None => {
+    let (backing_repository, diff_text) = match local_diff {
+        Some((repository, text)) => (Some(repository), text),
+        None => (
+            None,
             backing
                 .github
                 .revision_diff(&key.repository, &key.base_oid, &key.head_oid)
-                .await?
-        }
+                .await?,
+        ),
     };
+    let parsed = diff::parse_git_diff(&diff_text)?;
+    let paths = parsed.iter().map(|file| &file.path).collect::<Vec<_>>();
+    let attributes = match backing_repository {
+        Some(repository) => {
+            attributes::at_revision(Git::at(&repository.path), &key.head_oid, &paths).await?
+        }
+        None => match backing
+            .github
+            .root_gitattributes(&key.repository, &key.head_oid)
+            .await?
+        {
+            Some(text) => attributes::from_root_file(&text, &paths).await?,
+            None => Attributes::default(),
+        },
+    };
+    let files = parsed
+        .into_iter()
+        .map(|file| {
+            let linguist = attributes.get(&file.path);
+            file.classify(linguist)
+        })
+        .collect();
     Ok(RevisionSnapshot {
-        files: Arc::new(diff::parse_git_diff(&diff_text)?),
+        files: Arc::new(files),
         key,
         pairs: OnceCell::new(),
         prepared: OnceCell::new(),
@@ -171,6 +196,7 @@ mod tests {
             additions: 1,
             deletions: 1,
             patch: "@@ -1 +1 @@\n-a\n+b".to_owned(),
+            role: crate::file_role::FileRole::Source,
         };
         let pairs = [
             PairRead::new(

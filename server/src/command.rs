@@ -1,9 +1,9 @@
 use std::{
     path::Path,
-    process::{ExitStatus, Output},
+    process::{ExitStatus, Output, Stdio},
 };
 
-use tokio::process::Command;
+use tokio::{io::AsyncWriteExt, process::Command};
 
 use crate::{
     error::{AppError, AppResult},
@@ -78,6 +78,42 @@ impl<'a> Git<'a> {
 
     pub async fn ok(self, args: &[&str]) -> AppResult<String> {
         checked("git", args, Some(self.root)).await
+    }
+
+    /// Runs a command that reads `input` from stdin. Input and output flow
+    /// concurrently, so a large request cannot fill both pipes and deadlock.
+    pub async fn ok_with_input(self, args: &[&str], input: &[u8]) -> AppResult<String> {
+        let mut child = Command::new("git")
+            .args(args)
+            .current_dir(self.root)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|error| AppError::upstream(format!("Could not run git: {error}")))?;
+        let mut stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| AppError::internal("git did not expose stdin."))?;
+        let write = async move {
+            stdin
+                .write_all(input)
+                .await
+                .map_err(|error| AppError::upstream(format!("Could not write to git: {error}")))
+        };
+        let read = async {
+            child
+                .wait_with_output()
+                .await
+                .map_err(|error| AppError::upstream(format!("Could not read git: {error}")))
+        };
+        let ((), output) = tokio::try_join!(write, read)?;
+        let result = Run::from_output(&output);
+        if result.status.success() {
+            Ok(result.stdout)
+        } else {
+            Err(AppError::upstream(result.message("git")))
+        }
     }
 
     /// Runs a query whose exit status 1 means "no answer" (an absent config

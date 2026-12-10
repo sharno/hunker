@@ -2,6 +2,7 @@ module SettingsSyncTest exposing (suite)
 
 import Expect
 import Hunker.ApiError as ApiError
+import Hunker.Domain.FileRole as FileRole
 import Hunker.Domain.Settings exposing (Feature(..), InlineDiffMode(..), ReviewScope(..), Settings, SettingsDocument, ViewMode(..), Visibility(..), Whitespace(..))
 import Hunker.Settings.Sync as Sync
 import Test exposing (Test, describe, test)
@@ -123,6 +124,7 @@ defaults =
     , inlineDiffMode = Token
     , syntaxHighlighting = Enabled
     , diffColors = Enabled
+    , collapsedRoles = [ FileRole.Test ]
     , sidebar = Expanded
     , gitHubReviews = Enabled
     , topBar = Expanded

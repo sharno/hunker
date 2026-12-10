@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeSet,
     env,
     path::{Path, PathBuf},
     sync::Arc,
@@ -9,6 +10,7 @@ use tokio::sync::Mutex;
 
 use crate::{
     error::{AppError, AppResult},
+    file_role::FileRole,
     types::{RepositoryRoot, RepositorySlug},
 };
 
@@ -169,6 +171,24 @@ pub struct DiffSettings {
     pub syntax_highlighting: bool,
     #[serde(default)]
     pub diff_colors: DiffColors,
+    #[serde(default)]
+    pub collapsed_roles: CollapsedRoles,
+}
+
+/// The file roles whose panels start collapsed in a review.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct CollapsedRoles(BTreeSet<FileRole>);
+
+impl Default for CollapsedRoles {
+    fn default() -> Self {
+        Self(
+            FileRole::ALL
+                .into_iter()
+                .filter(|role| role.collapsed_by_default())
+                .collect(),
+        )
+    }
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -225,7 +245,7 @@ fn resolve_path(home: &Path, value: &str) -> PathBuf {
         .map_or_else(|| PathBuf::from(value), |relative| home.join(relative))
 }
 
-fn defaults(repositories_root: String, cache_root: String) -> HunkerSettings {
+pub(crate) fn defaults(repositories_root: String, cache_root: String) -> HunkerSettings {
     HunkerSettings {
         repositories_root,
         cache_root,
@@ -237,6 +257,7 @@ fn defaults(repositories_root: String, cache_root: String) -> HunkerSettings {
             semantic: true,
             syntax_highlighting: true,
             diff_colors: DiffColors::default(),
+            collapsed_roles: CollapsedRoles::default(),
         },
         interface: InterfaceSettings {
             sidebar_collapsed: false,
@@ -270,6 +291,7 @@ mod tests {
                 "inlineDiffMode": "token",
                 "syntaxHighlighting": true,
                 "diffColors": true,
+                "collapsedRoles": ["test", "fixture", "snapshot", "lockfile", "generated", "vendored"],
                 "sidebarCollapsed": false,
                 "showGitHubReviews": true,
                 "topBarCollapsed": false
@@ -294,6 +316,7 @@ mod tests {
         .unwrap();
 
         assert!(decoded.diff.diff_colors.0);
+        assert_eq!(decoded.diff.collapsed_roles, CollapsedRoles::default());
         assert!(!decoded.interface.top_bar_collapsed);
     }
 }

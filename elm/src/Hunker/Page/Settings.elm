@@ -78,6 +78,11 @@ settingsForm status settings =
                 :: List.map (toggle saving settings)
                     [ WhitespaceToggle, SemanticToggle, SyntaxToggle, DiffColorsToggle, SidebarToggle, ReviewsToggle, TopBarToggle ]
             )
+        , section [ class "settings-section" ]
+            (h1 [] [ text "Collapsed in reviews" ]
+                :: p [] [ text "Hunker classifies each changed file from .gitattributes linguist attributes, generated-file headers, and its path. Roles checked here start collapsed; nothing is marked reviewed for you." ]
+                :: List.map (toggle saving settings) Settings.roleToggles
+            )
         , div [ class "settings-actions" ]
             [ saveFeedback status
             , button [ type_ "submit", disabled saving ]

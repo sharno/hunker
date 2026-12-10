@@ -10,9 +10,11 @@ use regex::Regex;
 use serde::Serialize;
 
 use crate::{
+    file_role::FileRole,
+    hunks::{self, FileSides, HunkNote, Regions},
     language::{self, LanguageSpec, UnitKinds},
     source_presentation::{self, FilePresentation, FoldSeed, SourcePresentationResult},
-    types::{FilePair, FileStatus, RelativePath, Side, SourceRange},
+    types::{FileChange, FilePair, FileStatus, RelativePath, Side, SourceRange},
 };
 
 #[derive(Debug, Clone)]
@@ -44,6 +46,7 @@ struct Parsed {
     language: &'static LanguageSpec,
     source: String,
     tree: tree_sitter::Tree,
+    regions: Regions,
 }
 
 impl Parsed {
@@ -70,6 +73,7 @@ enum PreparedFile {
     Supported {
         path: RelativePath,
         status: FileStatus,
+        role: FileRole,
         before: Box<Parsed>,
         after: Box<Parsed>,
     },
@@ -84,6 +88,7 @@ impl PreparedFile {
             Some(language) => Self::Supported {
                 path: file.path.clone(),
                 status: file.status.clone(),
+                role: file.role,
                 before: Box::new(parse_units(language, &file.old_text)),
                 after: Box::new(parse_units(language, &file.new_text)),
             },
@@ -133,6 +138,40 @@ impl PreparedReview {
 
     pub fn moves(&self) -> Vec<MovedBlock> {
         analyze_prepared_review(&self.files)
+    }
+
+    /// Foldable hunks of every parsed file, read from the same forest and
+    /// the review's moves.
+    pub fn hunk_notes(
+        &self,
+        changes: &[FileChange],
+        moves: &[MovedBlock],
+    ) -> HashMap<RelativePath, Vec<HunkNote>> {
+        let by_path = changes
+            .iter()
+            .map(|change| (&change.path, change))
+            .collect::<HashMap<_, _>>();
+        self.files
+            .iter()
+            .filter_map(|file| match file {
+                PreparedFile::Supported {
+                    path,
+                    before,
+                    after,
+                    ..
+                } => {
+                    let change = by_path.get(path)?;
+                    let sides = FileSides {
+                        old_path: change.path_on(Side::Old),
+                        new_path: change.path_on(Side::New),
+                        old: &before.regions,
+                        new: &after.regions,
+                    };
+                    Some((path.clone(), hunks::notes(&change.patch, &sides, moves)))
+                }
+                PreparedFile::Unsupported { .. } => None,
+            })
+            .collect()
     }
 
     pub fn file_presentations(&self) -> Vec<(RelativePath, FilePresentation)> {
@@ -345,6 +384,7 @@ fn parse_units(language: &'static LanguageSpec, source: &str) -> Parsed {
     };
     let mut fingerprint = Vec::new();
     leaf_tokens(&root, false, &mut fingerprint);
+    let regions = Regions::read(language.language, &tree, &source);
     Parsed {
         state,
         fingerprint: fingerprint.join("|"),
@@ -352,6 +392,7 @@ fn parse_units(language: &'static LanguageSpec, source: &str) -> Parsed {
         language,
         source,
         tree,
+        regions,
     }
 }
 
@@ -510,9 +551,14 @@ fn located_units(files: &[PreparedFile], side: Side) -> Vec<LocatedUnit<'_>> {
             PreparedFile::Supported {
                 path,
                 status,
+                role,
                 before,
                 after,
-            } if !crate::diff::generated(path.as_str()) => {
+            } if !matches!(
+                role,
+                FileRole::Generated | FileRole::Lockfile | FileRole::Vendored
+            ) =>
+            {
                 let parsed = match side {
                     Side::Old => before,
                     Side::New => after,
@@ -754,6 +800,7 @@ mod tests {
         FilePair {
             path: RelativePath::parse(path).unwrap(),
             status: FileStatus::Modified,
+            role: FileRole::Source,
             old_text: old.to_owned(),
             new_text: new.to_owned(),
         }

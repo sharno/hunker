@@ -18,6 +18,7 @@ import Html.Keyed as Keyed
 import Html.Lazy as Lazy
 import Hunker.Api as Api
 import Hunker.ApiError as ApiError exposing (ApiError)
+import Hunker.Domain.FileRole as FileRole
 import Hunker.Domain.Git as Git
 import Hunker.Domain.Review exposing (AnalysisSnapshot, FileChange, FullFile, HeadFreshness(..), PullCommit, ReviewAction, ReviewComment, ReviewDocument, ReviewSource(..), Revision(..))
 import Hunker.Domain.Settings as Settings exposing (Change, Feature(..), ReviewScope(..), Settings, Visibility(..))
@@ -66,11 +67,20 @@ type Load
 type alias ReadyReview =
     { session : Session.Id
     , document : ReviewDocument
-    , tree : List (Tree FileChange)
+    , groups : List FileGroup
     , analysis : Analysis.State
     , kind : ReviewKind
     , diff : DiffView.Model
     , reload : Reload
+    }
+
+
+{-| The files of one role group as the sidebar shows them. Groups run from
+code to generated material, and panels follow the same order.
+-}
+type alias FileGroup =
+    { group : FileRole.Group
+    , tree : List (Tree FileChange)
     }
 
 
@@ -113,8 +123,8 @@ type ReadyMsg
     | ToggledFullFile String
     | FullFileLoaded DiffView.FullFileRequest FullFile
     | FullFileFailed DiffView.FullFileRequest ApiError
-    | ToggledFile String
-    | ToggledHunk String String
+    | SetFileVisibility String Visibility
+    | SetHunkVisibility String String Visibility
     | ToggledSourceFold String String
     | ToggledReviewed String
     | SelectedMoveTarget String String
@@ -169,23 +179,60 @@ location model =
 
 
 {-| Moves within the same immutable diff without reloading it. A location
-that selects another file scrolls that panel into view.
+that selects another file opens that panel and scrolls it into view.
 -}
 navigate : ReviewLocation -> Model -> ( Model, Effect Msg )
 navigate nextLocation model =
     if not (Route.sameDiff nextLocation model.location) then
         init nextLocation
 
-    else
-        ( { model | location = nextLocation }
-        , if Route.selectedPath nextLocation == Route.selectedPath model.location then
-            Effect.none
+    else if Route.selectedPath nextLocation == Route.selectedPath model.location then
+        ( { model | location = nextLocation }, Effect.none )
 
-          else
-            Route.selectedPath nextLocation
-                |> Maybe.map (\path -> Effect.ScrollIntoView (DiffPanelView.fileAnchor path) (ReadyMsg ScrolledToLocation))
-                |> Maybe.withDefault Effect.none
+    else
+        ( { model
+            | location = nextLocation
+            , review =
+                case model.review of
+                    ReviewReady ready ->
+                        ReviewReady { ready | diff = revealSelection nextLocation ready.diff }
+
+                    ReviewLoading _ ->
+                        model.review
+
+                    ReviewFailure _ _ ->
+                        model.review
+          }
+        , Route.selectedPath nextLocation
+            |> Maybe.map (\path -> Effect.ScrollIntoView (DiffPanelView.fileAnchor path) (ReadyMsg ScrolledToLocation))
+            |> Maybe.withDefault Effect.none
         )
+
+
+{-| A file the location names is one the reviewer asked to read, so its panel
+opens even when its role starts collapsed.
+-}
+revealSelection : ReviewLocation -> DiffView.Model -> DiffView.Model
+revealSelection selected diff =
+    Route.selectedPath selected
+        |> Maybe.map (\path -> DiffView.revealFile path diff)
+        |> Maybe.withDefault diff
+
+
+{-| Groups files by role, in review order, each with its own folder tree.
+-}
+groupFiles : List FileChange -> List FileGroup
+groupFiles files =
+    FileRole.groups
+        |> List.filterMap
+            (\group ->
+                case List.filter (\file -> FileRole.group file.role == group) files of
+                    [] ->
+                        Nothing
+
+                    members ->
+                        Just { group = group, tree = FileTree.build .path members }
+            )
 
 
 title : Model -> String
@@ -434,11 +481,11 @@ updateReady settings msg ready model =
         FullFileFailed requested error ->
             mapDiff (DiffView.fileFailed requested error)
 
-        ToggledFile path ->
-            mapDiff (DiffView.toggleFile path)
+        SetFileVisibility path visibility ->
+            mapDiff (DiffView.setFileVisibility path visibility)
 
-        ToggledHunk path hunkId ->
-            mapDiff (DiffView.toggleHunk path hunkId)
+        SetHunkVisibility path hunkId visibility ->
+            mapDiff (DiffView.setHunkVisibility path hunkId visibility)
 
         ToggledSourceFold path fold ->
             mapDiff (DiffView.toggleSourceFold path fold)
@@ -582,13 +629,13 @@ startReady settings document model =
         session =
             Session.create (Route.diffUrl model.location) document.revision.headOid
 
-        tree =
-            FileTree.build .path document.files
+        groups =
+            groupFiles document.files
 
         -- Panels follow the sidebar's order, so scrolling the full diff
-        -- walks the tree top to bottom.
+        -- walks the groups and their trees top to bottom.
         ordered =
-            FileTree.leaves tree
+            List.concatMap (.tree >> FileTree.leaves) groups
 
         canonical =
             canonicalLocation ordered model.location
@@ -596,7 +643,7 @@ startReady settings document model =
         initial =
             { session = session
             , document = document
-            , tree = tree
+            , groups = groups
             , analysis = Analysis.init (FileIndex.fromChanges ordered)
             , kind =
                 case Route.pullRequest model.location of
@@ -605,7 +652,7 @@ startReady settings document model =
 
                     Nothing ->
                         ChangeReview
-            , diff = DiffView.init session
+            , diff = revealSelection canonical (DiffView.init session)
             , reload = Settled
             }
 
@@ -833,7 +880,7 @@ readyView settings reviewLocation ready =
             reviewWorkspace settings reviewLocation ready
     in
     main_ [ class "review-page review-grid" ]
-        [ reviewHeader reviewLocation ready
+        [ reviewHeader settings reviewLocation ready
         , reviewToolbar settings reviewLocation ready
         , case reviewLocation.subject of
             PullRequest _ PullCommits ->
@@ -866,14 +913,24 @@ readyView settings reviewLocation ready =
         ]
 
 
-reviewHeader : ReviewLocation -> ReadyReview -> Html Msg
-reviewHeader reviewLocation ready =
+reviewHeader : Settings -> ReviewLocation -> ReadyReview -> Html Msg
+reviewHeader settings reviewLocation ready =
     let
         files =
             ready.document.files
 
         repository =
             Git.repositoryToString reviewLocation.repository
+
+        -- Files whose role starts collapsed are counted apart, so skimming
+        -- them never inflates the progress on the code that needs reading.
+        ( toRead, lowSignal ) =
+            List.partition (\file -> Settings.roleVisibility settings file.role == Expanded) files
+
+        progress group =
+            String.fromInt (List.length (List.filter (\file -> DiffView.fileIsReviewed (DiffView.fileState file.path ready.diff)) group))
+                ++ "/"
+                ++ String.fromInt (List.length group)
     in
     header [ class "review-header" ]
         [ div [ class "review-header-copy" ]
@@ -886,7 +943,12 @@ reviewHeader reviewLocation ready =
             , p [] (changeSummary reviewLocation ready.document)
             ]
         , div [ class "review-summary" ]
-            [ metric (String.fromInt (List.length files)) "files" ""
+            [ metric (progress toRead) "reviewed" "is-progress"
+            , if List.isEmpty lowSignal then
+                text ""
+
+              else
+                metric (progress lowSignal) "collapsed by role" "is-low-signal"
             , metric ("+" ++ String.fromInt (List.sum (List.map .additions files))) "added" "is-addition"
             , metric ("−" ++ String.fromInt (List.sum (List.map .deletions files))) "removed" "is-deletion"
             , case ready.reload of
@@ -1169,10 +1231,11 @@ renderFileDiff settings reviewLocation ready file =
         path =
             (FileIndex.change file).path
     in
-    Lazy.lazy7 DiffPanelView.view
+    Lazy.lazy8 DiffPanelView.view
         diffPanelActions
         (DiffPanelView.layout settings.viewMode (isPullReview ready))
         (DiffPanelView.lineOptions settings.whitespace settings.syntaxHighlighting)
+        (Settings.roleVisibility settings (FileIndex.change file).role)
         (Route.blobUrl reviewLocation.repository ready.document.revision.headOid path)
         file
         (DiffView.fileState path ready.diff)
@@ -1197,14 +1260,41 @@ isPullReview ready =
 
 reviewFileTree : ReviewLocation -> ReadyReview -> Html ReadyMsg
 reviewFileTree reviewLocation ready =
-    FileTreeView.view
-        { selectedPath = Route.selectedPath reviewLocation
-        , isReviewed = \path -> DiffView.fileIsReviewed (DiffView.fileState path ready.diff)
-        , isCollapsed = \path -> DiffView.isFolderCollapsed path ready.diff
-        , toggleFolder = ToggledFolder
-        , selectFile = SelectedFile
-        }
-        ready.tree
+    let
+        groupTree { group, tree } =
+            let
+                -- Two groups can hold a folder of the same name; each keeps
+                -- its own collapse state.
+                folderKey path =
+                    FileRole.groupLabel group ++ ":" ++ path
+            in
+            FileTreeView.view
+                { selectedPath = Route.selectedPath reviewLocation
+                , isReviewed = \path -> DiffView.fileIsReviewed (DiffView.fileState path ready.diff)
+                , isCollapsed = folderKey >> (\key -> DiffView.isFolderCollapsed key ready.diff)
+                , toggleFolder = folderKey >> ToggledFolder
+                , selectFile = SelectedFile
+                }
+                tree
+    in
+    case ready.groups of
+        [ only ] ->
+            groupTree only
+
+        groups ->
+            div [ class "file-groups" ]
+                (List.map
+                    (\fileGroup ->
+                        section [ class "file-group" ]
+                            [ header [ class "file-group-header" ]
+                                [ span [] [ text (FileRole.groupLabel fileGroup.group) ]
+                                , span [ class "tree-count" ] [ text (String.fromInt (List.length (FileTree.leaves fileGroup.tree))) ]
+                                ]
+                            , groupTree fileGroup
+                            ]
+                    )
+                    groups
+                )
 
 
 commitsView : ReadyReview -> Html Msg
@@ -1269,10 +1359,10 @@ collaborationActions =
 
 diffPanelActions : DiffPanelView.Actions ReadyMsg
 diffPanelActions =
-    { toggleFile = ToggledFile
+    { setFileVisibility = SetFileVisibility
     , toggleFullFile = ToggledFullFile
     , toggleReviewed = ToggledReviewed
-    , toggleHunk = ToggledHunk
+    , setHunkVisibility = SetHunkVisibility
     , toggleSourceFold = ToggledSourceFold
     , selectMoveTarget = SelectedMoveTarget
     , openInlineComposer = OpenedInlineComposer

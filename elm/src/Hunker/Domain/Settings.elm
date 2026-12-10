@@ -21,6 +21,8 @@ module Hunker.Domain.Settings exposing
     , inlineSelect
     , layoutSelect
     , requestsAnalysis
+    , roleToggles
+    , roleVisibility
     , scopeSelect
     , toggleChange
     , toggleIsOn
@@ -28,6 +30,7 @@ module Hunker.Domain.Settings exposing
     )
 
 import Hunker.Decode exposing (andMap)
+import Hunker.Domain.FileRole as FileRole exposing (FileRole)
 import Json.Decode as Decode exposing (Decoder)
 import Json.Encode as Encode
 
@@ -73,6 +76,7 @@ type alias Settings =
     , inlineDiffMode : InlineDiffMode
     , syntaxHighlighting : Feature
     , diffColors : Feature
+    , collapsedRoles : List FileRole
     , sidebar : Visibility
     , gitHubReviews : Feature
     , topBar : Visibility
@@ -98,6 +102,7 @@ type Change
     | SetInlineDiffMode InlineDiffMode
     | SetSyntaxHighlighting Feature
     | SetDiffColors Feature
+    | SetRoleVisibility FileRole Visibility
     | SetSidebar Visibility
     | SetGitHubReviews Feature
     | SetTopBar Visibility
@@ -132,6 +137,21 @@ apply change settings =
 
         SetDiffColors value ->
             { settings | diffColors = value }
+
+        SetRoleVisibility role visibility ->
+            { settings
+                | collapsedRoles =
+                    -- Kept in the table's order so the saved list is stable.
+                    List.filter
+                        (\candidate ->
+                            if candidate == role then
+                                visibility == Collapsed
+
+                            else
+                                List.member candidate settings.collapsedRoles
+                        )
+                        FileRole.all
+            }
 
         SetSidebar value ->
             { settings | sidebar = value }
@@ -181,6 +201,25 @@ type Toggle
     | SidebarToggle
     | ReviewsToggle
     | TopBarToggle
+    | RoleToggle FileRole
+
+
+{-| Whether panels of `role` start expanded or collapsed in a review.
+-}
+roleVisibility : Settings -> FileRole -> Visibility
+roleVisibility settings role =
+    if List.member role settings.collapsedRoles then
+        Collapsed
+
+    else
+        Expanded
+
+
+{-| One collapse switch per role, in the role table's order.
+-}
+roleToggles : List Toggle
+roleToggles =
+    List.map RoleToggle FileRole.all
 
 
 toggleIsOn : Toggle -> Settings -> Bool
@@ -206,6 +245,9 @@ toggleIsOn control settings =
 
         TopBarToggle ->
             settings.topBar == Collapsed
+
+        RoleToggle role ->
+            roleVisibility settings role == Collapsed
 
 
 toggleChange : Toggle -> Bool -> Change
@@ -253,6 +295,9 @@ toggleChange control on =
         TopBarToggle ->
             SetTopBar collapsed
 
+        RoleToggle role ->
+            SetRoleVisibility role collapsed
+
 
 toggleLabel : Toggle -> { title : String, short : String, hint : String }
 toggleLabel control =
@@ -277,6 +322,12 @@ toggleLabel control =
 
         TopBarToggle ->
             { title = "Hide top bar", short = "Hide top bar", hint = "Start with the main navigation hidden; use the floating control to restore it." }
+
+        RoleToggle role ->
+            { title = "Collapse " ++ FileRole.plural role
+            , short = FileRole.plural role
+            , hint = "Start " ++ FileRole.plural role ++ " collapsed in reviews."
+            }
 
 
 {-| One option of a select control: its value, wire key, and labels.
@@ -424,6 +475,7 @@ decoder =
         |> andMap (Decode.field "inlineDiffMode" (Hunker.Decode.enum "inline diff mode" (keyed inlineChoices)))
         |> andMap (flag "syntaxHighlighting" Enabled Disabled)
         |> andMap (flag "diffColors" Enabled Disabled)
+        |> andMap (Decode.field "collapsedRoles" (Decode.list FileRole.decoder))
         |> andMap (flag "sidebarCollapsed" Collapsed Expanded)
         |> andMap (flag "showGitHubReviews" Enabled Disabled)
         |> andMap (flag "topBarCollapsed" Collapsed Expanded)
@@ -441,6 +493,7 @@ encode settings =
         , ( "inlineDiffMode", Encode.string (inlineDiffModeToString settings.inlineDiffMode) )
         , ( "syntaxHighlighting", Encode.bool (settings.syntaxHighlighting == Enabled) )
         , ( "diffColors", Encode.bool (settings.diffColors == Enabled) )
+        , ( "collapsedRoles", Encode.list (FileRole.toKey >> Encode.string) settings.collapsedRoles )
         , ( "sidebarCollapsed", Encode.bool (settings.sidebar == Collapsed) )
         , ( "showGitHubReviews", Encode.bool (settings.gitHubReviews == Enabled) )
         , ( "topBarCollapsed", Encode.bool (settings.topBar == Collapsed) )

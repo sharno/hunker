@@ -3,7 +3,9 @@ use std::{collections::BTreeSet, sync::LazyLock};
 use regex::Regex;
 
 use crate::{
+    attributes::Linguist,
     error::{AppError, AppResult},
+    file_role,
     types::{FileChange, FileStatus, RelativePath},
 };
 
@@ -41,10 +43,34 @@ impl HunkHeader {
     }
 }
 
+/// One file of a parsed patch whose role is not known yet: classifying it
+/// needs the repository's attributes for every path of the diff.
+#[derive(Debug, Clone)]
+pub struct ParsedFile {
+    pub path: RelativePath,
+    pub status: FileStatus,
+    pub additions: usize,
+    pub deletions: usize,
+    pub patch: String,
+}
+
+impl ParsedFile {
+    pub fn classify(self, linguist: Linguist) -> FileChange {
+        FileChange {
+            role: file_role::classify(&self.path, &self.status, &self.patch, linguist),
+            path: self.path,
+            status: self.status,
+            additions: self.additions,
+            deletions: self.deletions,
+            patch: self.patch,
+        }
+    }
+}
+
 /// Splits a Git patch into file changes. File boundaries are only line-start
 /// `diff --git` headers, and status metadata is only read before the first
 /// hunk, because changed source can contain diff headers itself.
-pub fn parse_git_diff(diff: &str) -> AppResult<Vec<FileChange>> {
+pub fn parse_git_diff(diff: &str) -> AppResult<Vec<ParsedFile>> {
     FILE_BOUNDARY
         .split(diff)
         .filter(|chunk| !chunk.is_empty())
@@ -52,7 +78,7 @@ pub fn parse_git_diff(diff: &str) -> AppResult<Vec<FileChange>> {
         .collect()
 }
 
-fn parse_file(chunk: &str) -> AppResult<FileChange> {
+fn parse_file(chunk: &str) -> AppResult<ParsedFile> {
     let header_lines = chunk
         .split_inclusive('\n')
         .take_while(|line| !line.starts_with("@@"))
@@ -90,7 +116,7 @@ fn parse_file(chunk: &str) -> AppResult<FileChange> {
         FileStatus::Modified
     };
     let (additions, deletions) = count_changes(&patch);
-    Ok(FileChange {
+    Ok(ParsedFile {
         path: parse_path(new_path)?,
         status,
         additions,
@@ -133,20 +159,6 @@ fn count_changes(patch: &str) -> (usize, usize) {
             _ => (additions, deletions),
         }
     })
-}
-
-pub fn generated(path: &str) -> bool {
-    let name = path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase();
-    matches!(
-        name.as_str(),
-        "bun.lock"
-            | "cargo.lock"
-            | "composer.lock"
-            | "go.sum"
-            | "package-lock.json"
-            | "pnpm-lock.yaml"
-            | "yarn.lock"
-    )
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]

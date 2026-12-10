@@ -13,15 +13,19 @@ use crate::{
     },
     character_diff::{CharacterRange, LineWords, WordChanges},
     error::{AppError, AppResult},
+    file_role::FileRole,
     github::{
         CommentAnchor, CommentSide, PullRequestState, PullRequestStatus, PullsPage,
         RepositoryPullRequest, RepositoryPullsPage, ReviewComment,
     },
+    hunks::{HunkKind, HunkNote},
     local::{
         Branch, BranchPresence, Checkout, History, RemoteState, RepositoryCommit,
         RepositoryCommits, SourceControlStatus, WorkingTreeChanges,
     },
+    lockfile::DependencyChange,
     semantic::{MoveMatch, MovedBlock, SemanticChange, SemanticResult},
+    settings::{self, SettingsDocument},
     source_presentation::{FilePresentation, SourcePresentationResult},
     types::{
         BranchName, FileChange, FileStatus, Oid, PullCommit, RelativePath, ReviewDocument,
@@ -67,6 +71,12 @@ const FIXTURES: &[Fixture] = &[
     ("reviewComments", || json(&review_comments())),
     ("reviewDocument", || json(&review_document())),
     ("revisionBehind", || json(&revision_behind())),
+    ("settingsDocument", || {
+        json(&SettingsDocument {
+            settings: settings::defaults("~/src".to_owned(), "/tmp/hunker/repositories".to_owned()),
+            config_path: "/tmp/hunker/settings.json".to_owned(),
+        })
+    }),
     ("sourceControl", || {
         json(&source_control(RemoteState::Unavailable {
             checked_at: 1_786_363_200_000,
@@ -139,6 +149,7 @@ fn review_document() -> ReviewDocument {
                 additions: 1,
                 deletions: 1,
                 patch: "@@ -1 +1 @@\n-old\n+new".to_owned(),
+                role: FileRole::Source,
             },
             FileChange {
                 path: path("src/new.rs"),
@@ -148,6 +159,7 @@ fn review_document() -> ReviewDocument {
                 additions: 0,
                 deletions: 0,
                 patch: String::new(),
+                role: FileRole::Test,
             },
         ]),
         revision: ReviewRevision {
@@ -305,44 +317,99 @@ fn repository_commits() -> RepositoryCommits {
 
 fn analysis_snapshot() -> AnalysisSnapshot {
     AnalysisSnapshot {
-        files: vec![FileAnalysis {
-            path: path("src/main.rs"),
-            semantic: AnalysisFeature::Complete {
-                value: SemanticResult::Parsed {
-                    language: "Rust".to_owned(),
-                    semantic_equal: false,
-                    changes: vec![SemanticChange::Renamed {
-                        kind: "function_item".to_owned(),
-                        old_label: "before".to_owned(),
-                        new_label: "after".to_owned(),
-                        old_range: range(1, 3),
-                        new_range: range(1, 3),
-                    }],
-                },
-            },
-            syntax: AnalysisFeature::Complete {
-                value: FilePresentation {
-                    old: SourcePresentationResult::Unsupported {
-                        reason: "Syntax highlighting is unavailable for this language.".to_owned(),
-                    },
-                    new: SourcePresentationResult::Unsupported {
-                        reason: "Syntax highlighting is unavailable for this language.".to_owned(),
+        files: vec![
+            FileAnalysis {
+                path: path("src/main.rs"),
+                semantic: AnalysisFeature::Complete {
+                    value: SemanticResult::Parsed {
+                        language: "Rust".to_owned(),
+                        semantic_equal: false,
+                        changes: vec![SemanticChange::Renamed {
+                            kind: "function_item".to_owned(),
+                            old_label: "before".to_owned(),
+                            new_label: "after".to_owned(),
+                            old_range: range(1, 3),
+                            new_range: range(1, 3),
+                        }],
                     },
                 },
-            },
-            word_diff: AnalysisFeature::Complete {
-                value: WordChanges {
-                    old: vec![LineWords {
-                        line: 1,
-                        ranges: vec![CharacterRange { start: 0, end: 3 }],
-                    }],
-                    new: vec![LineWords {
-                        line: 1,
-                        ranges: vec![CharacterRange { start: 0, end: 3 }],
-                    }],
+                syntax: AnalysisFeature::Complete {
+                    value: FilePresentation {
+                        old: SourcePresentationResult::Unsupported {
+                            reason: "Syntax highlighting is unavailable for this language."
+                                .to_owned(),
+                        },
+                        new: SourcePresentationResult::Unsupported {
+                            reason: "Syntax highlighting is unavailable for this language."
+                                .to_owned(),
+                        },
+                    },
+                },
+                word_diff: AnalysisFeature::Complete {
+                    value: WordChanges {
+                        old: vec![LineWords {
+                            line: 1,
+                            ranges: vec![CharacterRange { start: 0, end: 3 }],
+                        }],
+                        new: vec![LineWords {
+                            line: 1,
+                            ranges: vec![CharacterRange { start: 0, end: 3 }],
+                        }],
+                    },
+                },
+                hunks: AnalysisFeature::Complete {
+                    value: vec![
+                        HunkNote {
+                            old_start: 1,
+                            new_start: 1,
+                            kind: HunkKind::Imports {
+                                added: 2,
+                                removed: 1,
+                            },
+                        },
+                        HunkNote {
+                            old_start: 20,
+                            new_start: 21,
+                            kind: HunkKind::Tests,
+                        },
+                        HunkNote {
+                            old_start: 40,
+                            new_start: 41,
+                            kind: HunkKind::Moved {
+                                path: path("src/a.rs"),
+                            },
+                        },
+                    ],
+                },
+                dependencies: AnalysisFeature::Skipped {
+                    reason: "This file is not a lockfile Hunker can read.".to_owned(),
                 },
             },
-        }],
+            FileAnalysis {
+                path: path("Cargo.lock"),
+                semantic: AnalysisFeature::Disabled,
+                syntax: AnalysisFeature::Disabled,
+                word_diff: AnalysisFeature::Disabled,
+                hunks: AnalysisFeature::Disabled,
+                dependencies: AnalysisFeature::Complete {
+                    value: vec![
+                        DependencyChange::Updated {
+                            name: "serde".to_owned(),
+                            from: vec!["1.0.200".to_owned()],
+                            to: vec!["1.0.210".to_owned()],
+                        },
+                        DependencyChange::Added {
+                            name: "tokio-util".to_owned(),
+                            versions: vec!["0.7.0".to_owned()],
+                        },
+                        DependencyChange::Removed {
+                            name: "old".to_owned(),
+                            versions: vec!["0.1.0".to_owned()],
+                        },
+                    ],
+                },
+            },
+        ],
         moves: vec![MovedBlock {
             from_path: path("src/a.rs"),
             to_path: path("src/b.rs"),

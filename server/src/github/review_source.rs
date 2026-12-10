@@ -138,6 +138,22 @@ impl GitHub {
         .await
     }
 
+    /// The root `.gitattributes` at `head`, or `None` when it has none.
+    pub async fn root_gitattributes(
+        &self,
+        repository: &RepositorySlug,
+        head: &Oid,
+    ) -> AppResult<Option<String>> {
+        self.optional_bytes(
+            &format!(
+                "https://api.github.com/repos/{repository}/contents/.gitattributes?ref={head}"
+            ),
+            "application/vnd.github.raw+json",
+        )
+        .await
+        .map(|bytes| bytes.and_then(|bytes| String::from_utf8(bytes).ok()))
+    }
+
     pub async fn file_pair(
         &self,
         repository: &RepositorySlug,

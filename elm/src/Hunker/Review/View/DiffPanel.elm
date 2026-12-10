@@ -5,8 +5,9 @@ import Html.Attributes exposing (attribute, class, classList, disabled, href, id
 import Html.Events exposing (onClick)
 import Hunker.ApiError as ApiError
 import Hunker.Diff as Diff exposing (DiffLine, Hunk, Kind(..), SideLine, SplitRow)
-import Hunker.Domain.Review as Review exposing (AnalysisFeature(..), CommentSide(..), FileChange, FileStatus(..), FullFile, SemanticChange(..), SemanticResult(..))
-import Hunker.Domain.Settings exposing (Feature(..), ViewMode(..), Whitespace(..))
+import Hunker.Domain.FileRole as FileRole exposing (FileRole)
+import Hunker.Domain.Review as Review exposing (AnalysisFeature(..), CommentSide(..), DependencyChange(..), FileChange, FileStatus(..), FullFile, HunkKind(..), SemanticChange(..), SemanticResult(..))
+import Hunker.Domain.Settings exposing (Feature(..), ViewMode(..), Visibility(..), Whitespace(..))
 import Hunker.Domain.Source as Source exposing (FilePresentation, Presentation)
 import Hunker.PreparedDiff as PreparedDiff
 import Hunker.Remote exposing (Remote(..))
@@ -19,10 +20,10 @@ import Hunker.SourceView as SourceView
 
 
 type alias Actions msg =
-    { toggleFile : String -> msg
+    { setFileVisibility : String -> Visibility -> msg
     , toggleFullFile : String -> msg
     , toggleReviewed : String -> msg
-    , toggleHunk : String -> String -> msg
+    , setHunkVisibility : String -> String -> Visibility -> msg
     , toggleSourceFold : String -> String -> msg
     , selectMoveTarget : String -> String -> msg
     , openInlineComposer : Anchor -> msg
@@ -33,6 +34,7 @@ type alias Actions msg =
 type alias Config msg =
     { layout : Layout
     , lineOptions : LineOptions
+    , defaultVisibility : Visibility
     , file : FileIndex.File
     , diff : DiffView.FileState
     , collaboration : Collaboration.FileState
@@ -94,12 +96,13 @@ lineOptions whitespace syntax =
             PreserveWhitespaceWithoutSyntax
 
 
-view : Actions msg -> Layout -> LineOptions -> String -> FileIndex.File -> DiffView.FileState -> Collaboration.FileState -> Html msg
-view actions layout_ lineOptions_ githubFileUrl fileModel diff collaboration =
+view : Actions msg -> Layout -> LineOptions -> Visibility -> String -> FileIndex.File -> DiffView.FileState -> Collaboration.FileState -> Html msg
+view actions layout_ lineOptions_ defaultVisibility githubFileUrl fileModel diff collaboration =
     let
         config =
             { layout = layout_
             , lineOptions = lineOptions_
+            , defaultVisibility = defaultVisibility
             , file = fileModel
             , diff = diff
             , collaboration = collaboration
@@ -110,8 +113,11 @@ view actions layout_ lineOptions_ githubFileUrl fileModel diff collaboration =
         file =
             FileIndex.change fileModel
 
+        visibility =
+            DiffView.fileVisibility config.defaultVisibility config.diff
+
         collapsed =
-            DiffView.fileIsCollapsed config.diff
+            visibility == Collapsed
 
         fullFile =
             DiffView.fileFullFile config.diff
@@ -121,7 +127,12 @@ view actions layout_ lineOptions_ githubFileUrl fileModel diff collaboration =
     in
     article [ classList [ ( "diff-panel", True ), ( "is-active", reviewed ) ], id (fileAnchor file.path) ]
         [ header [ class "diff-file-header" ]
-            [ button [ type_ "button", class "file-header-main", onClick (config.actions.toggleFile file.path) ]
+            [ button
+                [ type_ "button"
+                , class "file-header-main"
+                , attribute "aria-expanded" (ariaBool (not collapsed))
+                , onClick (config.actions.setFileVisibility file.path (opposite visibility))
+                ]
                 [ span [ class "file-collapse" ] [ text (disclosure collapsed) ]
                 , span [ class ("file-status status-" ++ Review.fileStatusToString file.status) ] [ text (Review.fileStatusGlyph file.status) ]
                 , strong [] [ text file.path ]
@@ -137,6 +148,11 @@ view actions layout_ lineOptions_ githubFileUrl fileModel diff collaboration =
 
                     FileDeleted ->
                         text ""
+                , roleBadge file.role
+                , span [ class "file-delta" ]
+                    [ span [ class "plus" ] [ text ("+" ++ String.fromInt file.additions) ]
+                    , span [ class "minus" ] [ text ("−" ++ String.fromInt file.deletions) ]
+                    ]
                 ]
             , div [ class "file-actions", attribute "data-ignore-file-collapse" "true" ]
                 [ fullFileButton config.actions file.path fullFile
@@ -152,6 +168,7 @@ view actions layout_ lineOptions_ githubFileUrl fileModel diff collaboration =
                     ]
                 ]
             ]
+        , dependencySummary config
         , if collapsed then
             text ""
 
@@ -206,6 +223,203 @@ fullFileButton actions path fullFile =
                     ( "Full file", False )
     in
     button [ type_ "button", disabled loading, onClick (actions.toggleFullFile path) ] [ text label ]
+
+
+opposite : Visibility -> Visibility
+opposite visibility =
+    case visibility of
+        Expanded ->
+            Collapsed
+
+        Collapsed ->
+            Expanded
+
+
+ariaBool : Bool -> String
+ariaBool value =
+    if value then
+        "true"
+
+    else
+        "false"
+
+
+{-| Code needs no badge; every other role says what the file is for.
+-}
+roleBadge : FileRole -> Html msg
+roleBadge role =
+    let
+        badge =
+            span [ class ("role-badge role-" ++ FileRole.toKey role) ] [ text (FileRole.label role) ]
+    in
+    case role of
+        FileRole.Source ->
+            text ""
+
+        FileRole.Config ->
+            badge
+
+        FileRole.Test ->
+            badge
+
+        FileRole.Fixture ->
+            badge
+
+        FileRole.Snapshot ->
+            badge
+
+        FileRole.Lockfile ->
+            badge
+
+        FileRole.Generated ->
+            badge
+
+        FileRole.Vendored ->
+            badge
+
+        FileRole.Docs ->
+            badge
+
+
+hunkLabel : HunkKind -> Html msg
+hunkLabel kind =
+    span [ class "hunk-note" ]
+        [ text
+            (case kind of
+                TestHunk ->
+                    "tests"
+
+                ImportHunk { added, removed } ->
+                    "imports"
+                        ++ (if added > 0 then
+                                " +" ++ String.fromInt added
+
+                            else
+                                ""
+                           )
+                        ++ (if removed > 0 then
+                                " −" ++ String.fromInt removed
+
+                            else
+                                ""
+                           )
+
+                MovedHunk path ->
+                    "moved code · " ++ path
+            )
+        ]
+
+
+{-| A lockfile's dependency changes, shown whether or not the patch is open:
+they are what a reviewer reads instead of the patch.
+-}
+dependencySummary : Config msg -> Html msg
+dependencySummary config =
+    case FileIndex.analysis config.file |> Maybe.map .dependencies of
+        Just (FeatureComplete []) ->
+            div [ class "dependency-summary" ] [ span [ class "dependency-empty" ] [ text "No dependency versions changed" ] ]
+
+        Just (FeatureComplete changes) ->
+            div [ class "dependency-summary" ]
+                [ strong [] [ text (dependencyCount changes) ]
+                , div [ class "dependency-chips" ] (List.map dependencyChip changes)
+                ]
+
+        Just (FeatureSkipped _) ->
+            text ""
+
+        Just FeatureDisabled ->
+            text ""
+
+        Nothing ->
+            text ""
+
+
+dependencyCount : List DependencyChange -> String
+dependencyCount changes =
+    let
+        count predicate noun =
+            case List.length (List.filter predicate changes) of
+                0 ->
+                    Nothing
+
+                amount ->
+                    Just (String.fromInt amount ++ " " ++ noun)
+    in
+    [ count isUpdated "updated", count isAdded "added", count isRemoved "removed" ]
+        |> List.filterMap identity
+        |> String.join " · "
+
+
+isUpdated : DependencyChange -> Bool
+isUpdated change =
+    case change of
+        DependencyUpdated _ _ ->
+            True
+
+        DependencyAdded _ _ ->
+            False
+
+        DependencyRemoved _ _ ->
+            False
+
+
+isAdded : DependencyChange -> Bool
+isAdded change =
+    case change of
+        DependencyAdded _ _ ->
+            True
+
+        DependencyUpdated _ _ ->
+            False
+
+        DependencyRemoved _ _ ->
+            False
+
+
+isRemoved : DependencyChange -> Bool
+isRemoved change =
+    case change of
+        DependencyRemoved _ _ ->
+            True
+
+        DependencyAdded _ _ ->
+            False
+
+        DependencyUpdated _ _ ->
+            False
+
+
+dependencyChip : DependencyChange -> Html msg
+dependencyChip change =
+    let
+        versions =
+            String.join ", "
+    in
+    case change of
+        DependencyAdded name added ->
+            span [ class "dependency-chip is-added" ] [ text ("+ " ++ name ++ " " ++ versions added) ]
+
+        DependencyRemoved name removed ->
+            span [ class "dependency-chip is-deleted" ] [ text ("− " ++ name ++ " " ++ versions removed) ]
+
+        DependencyUpdated name { from, to } ->
+            span [ class "dependency-chip is-updated" ]
+                [ text
+                    (name
+                        ++ " "
+                        ++ (case ( from, to ) of
+                                ( [], _ ) ->
+                                    "+" ++ versions to
+
+                                ( _, [] ) ->
+                                    "−" ++ versions from
+
+                                _ ->
+                                    versions from ++ " → " ++ versions to
+                           )
+                    )
+                ]
 
 
 disclosure : Bool -> String
@@ -326,8 +540,23 @@ layoutClass layout_ =
 hunkView : Config msg -> FileChange -> Hunk -> Html msg
 hunkView config file hunk =
     let
+        note =
+            FileIndex.hunkNote hunk.id config.file
+
+        visibility =
+            DiffView.hunkVisibility
+                (case note of
+                    Just _ ->
+                        Collapsed
+
+                    Nothing ->
+                        Expanded
+                )
+                hunk.id
+                config.diff
+
         collapsed =
-            DiffView.fileIsHunkCollapsed hunk.id config.diff
+            visibility == Collapsed
 
         rows =
             Diff.splitRows (ignoresWhitespace config.lineOptions) hunk
@@ -336,9 +565,15 @@ hunkView config file hunk =
             analysisPresentation config
     in
     section [ class "diff-hunk" ]
-        [ button [ type_ "button", class "hunk-header", onClick (config.actions.toggleHunk file.path hunk.id) ]
+        [ button
+            [ type_ "button"
+            , class "hunk-header"
+            , attribute "aria-expanded" (ariaBool (not collapsed))
+            , onClick (config.actions.setHunkVisibility file.path hunk.id (opposite visibility))
+            ]
             [ span [] [ text (disclosure collapsed) ]
             , code [] [ text hunk.header ]
+            , note |> Maybe.map (.kind >> hunkLabel) |> Maybe.withDefault (text "")
             ]
         , if collapsed then
             text ""

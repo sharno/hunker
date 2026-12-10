@@ -115,6 +115,18 @@
 - Diff rows follow GitHub's metrics and colors: 12px monospace on a 20px line,
   no row padding or borders, 28px hunk headers. Badges in a row must fit inside
   20px; only wrapped code makes a row taller. A browser test pins the heights.
+- A review orders files by `FileRole.Group` (code, config, tests, docs,
+  generated and lockfiles); the sidebar groups and the panel order come from one
+  list. Folder collapse keys are scoped by group.
+- A file panel's default visibility comes from its role through
+  `Settings.roleVisibility` and reaches the lazy panel as one `Visibility`
+  argument. `DiffView` stores only user overrides (`Automatic | Forced`, and a
+  hunk-id dictionary), so an untouched file keeps the shared empty state.
+  Selecting a file opens it. Nothing is marked reviewed automatically, and
+  review progress counts collapsed-by-role files apart from the rest.
+- Hunks the analysis marks foldable (`HunkNote`: tests, imports, exact moves)
+  start collapsed with a label. Both sides key hunks by their header starts
+  through `Hunker.Diff.hunkId`.
 - Use a shrinkable `minmax(0, 1fr)` code track, `min-width: 0`,
   `white-space: break-spaces`, and `overflow-wrap: anywhere` for diff code.
   Verify split columns with a real-browser layout test.
@@ -242,6 +254,17 @@
   after the first load is used immediately.
 - Blob sides are `Contents::Text | NotText`. A binary or non-UTF-8 file is
   skipped by analysis with a reason and never fails the whole review.
+- Every `FileChange` carries a closed `FileRole`, decided once in
+  `revision::load`: `.gitattributes` linguist attributes first (evaluated by
+  `git check-attr`, at the head tree locally or on the fetched root file for
+  GitHub backing), then a generated-file header the patch shows, then the
+  `RULES` path table in `file_role.rs`. An explicitly unset linguist attribute
+  disables the matching rule. Add path conventions to the table, not to code.
+- Hunk notes and lockfile dependency changes belong to the semantic analysis
+  feature. Test and import regions come from the retained Tree-sitter forest
+  (`hunks::Regions`), moved hunks only from exact moves, and dependency changes
+  from both file-pair sides through the `lockfile.rs` format table. Generated,
+  lockfile, and vendored files take no part in move detection.
 - Review comments carry a `CommentAnchor` (`Current`, `Outdated`, `File`); only
   `Current` threads render on a diff line.
 - Instants are `Timestamp`, parsed from RFC 3339 at the Git or GitHub boundary

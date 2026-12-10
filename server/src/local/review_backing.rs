@@ -126,7 +126,7 @@ impl Local {
         base: &Oid,
         head: &Oid,
         pull: Option<PullNumber>,
-    ) -> AppResult<Option<String>> {
+    ) -> AppResult<Option<(LocalGitRepository, String)>> {
         let Some(found) = self.materialize(repository, base, head, pull).await? else {
             return Ok(None);
         };
@@ -144,7 +144,7 @@ impl Local {
                 "--",
             ])
             .await?;
-        Ok(Some(diff))
+        Ok(Some((found, diff)))
     }
 
     pub async fn load_file_pairs_at(

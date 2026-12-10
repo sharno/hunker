@@ -2,11 +2,13 @@ module MainProgramTest exposing (suite)
 
 import Expect
 import Html.Attributes
+import Hunker.Domain.FileRole as FileRole
 import Hunker.Domain.Git as Git
 import Hunker.Domain.Settings as Settings
 import Hunker.Effect as AppEffect
 import Hunker.Page.Repository as Repository
 import Hunker.Page.Review as Review
+import Hunker.Review.View.DiffPanel as DiffPanel
 import Json.Encode as Encode
 import Main
 import ProgramTest
@@ -348,7 +350,169 @@ suite =
                         )
                     |> ProgramTest.simulateHttpOk "GET" "/api/repository/pulls?repository=example%2Fmissing&state=open&page=1" repositoryPullsJson
                     |> ProgramTest.expectViewHas [ text "Pull requests for example/missing", text "Remote pull request" ]
+        , test "groups files by role and starts tests and lockfiles collapsed" <|
+            \() ->
+                rolesReview
+                    |> ProgramTest.ensureView
+                        (Query.find [ class "file-sidebar-tree" ]
+                            >> Query.findAll [ class "file-group-header" ]
+                            >> Query.count (Expect.equal 3)
+                        )
+                    |> ProgramTest.ensureView (panelExpanded "src/lib.rs" "true")
+                    |> ProgramTest.ensureView (panelExpanded "src/lib.test.ts" "false")
+                    |> ProgramTest.ensureView (panelExpanded "Cargo.lock" "false")
+                    |> ProgramTest.expectViewHas [ text "0/1", text "reviewed", text "0/2", text "collapsed by role" ]
+        , test "opens a collapsed role panel on request and keeps it open" <|
+            \() ->
+                rolesReview
+                    |> ProgramTest.within (Query.find [ attribute (Html.Attributes.id (DiffPanel.fileAnchor "src/lib.test.ts")) ])
+                        (ProgramTest.clickButton "src/lib.test.ts")
+                    |> ProgramTest.ensureView (panelExpanded "src/lib.test.ts" "true")
+                    |> ProgramTest.simulateHttpOk "GET" analysisRequest rolesAnalysisJson
+                    |> ProgramTest.expectView (panelExpanded "src/lib.test.ts" "true")
+        , test "marking a collapsed-role file reviewed counts it apart from code" <|
+            \() ->
+                rolesReview
+                    |> ProgramTest.within (Query.find [ attribute (Html.Attributes.id (DiffPanel.fileAnchor "Cargo.lock")) ])
+                        (ProgramTest.clickButton "Mark reviewed")
+                    |> ProgramTest.expectViewHas [ text "0/1", text "1/2" ]
+        , test "folds hunks the analysis marks and labels why" <|
+            \() ->
+                rolesReview
+                    |> ProgramTest.ensureView (hunksCollapsed "src/lib.rs" 0)
+                    |> ProgramTest.simulateHttpOk "GET" analysisRequest rolesAnalysisJson
+                    |> ProgramTest.ensureView (hunksCollapsed "src/lib.rs" 1)
+                    |> ProgramTest.ensureViewHas [ class "hunk-note", text "tests" ]
+                    |> ProgramTest.within (Query.find [ attribute (Html.Attributes.id (DiffPanel.fileAnchor "src/lib.rs")) ])
+                        (ProgramTest.clickButton "@@ -5 +5 @@")
+                    |> ProgramTest.expectView (hunksCollapsed "src/lib.rs" 0)
+        , test "summarizes lockfile dependency changes on its collapsed panel" <|
+            \() ->
+                rolesReview
+                    |> ProgramTest.simulateHttpOk "GET" analysisRequest rolesAnalysisJson
+                    |> ProgramTest.ensureView (panelExpanded "Cargo.lock" "false")
+                    |> ProgramTest.expectViewHas [ text "1 updated", text "serde 1.0.200 → 1.0.210" ]
+        , test "a role setting changes which panels start collapsed" <|
+            \() ->
+                rolesReview
+                    |> ProgramTest.update (reviewSetting (Settings.SetRoleVisibility FileRole.Test Settings.Expanded))
+                    |> ProgramTest.expectView (panelExpanded "src/lib.test.ts" "true")
         ]
+
+
+{-| A full-diff pull request with one file of each group the tests need.
+-}
+rolesReview : ProgramTest.ProgramTest Main.Model Main.Msg (AppEffect.Effect Main.Msg)
+rolesReview =
+    startedAt "/example/hunker/pull/42/files"
+        |> ProgramTest.simulateHttpOk "GET" "/api/settings" settingsJson
+        |> ProgramTest.simulateHttpOk "GET" reviewRequest rolesReviewJson
+        |> ProgramTest.update (reviewSetting (Settings.SetReviewScope Settings.FullDiff))
+
+
+panelExpanded : String -> String -> Query.Single msg -> Expect.Expectation
+panelExpanded path expanded =
+    Query.find [ attribute (Html.Attributes.id (DiffPanel.fileAnchor path)) ]
+        >> Query.find [ class "file-header-main" ]
+        >> Query.has [ attribute (Html.Attributes.attribute "aria-expanded" expanded) ]
+
+
+hunksCollapsed : String -> Int -> Query.Single msg -> Expect.Expectation
+hunksCollapsed path count =
+    Query.find [ attribute (Html.Attributes.id (DiffPanel.fileAnchor path)) ]
+        >> Query.findAll [ class "hunk-header", attribute (Html.Attributes.attribute "aria-expanded" "false") ]
+        >> Query.count (Expect.equal count)
+
+
+rolesReviewJson : String
+rolesReviewJson =
+    let
+        file path role patch =
+            Encode.object
+                [ ( "path", Encode.string path )
+                , ( "status", Encode.string "modified" )
+                , ( "additions", Encode.int 2 )
+                , ( "deletions", Encode.int 2 )
+                , ( "patch", Encode.string patch )
+                , ( "role", Encode.string role )
+                ]
+    in
+    Encode.encode 0 <|
+        Encode.object
+            [ ( "title", Encode.string "Classify review files" )
+            , ( "author", Encode.string "agent" )
+            , ( "base", Encode.string "main" )
+            , ( "head", Encode.string "feature/roles" )
+            , ( "files"
+              , Encode.list identity
+                    [ file "Cargo.lock" "lockfile" "@@ -3 +3 @@\n-version = \"1.0.200\"\n+version = \"1.0.210\""
+                    , file "src/lib.rs" "source" "@@ -1 +1 @@\n-fn a() {}\n+fn a() { 1 }\n@@ -5 +5 @@\n-    fn t() {}\n+    fn t() { 2 }"
+                    , file "src/lib.test.ts" "test" "@@ -1 +1 @@\n-it(\"a\");\n+it(\"b\");"
+                    ]
+              )
+            , ( "revision"
+              , Encode.object
+                    [ ( "baseOid", Encode.string "1111111111111111111111111111111111111111" )
+                    , ( "headOid", Encode.string "2222222222222222222222222222222222222222" )
+                    , ( "headRef", Encode.string "feature/roles" )
+                    ]
+              )
+            , ( "source", Encode.object [ ( "_tag", Encode.string "GitHub" ) ] )
+            ]
+
+
+rolesAnalysisJson : String
+rolesAnalysisJson =
+    let
+        disabled_ =
+            Encode.object [ ( "_tag", Encode.string "Disabled" ) ]
+
+        analysis path hunks dependencies =
+            Encode.object
+                [ ( "path", Encode.string path )
+                , ( "semantic", disabled_ )
+                , ( "syntax", disabled_ )
+                , ( "wordDiff", disabled_ )
+                , ( "hunks", hunks )
+                , ( "dependencies", dependencies )
+                ]
+
+        complete value =
+            Encode.object [ ( "_tag", Encode.string "Complete" ), ( "value", value ) ]
+    in
+    Encode.encode 0 <|
+        Encode.object
+            [ ( "files"
+              , Encode.list identity
+                    [ analysis "src/lib.rs"
+                        (complete
+                            (Encode.list identity
+                                [ Encode.object
+                                    [ ( "oldStart", Encode.int 5 )
+                                    , ( "newStart", Encode.int 5 )
+                                    , ( "kind", Encode.object [ ( "_tag", Encode.string "Tests" ) ] )
+                                    ]
+                                ]
+                            )
+                        )
+                        disabled_
+                    , analysis "Cargo.lock"
+                        disabled_
+                        (complete
+                            (Encode.list identity
+                                [ Encode.object
+                                    [ ( "_tag", Encode.string "Updated" )
+                                    , ( "name", Encode.string "serde" )
+                                    , ( "from", Encode.list Encode.string [ "1.0.200" ] )
+                                    , ( "to", Encode.list Encode.string [ "1.0.210" ] )
+                                    ]
+                                ]
+                            )
+                        )
+                    ]
+              )
+            , ( "moves", Encode.list identity [] )
+            ]
 
 
 started : ProgramTest.ProgramTest Main.Model Main.Msg (AppEffect.Effect Main.Msg)
@@ -438,17 +602,17 @@ simulateEffect effect =
 
 settingsJson : String
 settingsJson =
-    """{"settings":{"repositoriesRoot":"~/src","cacheRoot":"/tmp/hunker/repositories","reviewScope":"file","viewMode":"split","ignoreWhitespace":true,"semantic":true,"inlineDiffMode":"token","syntaxHighlighting":true,"diffColors":true,"sidebarCollapsed":false,"showGitHubReviews":true,"topBarCollapsed":false},"configPath":"/tmp/hunker/settings.json"}"""
+    """{"settings":{"repositoriesRoot":"~/src","cacheRoot":"/tmp/hunker/repositories","reviewScope":"file","viewMode":"split","ignoreWhitespace":true,"semantic":true,"inlineDiffMode":"token","syntaxHighlighting":true,"diffColors":true,"collapsedRoles":["test","fixture","snapshot","lockfile","generated","vendored"],"sidebarCollapsed":false,"showGitHubReviews":true,"topBarCollapsed":false},"configPath":"/tmp/hunker/settings.json"}"""
 
 
 settingsSemanticOffJson : String
 settingsSemanticOffJson =
-    """{"settings":{"repositoriesRoot":"~/src","cacheRoot":"/tmp/hunker/repositories","reviewScope":"file","viewMode":"split","ignoreWhitespace":true,"semantic":false,"inlineDiffMode":"token","syntaxHighlighting":true,"diffColors":true,"sidebarCollapsed":false,"showGitHubReviews":true,"topBarCollapsed":false},"configPath":"/tmp/hunker/settings.json"}"""
+    """{"settings":{"repositoriesRoot":"~/src","cacheRoot":"/tmp/hunker/repositories","reviewScope":"file","viewMode":"split","ignoreWhitespace":true,"semantic":false,"inlineDiffMode":"token","syntaxHighlighting":true,"diffColors":true,"collapsedRoles":["test","fixture","snapshot","lockfile","generated","vendored"],"sidebarCollapsed":false,"showGitHubReviews":true,"topBarCollapsed":false},"configPath":"/tmp/hunker/settings.json"}"""
 
 
 settingsSemanticAndWhitespaceOffJson : String
 settingsSemanticAndWhitespaceOffJson =
-    """{"settings":{"repositoriesRoot":"~/src","cacheRoot":"/tmp/hunker/repositories","reviewScope":"file","viewMode":"split","ignoreWhitespace":false,"semantic":false,"inlineDiffMode":"token","syntaxHighlighting":true,"diffColors":true,"sidebarCollapsed":false,"showGitHubReviews":true,"topBarCollapsed":false},"configPath":"/tmp/hunker/settings.json"}"""
+    """{"settings":{"repositoriesRoot":"~/src","cacheRoot":"/tmp/hunker/repositories","reviewScope":"file","viewMode":"split","ignoreWhitespace":false,"semantic":false,"inlineDiffMode":"token","syntaxHighlighting":true,"diffColors":true,"collapsedRoles":["test","fixture","snapshot","lockfile","generated","vendored"],"sidebarCollapsed":false,"showGitHubReviews":true,"topBarCollapsed":false},"configPath":"/tmp/hunker/settings.json"}"""
 
 
 repositoriesJson : String
@@ -622,6 +786,7 @@ reviewJson =
                         , ( "additions", Encode.int 1 )
                         , ( "deletions", Encode.int 1 )
                         , ( "patch", Encode.string "@@ -1 +1 @@\n-const greeting = \"hi\";\n+const greeting = \"hello\";" )
+                        , ( "role", Encode.string "source" )
                         ]
                     , Encode.object
                         [ ( "path", Encode.string "src/other.ts" )
@@ -629,6 +794,7 @@ reviewJson =
                         , ( "additions", Encode.int 1 )
                         , ( "deletions", Encode.int 1 )
                         , ( "patch", Encode.string "@@ -1 +1 @@\n-export const other = false;\n+export const other = true;" )
+                        , ( "role", Encode.string "source" )
                         ]
                     ]
               )

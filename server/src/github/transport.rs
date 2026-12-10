@@ -127,6 +127,31 @@ impl GitHub {
             .map_err(|error| AppError::upstream(format!("GitHub stopped sending data: {error}")))
     }
 
+    /// Reads a resource that may not exist: 404 is `None`, every other
+    /// failure stays an error.
+    pub(super) async fn optional_bytes(
+        &self,
+        url: &str,
+        accept: &str,
+    ) -> AppResult<Option<Vec<u8>>> {
+        let response = self
+            .authenticated_request(Method::GET, url, accept)
+            .send()
+            .await
+            .map_err(|error| AppError::upstream(format!("Could not reach GitHub: {error}")))?;
+        match response.status() {
+            StatusCode::NOT_FOUND => Ok(None),
+            status if status.is_success() => response
+                .bytes()
+                .await
+                .map(|bytes| Some(bytes.to_vec()))
+                .map_err(|error| {
+                    AppError::upstream(format!("GitHub stopped sending data: {error}"))
+                }),
+            status => Err(rejection(status, &self.credential)),
+        }
+    }
+
     pub(super) async fn text(&self, url: &str, accept: &str) -> AppResult<String> {
         self.request(Method::GET, url, accept)
             .await?

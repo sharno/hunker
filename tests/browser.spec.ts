@@ -8,6 +8,16 @@ type FileChange = {
   additions: number;
   deletions: number;
   patch: string;
+  role:
+    | "source"
+    | "config"
+    | "test"
+    | "fixture"
+    | "snapshot"
+    | "lockfile"
+    | "generated"
+    | "vendored"
+    | "docs";
 };
 
 type ReviewDocument = {
@@ -50,6 +60,14 @@ const settings = {
   inlineDiffMode: "token",
   syntaxHighlighting: true,
   diffColors: true,
+  collapsedRoles: [
+    "test",
+    "fixture",
+    "snapshot",
+    "lockfile",
+    "generated",
+    "vendored",
+  ],
   sidebarCollapsed: false,
   showGitHubReviews: true,
   topBarCollapsed: false,
@@ -72,6 +90,7 @@ const reviewResponse = {
     {
       path: "src/long.ts",
       status: "modified",
+      role: "source",
       additions: 1,
       deletions: 1,
       patch: `@@ -1 +1 @@\n-${longLine}\n+export const description = "short review text";`,
@@ -79,6 +98,7 @@ const reviewResponse = {
     {
       path: "src/other.ts",
       status: "modified",
+      role: "source",
       additions: 1,
       deletions: 1,
       patch:
@@ -695,6 +715,7 @@ test("keeps the review file list sticky with its own scrollbar", async ({
   const files = Array.from({ length: 80 }, (_, index) => ({
     path: `src/feature-${String(index).padStart(2, "0")}/file.ts`,
     status: "modified" as const,
+    role: "source" as const,
     additions: 1,
     deletions: 1,
     patch: `@@ -1 +1 @@\n-export const value = ${index};\n+export const value = ${index + 1};`,
@@ -773,6 +794,7 @@ test("keeps every deferred diff line available to native browser Find", async ({
         {
           path: "src/generated.ts",
           status: "added",
+          role: "source",
           additions: lines.length,
           deletions: 0,
           patch: `@@ -0,0 +1,${lines.length} @@\n${lines.map((line) => `+${line}`).join("\n")}`,
@@ -955,6 +977,11 @@ function fulfillReviewAnalysis(route: Route) {
         path === "src/long.ts"
           ? { old: [], new: [{ line: 1, ranges: [{ start: 0, end: 6 }] }] }
           : { old: [], new: [] },
+    },
+    hunks: { _tag: "Complete", value: [] },
+    dependencies: {
+      _tag: "Skipped",
+      reason: "This file is not a lockfile Hunker can read.",
     },
   });
   return fulfillJson(route, {

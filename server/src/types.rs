@@ -3,6 +3,8 @@ use std::{fmt, num::NonZeroUsize, path::PathBuf, sync::Arc};
 use serde::{Deserialize, Serialize};
 use time::format_description::well_known::Rfc3339;
 
+use crate::file_role::FileRole;
+
 /// Declares a `String` newtype whose only constructor is a normalizing parser,
 /// so serde, query extraction, and internal callers share one boundary check.
 macro_rules! validated_string {
@@ -251,6 +253,7 @@ pub struct FileChange {
     pub additions: usize,
     pub deletions: usize,
     pub patch: String,
+    pub role: FileRole,
 }
 
 impl FileChange {
@@ -265,6 +268,7 @@ impl FileChange {
 pub struct FilePair {
     pub path: RelativePath,
     pub status: FileStatus,
+    pub role: FileRole,
     pub old_text: String,
     pub new_text: String,
 }
@@ -291,6 +295,7 @@ impl PairRead {
             (Contents::Text(old_text), Contents::Text(new_text)) => Self::Text(FilePair {
                 path: file.path.clone(),
                 status: file.status.clone(),
+                role: file.role,
                 old_text,
                 new_text,
             }),
@@ -450,6 +455,7 @@ mod tests {
             additions: 0,
             deletions: 0,
             patch: String::new(),
+            role: FileRole::Source,
         };
         assert_eq!(
             serde_json::to_value(&change).unwrap(),
@@ -459,7 +465,8 @@ mod tests {
                 "previousPath": "src/old.rs",
                 "additions": 0,
                 "deletions": 0,
-                "patch": ""
+                "patch": "",
+                "role": "source"
             })
         );
         assert_eq!(change.path_on(Side::Old).unwrap().as_str(), "src/old.rs");
