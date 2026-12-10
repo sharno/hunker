@@ -1,6 +1,6 @@
 {
   "name": "hunker",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "type": "module",
   "scripts": {
@@ -10,7 +10,7 @@
     "elm:format": "elm-format elm/src tests --yes",
     "elm:format:check": "elm-format elm/src tests --validate",
     "elm:test": "elm-test",
-    "extension:build": "bun build extension/src/background.ts extension/src/popup.ts --outdir extension/dist --format esm --target browser && cp extension/manifest.json extension/popup.html extension/dist/",
+    "extension:build": "bun build extension/src/background.ts extension/src/popup.ts --outdir extension/dist --format esm --target browser && cp extension/manifest.json extension/popup.html extension/dist/ && mkdir -p extension/dist/icons && cp extension/icons/*.png extension/dist/icons/",
     "contracts:write": "cargo run --quiet -p hunker -- --write-contract-fixtures",
     "contracts:check": "cargo run --quiet -p hunker -- --check-contract-fixtures",
     "build": "cargo build --release -p hunker",

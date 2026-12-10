@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <!-- The app bar's brand mark: a lime tile with one pair of rounded corners, tilted -3°. -->
+  <g transform="rotate(-3 64 64)">
+    <path fill="#d8ff52" d="M36 8H112a8 8 0 0 1 8 8V92a28 28 0 0 1-28 28H16a8 8 0 0 1-8-8V36A28 28 0 0 1 36 8Z"/>
+    <path fill="#101b2c" d="M37 34h19v22h16V34h19v60H72V71H56v23H37Z"/>
+  </g>
+</svg>

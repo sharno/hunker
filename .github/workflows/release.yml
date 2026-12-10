@@ -1,6 +1,7 @@
 # Pushing a vX.Y.Z tag that matches server/Cargo.toml builds a self-contained
 # `hunker` binary per platform, publishes them as a GitHub release, and points
-# the sharno/homebrew-tap formula at them.
+# the sharno/homebrew-tap formula at them. The release also carries the
+# extension as a zip ready to upload to the Chrome Web Store.
 name: Release
 
 on:
@@ -62,12 +63,17 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+      - run: bun install --frozen-lockfile
+      - name: Package the extension for the Chrome Web Store
+        run: |
+          bun run extension:build
+          (cd extension/dist && zip -qr "$GITHUB_WORKSPACE/dist/hunker-extension-$GITHUB_REF_NAME.zip" .)
       - name: Publish the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         run:
-          gh release create "$GITHUB_REF_NAME" dist/*.tar.gz --verify-tag
-          --generate-notes
+          gh release create "$GITHUB_REF_NAME" dist/*.tar.gz dist/*.zip
+          --verify-tag --generate-notes
       - uses: actions/checkout@v7
         with:
           repository: sharno/homebrew-tap

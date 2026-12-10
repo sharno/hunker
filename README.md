@@ -1,45 +1,103 @@
 # Hunker
 
-Hunker is a fast local pull-request and Git branch diff viewer for reviewing
-human- and agent-written changes. It combines Git word alignment, syntax
-highlighting, ast-grep/tree-sitter semantic changes, cross-file move detection,
-whitespace filtering, and GitHub review conversations in one focused UI.
+Review pull requests on your machine, fast. Hunker opens any GitHub pull
+request, commit, or comparison as a syntax-highlighted, side-by-side diff with
+semantic changes, word-level highlights, moved-code detection, and the PR's
+review threads. You can reply, comment, and approve without leaving it.
 
-The frontend is Elm 0.19.2. The backend is Rust with Axum and Tokio. A single
-Rust process compiles, embeds, and serves the optimized Elm application,
-Tailwind CSS, and typed API.
+![A pull request in Hunker: semantic changes above a syntax-highlighted diff](docs/screenshots/semantic.png)
 
-## Install
+## Quick start
 
 ```bash
-brew install sharno/tap/hunker
+brew install sharno/tap/hunker && brew services start hunker
 ```
 
-Run `hunker`, or `brew services start hunker` to keep it running, and open
-[http://127.0.0.1:5173](http://127.0.0.1:5173). `hunker --help` lists the
-environment variables. Git must be on `PATH`.
+Open [http://127.0.0.1:5173](http://127.0.0.1:5173) and paste a GitHub pull
+request URL. Or replace `github.com` with `127.0.0.1:5173` in any PR URL:
 
-### Open GitHub links in Hunker
+```text
+https://github.com/astral-sh/uv/pull/23628
+http://127.0.0.1:5173/astral-sh/uv/pull/23628
+```
 
-The Chrome extension in `extension/` redirects GitHub links to the running
-Hunker. Pull requests, commits, and comparisons redirect by default; files,
-commit history, and pull-request lists are an opt-in. Links that start in Hunker
-or on github.com stay on GitHub, so "Open on GitHub" and GitHub's own navigation
-keep working. Its popup opens the current GitHub page in Hunker and sets the
-port.
+Private repositories use `GITHUB_TOKEN`, `GH_TOKEN`, or your `gh auth login`
+session. The token never reaches the browser.
 
-The extension redirects only while `/api/about` on that port answers as Hunker,
-so a stopped Hunker, or another server such as Vite on 5173, leaves GitHub links
-alone. To install it, open `chrome://extensions`, turn on Developer mode, choose
-Load unpacked, and pick `$(brew --prefix)/var/hunker/extension`, or
-`extension/dist` after `bun run extension:build` in a checkout.
+Homebrew works on macOS and Linux. Git must be on `PATH`.
 
-### Releases
+## Open GitHub links in Hunker
 
-Hunker ships as one self-contained binary per platform. Pushing a `vX.Y.Z` tag
-that matches `server/Cargo.toml` runs `.github/workflows/release.yml`, which
-builds macOS and Linux binaries, publishes a GitHub release, and points the
-[sharno/homebrew-tap](https://github.com/sharno/homebrew-tap) formula at it.
+The Hunker Chrome extension sends pull requests, commits, and comparisons you
+open on GitHub straight to Hunker. It redirects only while Hunker is running, so
+GitHub behaves as usual when it isn't.
+
+Until the Chrome Web Store listing is live, load it from the Homebrew install:
+
+1. Open `chrome://extensions` and turn on **Developer mode**.
+2. Click **Load unpacked**.
+3. Pick the folder this prints:
+
+   ```bash
+   echo "$(brew --prefix)/var/hunker/extension"
+   ```
+
+`brew upgrade` refreshes that folder in place, so Chrome keeps the extension.
+The popup opens the current GitHub page in Hunker, chooses which pages redirect,
+and sets the port.
+
+## What you get
+
+![Word-level changes in a side-by-side Rust diff](docs/screenshots/review.png)
+
+- Side-by-side or unified diffs with syntax highlighting for Rust, TypeScript,
+  JavaScript, Python, and OpenTofu/HCL
+- Word- or character-level change highlights, with whitespace-only changes
+  hidden
+- Semantic summaries from Tree-sitter: inserted, deleted, updated, and renamed
+  declarations
+- Moved-code detection across files, with jump links between both ends
+- Full-file expansion pinned to the reviewed revision
+- The PR's commits, each viewable as its own diff
+- A file tree, change search, and per-file "Mark reviewed"
+
+![A review thread on a diff line, with a reply box](docs/screenshots/conversation.png)
+
+- GitHub review threads on their diff lines; reply, comment, approve, or request
+  changes from Hunker
+- Local clones: reviews read diffs from your checkout when one exists and fall
+  back to GitHub when it doesn't
+- Repository pages with a file browser, `git grep` and fuzzy search, branches,
+  and pull lists
+
+URLs mirror GitHub's (`/:owner/:repo/pull/:number/files`, `/commit/:sha`,
+`/compare/:range`, `/blob/:ref/:path`), so links are safe to share and reload.
+Display preferences live in `~/.config/hunker/settings.json`.
+
+## Update and remove
+
+```bash
+brew upgrade hunker && brew services restart hunker
+```
+
+```bash
+brew services stop hunker && brew uninstall hunker
+```
+
+## Configuration
+
+| Variable             | Default                          | Purpose                             |
+| -------------------- | -------------------------------- | ----------------------------------- |
+| `HUNKER_PORT`        | `5173`                           | Port Hunker listens on              |
+| `HUNKER_REPOS_ROOT`  | `~/src`                          | Where Hunker looks for local clones |
+| `HUNKER_CACHE_ROOT`  | `/tmp/hunker/repositories`       | Where Hunker puts clones it makes   |
+| `HUNKER_CONFIG_FILE` | `~/.config/hunker/settings.json` | Settings file                       |
+
+`hunker --help` lists them too. See
+[`docs/local-git-backing.md`](docs/local-git-backing.md) for how local clones
+back a review.
+
+# Development
 
 ## Run locally
 
@@ -64,61 +122,6 @@ Private GitHub repositories use credentials in this order:
 
 The token never enters the browser. Run `gh auth login` if a private repository
 is unavailable.
-
-## GitHub-shaped routes
-
-Replace `github.com` with the Hunker host for the focused views Hunker supports:
-
-- `/:owner/:repository`
-- `/:owner/:repository/pulls`
-- `/:owner/:repository/commits[/ref]`
-- `/:owner/:repository/blob/:ref/:path`
-- `/:owner/:repository/pull/:number/files[/:path]`
-- `/:owner/:repository/pull/:number/commits[/:sha]`
-- `/:owner/:repository/compare/:range`
-- `/:owner/:repository/commit/:sha`
-
-The top bar also accepts any of those GitHub URLs. URLs encode location and are
-safe to copy, reload, and open in multiple tabs. Display preferences—layout,
-scope, whitespace, syntax, semantic analysis, inline diff mode, sidebar, and
-GitHub review visibility—are saved by the local server instead of polluting the
-URL.
-
-## Review features
-
-- Unified and side-by-side diffs with collapsible files and hunks
-- Full-file expansion without losing the pinned base/head revision
-- Git whole-file token or character alignment and whitespace filtering
-- Safe syntax highlighting for JavaScript/TypeScript, Python, Rust,
-  OpenTofu/HCL, and common text formats
-- ast-grep semantic Inserted, Deleted, Updated, and Renamed declarations
-- Review-wide moved-block detection with matching colors and jump links
-- PR commit timeline and immutable selected-commit diffs
-- GitHub inline comments, replies, overall Comment/Approve/Request changes
-  reviews, sanitized Markdown, and resolved threads collapsed by default
-- Loading states keyed by request identity, so a new route never displays stale
-  data from the previous review
-
-## Local repository features
-
-The home page lists repositories below the configured repositories root and
-Hunker's temporary clone root. Repository views provide a nested file browser,
-literal/regex `git grep` search at the browsed commit with hits that open at
-their line, optional FFF fuzzy search, commit and pull-request lists, branch
-selection, source-control status with a background fetch, and fast-forward-only
-pulls.
-
-When a repository is not local, Hunker offers a partial shallow clone into the
-configured root or temporary cache. It expands branch refs and history only as
-needed. Once present, reviews use immutable local Git OIDs for diffs, files, and
-commits while GitHub remains the metadata and review-action source. Local PR
-refs are polled every two minutes and an available revision is explicit; an
-already rendered review never silently changes.
-
-Settings live at `~/.config/hunker/settings.json`. Override the document with
-`HUNKER_CONFIG_FILE`, or defaults with `HUNKER_REPOS_ROOT` and
-`HUNKER_CACHE_ROOT`. See
-[`docs/local-git-backing.md`](docs/local-git-backing.md) for the backing model.
 
 ## Project structure
 
@@ -147,3 +150,15 @@ bun run format:check
 bun run lint
 bun run typecheck
 ```
+
+## Releases
+
+Bump the version in `server/Cargo.toml`, `extension/manifest.json`, and
+`package.json`, then push a matching `vX.Y.Z` tag.
+`.github/workflows/release.yml` builds macOS and Linux binaries, publishes a
+GitHub release with the Chrome Web Store zip, and points the
+[sharno/homebrew-tap](https://github.com/sharno/homebrew-tap) formula at it.
+[`docs/chrome-web-store.md`](docs/chrome-web-store.md) holds the store listing.
+
+Refresh the README screenshots with `bun scripts/readme-screenshots.ts` and the
+extension icons with `bun scripts/extension-icons.ts`.
