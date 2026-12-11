@@ -217,6 +217,10 @@ parsePull rest options =
         [ "files" ] ->
             Just (PullFiles options.file)
 
+        -- GitHub's newer pull request page calls the files tab `changes`.
+        [ "changes" ] ->
+            Just (PullFiles options.file)
+
         "files" :: ((_ :: _) as path) ->
             Just (PullFiles (Just (String.join "/" path)))
 

@@ -46,6 +46,17 @@ Until the Chrome Web Store listing is live, load it from the Homebrew install:
 The popup opens the current GitHub page in Hunker, chooses which pages redirect,
 and sets the port.
 
+### Bookmarklet
+
+Without the extension, a bookmark opens the GitHub page you are on in Hunker.
+Create a bookmark and paste this as its URL:
+
+```text
+javascript:void(location.host==='github.com'?location.assign('http://127.0.0.1:5173'+location.pathname+location.search+location.hash):alert('Open a GitHub page first.'))
+```
+
+It assumes the default port, 5173; edit the URL if you run Hunker elsewhere.
+
 ## What you get
 
 ![Word-level changes in a side-by-side Rust diff](docs/screenshots/review.png)

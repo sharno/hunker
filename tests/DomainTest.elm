@@ -35,6 +35,15 @@ suite =
                                 , subject = Route.PullRequest 36745 (PullFiles (Just "src/cli.ts"))
                                 }
                             )
+            , test "reads GitHub's changes tab as the files view" <|
+                \() ->
+                    routeFrom "http://localhost:8787/oven-sh/bun/pull/36745/changes"
+                        |> Expect.equal
+                            (Review
+                                { repository = Git.repositoryId "oven-sh" "bun"
+                                , subject = Route.PullRequest 36745 (PullFiles Nothing)
+                                }
+                            )
             , test "represents repository commits and branch paths without UI state" <|
                 \() ->
                     Route.toPath (Repository { repository = Git.repositoryId "mohamed-rdr" "hunker", view = CommitsView (Just "feature/elm") })

@@ -97,6 +97,10 @@ test("opens GitHub links from elsewhere in the running Hunker", async ({
   await expect(await visit(context, `${github}/${pull}`)).toHaveURL(
     `${hunker}/${pull}`,
   );
+  const changes = "acme/widgets/pull/7/changes";
+  await expect(await visit(context, `${github}/${changes}`)).toHaveURL(
+    `${hunker}/${changes}`,
+  );
   await expect(
     await visit(context, `${github}/acme/widgets/issues/3`),
   ).toHaveURL(`${github}/acme/widgets/issues/3`);

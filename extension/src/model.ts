@@ -63,7 +63,7 @@ export const routes: readonly { readonly kind: Kind; readonly path: string }[] =
   [
     {
       kind: "Review",
-      path: "pull/[0-9]+(?:/files|/commits(?:/[0-9a-f]+)?)?",
+      path: "pull/[0-9]+(?:/files|/changes|/commits(?:/[0-9a-f]+)?)?",
     },
     { kind: "Review", path: "compare/[^/?#]+" },
     { kind: "Review", path: "commit/[0-9a-f]+" },
