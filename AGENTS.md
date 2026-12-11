@@ -344,6 +344,10 @@
   installs rules only while `/api/about` identifies Hunker. Navigations started
   from Hunker or github.com are excluded. `tests/extension.spec.ts` loads the
   built extension in Chromium.
+- `bun run install:local` (`scripts/install-local.ts`) runs the checkout as the
+  developer's own Hunker: a launchd agent (`dev.hunker.local`) serving
+  `~/.local/bin/hunker`, with Chrome loading `extension/dist`. It refuses to
+  start while the Homebrew service (`sh.brew.hunker`) holds the port.
 - Before pushing, run `bun run format:check`, `bun run lint`,
   `bun run typecheck`, `bun run test`, `bun run build`, and
   `bun run test:integration`.

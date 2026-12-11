@@ -152,6 +152,23 @@ Private GitHub repositories use credentials in this order:
 The token never enters the browser. Run `gh auth login` if a private repository
 is unavailable.
 
+### Use your checkout as your Hunker
+
+On macOS, run your working copy as the Hunker you use every day, in place of the
+Homebrew release:
+
+```bash
+bun run install:local
+```
+
+It builds the release binary and the extension, installs the binary at
+`~/.local/bin/hunker`, and runs it as a login agent on port 5173. Run it again
+after a change. Load Chrome's unpacked extension from `extension/dist` once;
+each run rebuilds it in place, so reload it in `chrome://extensions`. Stop the
+Homebrew service first (`brew services stop sharno/tap/hunker`); the script
+refuses to start while it runs. `bun run install:local --uninstall` removes the
+agent and the binary.
+
 ## Project structure
 
 - `elm/src/Main.elm` — `Browser.application`, route transition, and runtime
@@ -172,6 +189,7 @@ is unavailable.
 ```bash
 bun run dev               # one Rust process on localhost:5173
 bun run build             # optimized embedded production binary
+bun run install:local     # run this checkout as your login-agent Hunker
 bun run elm:test          # Elm unit and program tests
 bun run test              # Elm and Rust suites
 bun run test:integration  # thin Playwright transport/history/layout suite
