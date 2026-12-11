@@ -108,9 +108,28 @@ const agent = () => `<?xml version="1.0" encoding="UTF-8"?>
 </plist>
 `;
 
-function stop(): void {
+const pause = (milliseconds: number): Promise<void> =>
+  new Promise((done) => setTimeout(done, milliseconds));
+
+// bootout returns while launchd still tears the agent down, and a bootstrap
+// in that window fails with an I/O error, so wait until it is gone.
+async function unloaded(deadline: number): Promise<boolean> {
+  if (!succeeds("launchctl", ["print", `${domain}/${label}`])) {
+    return true;
+  }
+  if (Date.now() > deadline) {
+    return false;
+  }
+  await pause(100);
+  return unloaded(deadline);
+}
+
+async function stop(): Promise<void> {
   // bootout fails when the agent is not loaded, which is the state we want.
   succeeds("launchctl", ["bootout", `${domain}/${label}`]);
+  if (!(await unloaded(Date.now() + 10_000))) {
+    fail(`launchd still runs ${label} after bootout.`);
+  }
 }
 
 // The new agent's /api/about, or undefined once the deadline passes.
@@ -121,7 +140,7 @@ async function answers(deadline: number): Promise<string | undefined> {
   if (about !== undefined || Date.now() > deadline) {
     return about;
   }
-  await new Promise((done) => setTimeout(done, 250));
+  await pause(250);
   return answers(deadline);
 }
 
@@ -142,7 +161,7 @@ async function install(): Promise<void> {
 
   mkdirSync(join(home, "Library/LaunchAgents"), { recursive: true });
   writeFileSync(plist, agent());
-  stop();
+  await stop();
   run("launchctl", ["bootstrap", domain, plist]);
 
   const about = await answers(Date.now() + 15_000);
@@ -155,8 +174,8 @@ async function install(): Promise<void> {
   );
 }
 
-function uninstall(): void {
-  stop();
+async function uninstall(): Promise<void> {
+  await stop();
   rmSync(plist, { force: true });
   rmSync(binary, { force: true });
   console.log("Removed the local Hunker agent and binary.");
@@ -168,6 +187,6 @@ switch (action) {
     await install();
     break;
   case "uninstall":
-    uninstall();
+    await uninstall();
     break;
 }
