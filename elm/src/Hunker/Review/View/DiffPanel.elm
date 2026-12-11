@@ -1,4 +1,4 @@
-module Hunker.Review.View.DiffPanel exposing (Actions, Layout, LineOptions, fileAnchor, layout, lineOptions, view)
+module Hunker.Review.View.DiffPanel exposing (Actions, Layout, LineOptions, fileAnchor, hunkAnchor, layout, lineOptions, view)
 
 import Html exposing (Attribute, Html, a, article, button, code, div, footer, header, section, span, strong, text)
 import Html.Attributes exposing (attribute, class, classList, disabled, href, id, style, type_)
@@ -564,7 +564,7 @@ hunkView config file hunk =
         sourceForSide =
             analysisPresentation config
     in
-    section [ class "diff-hunk" ]
+    section [ class "diff-hunk", id (hunkAnchor file.path hunk.id) ]
         [ button
             [ type_ "button"
             , class "hunk-header"
@@ -959,6 +959,13 @@ kindMarker kind =
 
         Context ->
             " "
+
+
+{-| A hunk's DOM id, unique within the review.
+-}
+hunkAnchor : String -> String -> String
+hunkAnchor path hunk =
+    fileAnchor path ++ "-hunk-" ++ hunk
 
 
 {-| A DOM id unique per path: letters and digits are kept and every other

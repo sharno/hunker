@@ -21,9 +21,10 @@ import Hunker.ApiError as ApiError exposing (ApiError)
 import Hunker.Domain.FileRole as FileRole
 import Hunker.Domain.Git as Git
 import Hunker.Domain.Review exposing (AnalysisSnapshot, FileChange, FullFile, HeadFreshness(..), PullCommit, ReviewAction, ReviewComment, ReviewDocument, ReviewSource(..), Revision(..))
-import Hunker.Domain.Settings as Settings exposing (Change, Feature(..), ReviewScope(..), Settings, Visibility(..))
+import Hunker.Domain.Settings as Settings exposing (Change, Feature(..), ReviewScope(..), Settings, ViewMode(..), Visibility(..), Whitespace(..))
 import Hunker.Effect as Effect exposing (Effect)
 import Hunker.FileTree as FileTree exposing (Tree)
+import Hunker.Keyboard as Keyboard
 import Hunker.Remote exposing (Remote(..))
 import Hunker.Review.Analysis as Analysis
 import Hunker.Review.Collaboration as Collaboration
@@ -72,7 +73,22 @@ type alias ReadyReview =
     , kind : ReviewKind
     , diff : DiffView.Model
     , reload : Reload
+    , hunkCursor : Maybe HunkPosition
     }
+
+
+{-| The hunk `n` and `p` last landed on. It counts only while its file is
+still the selected one; otherwise stepping starts from the selected file.
+-}
+type alias HunkPosition =
+    { path : String
+    , hunk : String
+    }
+
+
+type Direction
+    = Forward
+    | Backward
 
 
 {-| The files of one role group as the sidebar shows them. Groups run from
@@ -129,6 +145,8 @@ type ReadyMsg
     | ToggledReviewed String
     | SelectedMoveTarget String String
     | ScrolledToLocation
+    | FocusSettled
+    | Shortcut Keyboard.ReviewCommand
     | CommitsLoaded Session.Id (List PullCommit)
     | CommitsFailed Session.Id ApiError
     | RevisionLoaded Session.Id Revision
@@ -491,7 +509,24 @@ updateReady settings msg ready model =
             mapDiff (DiffView.toggleSourceFold path fold)
 
         ToggledReviewed path ->
-            mapDiff (DiffView.toggleReviewed path)
+            let
+                diff =
+                    DiffView.toggleReviewed path ready.diff
+
+                marked =
+                    { model | review = ReviewReady { ready | diff = diff } }
+            in
+            -- Marking a file reviewed moves on to the next one to read, so a
+            -- review is one keypress or click per file.
+            case ( DiffView.fileIsReviewed (DiffView.fileState path diff), nextUnreviewed path diff ready ) of
+                ( True, Just next ) ->
+                    ( marked, Effect.PushUrl (Route.toPath (Route.Review (Route.selectFile next model.location))), [] )
+
+                ( True, Nothing ) ->
+                    ( marked, Effect.none, [] )
+
+                ( False, _ ) ->
+                    ( marked, Effect.none, [] )
 
         SelectedMoveTarget path anchor ->
             let
@@ -512,6 +547,12 @@ updateReady settings msg ready model =
 
         ScrolledToLocation ->
             unchanged model
+
+        FocusSettled ->
+            unchanged model
+
+        Shortcut command ->
+            runShortcut settings command ready model
 
         CommitsLoaded requested commits ->
             mapPull (Collaboration.commitsLoaded requested commits)
@@ -619,6 +660,273 @@ updateReady settings msg ready model =
             mapPull (Collaboration.inlineFailed request error)
 
 
+{-| Interprets a review shortcut through the same messages the controls send.
+-}
+runShortcut : Settings -> Keyboard.ReviewCommand -> ReadyReview -> Model -> ( Model, Effect Msg, List Change )
+runShortcut settings command ready model =
+    let
+        again message =
+            update settings (ReadyMsg message) model
+
+        onSelected toMessage =
+            Route.selectedPath model.location
+                |> Maybe.map (toMessage >> again)
+                |> Maybe.withDefault (unchanged model)
+
+        selectNeighbour direction =
+            neighbour direction (Route.selectedPath model.location) (List.map (FileIndex.change >> .path) (navigableFiles ready))
+                |> Maybe.map (SelectedFile >> again)
+                |> Maybe.withDefault (unchanged model)
+
+        stepHunk direction =
+            case nextHunk settings direction model.location ready of
+                Just position ->
+                    update settings
+                        (ReadyMsg (SelectedMoveTarget position.path (DiffPanelView.hunkAnchor position.path position.hunk)))
+                        { model | review = ReviewReady { ready | hunkCursor = Just position } }
+
+                Nothing ->
+                    unchanged model
+
+        change setting =
+            again (ChangedSetting setting)
+
+        onPull message =
+            case ready.kind of
+                PullReview _ ->
+                    again message
+
+                ChangeReview ->
+                    unchanged model
+    in
+    case command of
+        Keyboard.NextFile ->
+            selectNeighbour Forward
+
+        Keyboard.PreviousFile ->
+            selectNeighbour Backward
+
+        Keyboard.NextHunk ->
+            stepHunk Forward
+
+        Keyboard.PreviousHunk ->
+            stepHunk Backward
+
+        Keyboard.MarkViewed ->
+            onSelected ToggledReviewed
+
+        Keyboard.ToggleFile ->
+            onSelected (\path -> SetFileVisibility path (opposite (panelVisibility settings ready path)))
+
+        Keyboard.ToggleFullFile ->
+            onSelected ToggledFullFile
+
+        Keyboard.ToggleLayout ->
+            change
+                (Settings.SetViewMode
+                    (case settings.viewMode of
+                        Split ->
+                            Unified
+
+                        Unified ->
+                            Split
+                    )
+                )
+
+        Keyboard.ToggleWhitespace ->
+            change
+                (Settings.SetWhitespace
+                    (case settings.whitespace of
+                        IgnoreWhitespace ->
+                            ShowWhitespace
+
+                        ShowWhitespace ->
+                            IgnoreWhitespace
+                    )
+                )
+
+        Keyboard.ToggleComments ->
+            onPull
+                (ChangedSetting
+                    (Settings.SetGitHubReviews
+                        (case settings.gitHubReviews of
+                            Enabled ->
+                                Disabled
+
+                            Disabled ->
+                                Enabled
+                        )
+                    )
+                )
+
+        Keyboard.ToggleSidebar ->
+            change (Settings.SetSidebar (opposite settings.sidebar))
+
+        Keyboard.FocusFilter ->
+            ( model, Effect.Focus ToolbarView.filterId (ReadyMsg FocusSettled), [] )
+
+        Keyboard.ShowCommits ->
+            onPull (SelectedPullView PullCommits)
+
+        Keyboard.ShowFiles ->
+            onPull (SelectedPullView (PullFiles Nothing))
+
+
+opposite : Visibility -> Visibility
+opposite visibility =
+    case visibility of
+        Expanded ->
+            Collapsed
+
+        Collapsed ->
+            Expanded
+
+
+{-| Whether a file's panel is open: the reviewer's choice, else its role's.
+-}
+panelVisibility : Settings -> ReadyReview -> String -> Visibility
+panelVisibility settings ready path =
+    case FileIndex.get path (Analysis.files ready.analysis) of
+        Just file ->
+            DiffView.fileVisibility (Settings.roleVisibility settings (FileIndex.change file).role) (DiffView.fileState path ready.diff)
+
+        Nothing ->
+            Collapsed
+
+
+{-| The files a reviewer steps through: the filtered review in panel order.
+-}
+navigableFiles : ReadyReview -> List FileIndex.File
+navigableFiles ready =
+    Analysis.files ready.analysis
+        |> FileIndex.files
+        |> List.filter (FileIndex.prepared >> DiffView.matches (DiffView.filter ready.diff))
+
+
+{-| The path after (or before) `current`; the first one when nothing or a
+filtered-out file is selected.
+-}
+neighbour : Direction -> Maybe String -> List String -> Maybe String
+neighbour direction current paths =
+    let
+        ordered =
+            case direction of
+                Forward ->
+                    paths
+
+                Backward ->
+                    List.reverse paths
+    in
+    case current of
+        Just path ->
+            if List.member path ordered then
+                after path ordered |> List.head
+
+            else
+                List.head ordered
+
+        Nothing ->
+            List.head ordered
+
+
+{-| The items following `item`, or none when it is missing.
+-}
+after : a -> List a -> List a
+after item items =
+    case items of
+        [] ->
+            []
+
+        first :: rest ->
+            if first == item then
+                rest
+
+            else
+                after item rest
+
+
+{-| The next unreviewed file after `path`, wrapping around to the start.
+-}
+nextUnreviewed : String -> DiffView.Model -> ReadyReview -> Maybe String
+nextUnreviewed path diff ready =
+    let
+        paths =
+            List.map (FileIndex.change >> .path) (navigableFiles ready)
+
+        rest =
+            after path paths
+    in
+    (rest ++ List.filter (\candidate -> not (List.member candidate rest)) paths)
+        |> List.filter (\candidate -> candidate /= path && not (DiffView.fileIsReviewed (DiffView.fileState candidate diff)))
+        |> List.head
+
+
+{-| The hunk after (or before) the cursor in the open panels, in panel order.
+Without a cursor on the selected file, stepping starts at that file.
+-}
+nextHunk : Settings -> Direction -> ReviewLocation -> ReadyReview -> Maybe HunkPosition
+nextHunk settings direction reviewLocation ready =
+    let
+        files =
+            navigableFiles ready
+
+        selected =
+            Route.selectedPath reviewLocation
+
+        -- Each hunk sorts by (file index, hunk index) so a cursor and a
+        -- file start compare the same way.
+        positions =
+            files
+                |> List.indexedMap
+                    (\fileIndex file ->
+                        let
+                            path =
+                                (FileIndex.change file).path
+                        in
+                        case panelVisibility settings ready path of
+                            Expanded ->
+                                (FileIndex.prepared file).hunks
+                                    |> List.indexedMap (\hunkIndex hunk -> ( ( fileIndex, hunkIndex ), { path = path, hunk = hunk.id } ))
+
+                            Collapsed ->
+                                []
+                    )
+                |> List.concat
+
+        selectedIndex =
+            files
+                |> List.indexedMap (\index file -> ( (FileIndex.change file).path, index ))
+                |> List.filter (\( path, _ ) -> Just path == selected)
+                |> List.head
+                |> Maybe.map Tuple.second
+                |> Maybe.withDefault 0
+
+        cursor =
+            ready.hunkCursor
+                |> Maybe.andThen
+                    (\position ->
+                        if Just position.path == selected then
+                            positions |> List.filter (Tuple.second >> (==) position) |> List.head |> Maybe.map Tuple.first
+
+                        else
+                            Nothing
+                    )
+    in
+    case direction of
+        Forward ->
+            positions
+                |> List.filter (\( key, _ ) -> compare key (Maybe.withDefault ( selectedIndex, -1 ) cursor) == GT)
+                |> List.head
+                |> Maybe.map Tuple.second
+
+        Backward ->
+            positions
+                |> List.filter (\( key, _ ) -> compare key (Maybe.withDefault ( selectedIndex, 0 ) cursor) == LT)
+                |> List.reverse
+                |> List.head
+                |> Maybe.map Tuple.second
+
+
 {-| Builds the ready review for a freshly loaded document and starts every
 request it needs: analysis, and for pull requests commits, comments, and the
 revision check.
@@ -654,6 +962,7 @@ startReady settings document model =
                         ChangeReview
             , diff = revealSelection canonical (DiffView.init session)
             , reload = Settled
+            , hunkCursor = Nothing
             }
 
         ( analyzed, analysisEffect ) =
@@ -1208,9 +1517,7 @@ visibleFiles : Settings -> ReviewLocation -> ReadyReview -> List FileIndex.File
 visibleFiles settings reviewLocation ready =
     let
         searched =
-            Analysis.files ready.analysis
-                |> FileIndex.files
-                |> List.filter (FileIndex.prepared >> DiffView.matches (DiffView.filter ready.diff))
+            navigableFiles ready
     in
     case settings.reviewScope of
         FullDiff ->

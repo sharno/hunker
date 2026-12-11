@@ -1,4 +1,4 @@
-module Hunker.Review.View.Toolbar exposing (Config, PullTabs, view)
+module Hunker.Review.View.Toolbar exposing (Config, PullTabs, filterId, view)
 
 import Html exposing (Html, button, div, input, label, option, section, select, span, text)
 import Html.Attributes exposing (attribute, checked, class, classList, selected, type_, value)
@@ -57,7 +57,7 @@ view config =
                 [ option [ value "literal", selected (config.searchMode == Literal) ] [ text "Text" ]
                 , option [ value "regex", selected (config.searchMode == Regex) ] [ text "Regex" ]
                 ]
-            , input [ type_ "search", attribute "aria-label" "Search this change", attribute "placeholder" "Search this change", value config.filter, onInput config.changeFilter ] []
+            , input [ type_ "search", attribute "id" filterId, attribute "aria-label" "Search this change", attribute "placeholder" "Search this change", value config.filter, onInput config.changeFilter ] []
             ]
         , case config.progress of
             -- Progress lives in the sticky toolbar so finishing it never
@@ -103,6 +103,11 @@ view config =
                    )
             )
         ]
+
+
+filterId : String
+filterId =
+    "review-filter"
 
 
 toggle : Config msg -> Toggle -> Html msg

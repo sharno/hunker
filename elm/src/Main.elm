@@ -1,21 +1,25 @@
 module Main exposing (Model, Msg(..), init, main, update, view)
 
 import Browser
+import Browser.Events
 import Browser.Navigation as Navigation
-import Html exposing (Html, a, button, div, form, header, input, main_, p, span, strong, text)
+import Html exposing (Html, a, button, div, form, h2, header, input, kbd, li, main_, p, section, span, strong, text, ul)
 import Html.Attributes exposing (attribute, class, classList, href, placeholder, type_, value)
 import Html.Events exposing (onClick, onInput, onSubmit)
 import Hunker.Api as Api
 import Hunker.ApiError as ApiError exposing (ApiError)
 import Hunker.Domain.Git as Git
+import Hunker.Domain.Repository as RepositoryDomain
 import Hunker.Domain.Settings as Settings exposing (SettingsDocument, Visibility(..))
 import Hunker.Effect as Effect exposing (Effect)
+import Hunker.Keyboard as Keyboard
 import Hunker.Page.Home as Home
 import Hunker.Page.Repository as Repository
 import Hunker.Page.Review as Review
 import Hunker.Page.Settings as SettingsPage
 import Hunker.Route as Route exposing (Route)
 import Hunker.Settings.Sync as SettingsSync
+import Json.Decode as Decode
 import Url exposing (Url)
 
 
@@ -43,6 +47,8 @@ type GithubInput
 type alias Model =
     { state : AppState
     , githubInput : GithubInput
+    , chord : Keyboard.Chord
+    , help : Keyboard.Help
     }
 
 
@@ -66,6 +72,9 @@ type Msg
     | ChangedTopBar Visibility
     | TopBarFocusSettled
     | ViewportReset
+    | PressedKey String
+    | ToggledHelp
+    | ShortcutFocusSettled
     | HomeMsg Home.Msg
     | SettingsMsg SettingsPage.Msg
     | RepositoryMsg Repository.Msg
@@ -86,7 +95,7 @@ main =
 
 init : () -> Url -> ignoredKey -> ( Model, Effect Msg )
 init _ url _ =
-    ( { state = Booting (Route.fromUrl url), githubInput = Editing "" }
+    ( { state = Booting (Route.fromUrl url), githubInput = Editing "", chord = Keyboard.idle, help = Keyboard.HelpHidden }
     , Api.loadSettings SettingsLoaded SettingsLoadFailed
     )
 
@@ -112,25 +121,32 @@ runtimeUpdate msg runtime =
 subscriptions : Model -> Sub Msg
 subscriptions model =
     case model.state of
-        Ready _ (RepositoryPage repository) ->
-            Sub.map RepositoryMsg (Repository.subscriptions repository)
-
-        Ready _ (ReviewPage review) ->
-            Sub.map ReviewMsg (Review.subscriptions review)
-
-        Ready _ (HomePage _) ->
-            Sub.none
-
-        Ready _ (SettingsPage _) ->
-            Sub.none
-
-        Ready _ (NotFoundPage _) ->
-            Sub.none
+        Ready _ page ->
+            Sub.batch [ Browser.Events.onKeyDown (Decode.map PressedKey Keyboard.decoder), pageSubscriptions page ]
 
         Booting _ ->
             Sub.none
 
         BootFailed _ _ ->
+            Sub.none
+
+
+pageSubscriptions : Page -> Sub Msg
+pageSubscriptions page =
+    case page of
+        RepositoryPage repository ->
+            Sub.map RepositoryMsg (Repository.subscriptions repository)
+
+        ReviewPage review ->
+            Sub.map ReviewMsg (Review.subscriptions review)
+
+        HomePage _ ->
+            Sub.none
+
+        SettingsPage _ ->
+            Sub.none
+
+        NotFoundPage _ ->
             Sub.none
 
 
@@ -208,6 +224,20 @@ update msg model =
         ( ViewportReset, _ ) ->
             unchanged model
 
+        ( PressedKey key, Ready sync page ) ->
+            case Keyboard.step (keyboardPage page) key model.chord of
+                ( chord, Just command ) ->
+                    runShortcut sync page command { model | chord = chord }
+
+                ( chord, Nothing ) ->
+                    unchanged { model | chord = chord }
+
+        ( ToggledHelp, _ ) ->
+            toggleHelp model
+
+        ( ShortcutFocusSettled, _ ) ->
+            unchanged model
+
         ( HomeMsg message, Ready sync (HomePage home) ) ->
             Home.update message home |> mapPage HomePage HomeMsg sync model
 
@@ -234,6 +264,138 @@ update msg model =
         -- or boot response that arrives outside its state.
         _ ->
             unchanged model
+
+
+keyboardPage : Page -> Keyboard.Page
+keyboardPage page =
+    case page of
+        ReviewPage _ ->
+            Keyboard.ReviewPage
+
+        RepositoryPage _ ->
+            Keyboard.RepositoryPage
+
+        HomePage _ ->
+            Keyboard.OtherPage
+
+        SettingsPage _ ->
+            Keyboard.OtherPage
+
+        NotFoundPage _ ->
+            Keyboard.OtherPage
+
+
+{-| Runs one shortcut. Every shortcut but the help toggle also closes the
+help dialog, as GitHub's does.
+-}
+runShortcut : SettingsSync.Sync -> Page -> Keyboard.Command -> Model -> ( Model, Effect Msg )
+runShortcut sync page command model =
+    let
+        closed =
+            { model | help = Keyboard.HelpHidden }
+
+        visit route =
+            ( closed, Effect.PushUrl (Route.toPath route) )
+
+        onReview message =
+            case page of
+                ReviewPage _ ->
+                    update (ReviewMsg message) closed
+
+                HomePage _ ->
+                    unchanged closed
+
+                SettingsPage _ ->
+                    unchanged closed
+
+                RepositoryPage _ ->
+                    unchanged closed
+
+                NotFoundPage _ ->
+                    unchanged closed
+
+        toRepository view_ =
+            case pageRepository page of
+                Just repository ->
+                    visit (Route.Repository { repository = repository, view = view_ })
+
+                Nothing ->
+                    unchanged closed
+    in
+    case command of
+        Keyboard.Global Keyboard.ToggleHelp ->
+            toggleHelp model
+
+        Keyboard.Global Keyboard.Dismiss ->
+            onReview (Review.ReadyMsg Review.ClosedDiffOptions)
+
+        Keyboard.Global Keyboard.FocusLocation ->
+            let
+                focus =
+                    Effect.Focus githubLocationId ShortcutFocusSettled
+            in
+            if (SettingsSync.value sync).topBar == Collapsed then
+                queueChanges [ Settings.SetTopBar Expanded ] closed |> addEffect focus
+
+            else
+                ( closed, focus )
+
+        Keyboard.Global Keyboard.GoHome ->
+            visit Route.Home
+
+        Keyboard.Global Keyboard.GoSettings ->
+            visit Route.Settings
+
+        Keyboard.Global Keyboard.GoCode ->
+            toRepository (Route.FilesView { ref = Nothing, file = Nothing, search = Route.NoSearch })
+
+        Keyboard.Global Keyboard.GoPulls ->
+            toRepository (Route.PullsView RepositoryDomain.OpenPulls)
+
+        Keyboard.Review reviewCommand ->
+            onReview (Review.ReadyMsg (Review.Shortcut reviewCommand))
+
+        Keyboard.Repository Keyboard.FocusSearch ->
+            ( closed, Effect.Focus "repository-search" ShortcutFocusSettled )
+
+
+toggleHelp : Model -> ( Model, Effect Msg )
+toggleHelp model =
+    case model.help of
+        Keyboard.HelpHidden ->
+            ( { model | help = Keyboard.HelpShown }, Effect.Focus closeHelpId ShortcutFocusSettled )
+
+        Keyboard.HelpShown ->
+            unchanged { model | help = Keyboard.HelpHidden }
+
+
+pageRepository : Page -> Maybe Git.RepositoryId
+pageRepository page =
+    case page of
+        RepositoryPage repository ->
+            Just (Repository.repositoryLocation repository).repository
+
+        ReviewPage review ->
+            Just (Review.location review).repository
+
+        HomePage _ ->
+            Nothing
+
+        SettingsPage _ ->
+            Nothing
+
+        NotFoundPage _ ->
+            Nothing
+
+
+githubLocationId : String
+githubLocationId =
+    "github-location"
+
+
+closeHelpId : String
+closeHelpId =
+    "close-keyboard-help"
 
 
 githubDraft : GithubInput -> String
@@ -349,6 +511,7 @@ view model =
             [ topBarView model
             , saveFailureBanner model
             , pageView model
+            , helpView model
             ]
         ]
     }
@@ -411,7 +574,15 @@ topBarView model =
 
         Just Expanded ->
             appBar model
-                [ a [ class "app-bar-button", href "/settings", attribute "aria-label" "Settings", attribute "title" "Settings" ]
+                [ button
+                    [ type_ "button"
+                    , class "app-bar-button app-bar-help"
+                    , attribute "aria-label" "Keyboard shortcuts"
+                    , attribute "title" "Keyboard shortcuts (?)"
+                    , onClick ToggledHelp
+                    ]
+                    [ text "?" ]
+                , a [ class "app-bar-button", href "/settings", attribute "aria-label" "Settings", attribute "title" "Settings" ]
                     [ span [ class "app-bar-settings-label" ] [ text "Settings" ]
                     , span [ class "app-bar-settings-icon", attribute "aria-hidden" "true" ] [ text "⚙" ]
                     ]
@@ -450,6 +621,7 @@ appBar model actions =
         , form [ class "github-location-form", onSubmit SubmittedGitHubInput ]
             [ input
                 [ type_ "text"
+                , attribute "id" githubLocationId
                 , attribute "aria-label" "GitHub URL"
                 , placeholder "Paste any GitHub URL"
                 , value (githubDraft model.githubInput)
@@ -473,6 +645,48 @@ appBar model actions =
                     text ""
             ]
         , div [ class "app-bar-actions" ] actions
+        ]
+
+
+{-| The shortcuts that work on the current page, from the same table the
+dispatcher reads.
+-}
+helpView : Model -> Html Msg
+helpView model =
+    case ( model.help, model.state ) of
+        ( Keyboard.HelpShown, Ready _ page ) ->
+            div [ class "keyboard-help-layer" ]
+                [ button [ type_ "button", class "keyboard-help-backdrop", attribute "aria-label" "Close keyboard shortcuts", attribute "tabindex" "-1", onClick ToggledHelp ] []
+                , section [ class "keyboard-help", attribute "role" "dialog", attribute "aria-modal" "true", attribute "aria-labelledby" "keyboard-help-title" ]
+                    [ header []
+                        [ h2 [ attribute "id" "keyboard-help-title" ] [ text "Keyboard shortcuts" ]
+                        , button [ type_ "button", attribute "id" closeHelpId, attribute "aria-label" "Close", onClick ToggledHelp ] [ text "×" ]
+                        ]
+                    , div [ class "keyboard-help-sections" ] (List.map helpSection (Keyboard.sections (keyboardPage page)))
+                    ]
+                ]
+
+        ( Keyboard.HelpShown, _ ) ->
+            text ""
+
+        ( Keyboard.HelpHidden, _ ) ->
+            text ""
+
+
+helpSection : Keyboard.Section -> Html Msg
+helpSection { title, bindings } =
+    section []
+        [ h2 [] [ text title ]
+        , ul []
+            (List.map
+                (\binding ->
+                    li []
+                        [ span [] [ text binding.description ]
+                        , span [ class "keyboard-keys" ] (List.map (\key -> kbd [] [ text key ]) (Keyboard.keyLabels binding.keys))
+                        ]
+                )
+                bindings
+            )
         ]
 
 

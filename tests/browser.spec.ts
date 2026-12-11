@@ -864,6 +864,93 @@ test("posts an inline line comment through the real browser Fetch transport", as
   );
 });
 
+test("drives a review from the keyboard without stealing typed keys", async ({
+  page,
+}) => {
+  await page.route("**/api/diff?**", (route) =>
+    fulfillJson(route, reviewResponse),
+  );
+  await mockReviewAnalysis(page);
+  await page.goto("/example/hunker/pull/42/files/src/long.ts");
+  await expect(page.locator(".split-row").first()).toBeVisible();
+
+  await page.keyboard.press("j");
+  await expect(page).toHaveURL("/example/hunker/pull/42/files/src/other.ts");
+
+  // `/` focuses the URL field without typing itself, and keys typed there
+  // stay text.
+  const location = page.getByLabel("GitHub URL");
+  await page.keyboard.press("/");
+  await expect(location).toBeFocused();
+  await page.keyboard.type("jk");
+  await expect(location).toHaveValue("jk");
+  await expect(page).toHaveURL("/example/hunker/pull/42/files/src/other.ts");
+  await location.blur();
+
+  await page.keyboard.press("?");
+  const help = page.getByRole("dialog", { name: "Keyboard shortcuts" });
+  await expect(help).toContainText("Next hunk");
+  await expect(help.getByRole("button", { name: "Close" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(help).toBeHidden();
+
+  // `n` lands each hunk just below the sticky toolbar in the full diff.
+  await page.getByLabel("Diff scope").selectOption("full");
+  await page.evaluate(() => {
+    document.body.style.minHeight = "3000px";
+  });
+  await page.keyboard.press("k");
+  await expect(page).toHaveURL("/example/hunker/pull/42/files/src/long.ts");
+  await page.keyboard.press("n");
+  await page.keyboard.press("n");
+  await expect(page).toHaveURL("/example/hunker/pull/42/files/src/other.ts");
+  const toolbar = page.locator(".compact-review-toolbar");
+  await expect
+    .poll(async () => {
+      const hunk = await page
+        .locator("#file-src-2f-other-2e-ts .diff-hunk")
+        .boundingBox();
+      const stickyToolbar = await toolbar.boundingBox();
+      if (!hunk || !stickyToolbar) return Number.POSITIVE_INFINITY;
+      return Math.abs(hunk.y - (stickyToolbar.y + stickyToolbar.height));
+    })
+    .toBeLessThan(20);
+});
+
+test("submits an inline comment with Ctrl+Enter", async ({ page }) => {
+  await page.route("**/api/diff?**", (route) =>
+    fulfillJson(route, reviewResponse),
+  );
+  await mockReviewAnalysis(page);
+  await page.route("**/api/reviews/comment", (route) =>
+    fulfillJson(route, {
+      comment: {
+        id: 92,
+        rootId: 92,
+        path: "src/long.ts",
+        body: "Shorter, please.",
+        author: "reviewer",
+        htmlUrl: `${reviewUrl}#discussion_r92`,
+        createdAt: Date.parse("2026-08-07T12:00:00Z"),
+        anchor: { _tag: "Current", line: 1, side: "RIGHT" },
+        resolved: false,
+      },
+    }),
+  );
+  await page.goto("/example/hunker/pull/42/files/src/long.ts");
+  await page.locator(".split-cell.right .comment-trigger").first().click();
+  const composer = page.getByPlaceholder("Leave a review comment on GitHub…");
+  await composer.fill("Shorter, please.");
+  const posted = page.waitForRequest("**/api/reviews/comment");
+  await composer.press("Control+Enter");
+  expect((await posted).postDataJSON()).toMatchObject({
+    body: "Shorter, please.",
+  });
+  await expect(page.locator(".github-review-thread")).toContainText(
+    "Shorter, please.",
+  );
+});
+
 async function mockRepository(page: Page) {
   await page.route("**/api/repository/files?**", (route) =>
     fulfillJson(route, {

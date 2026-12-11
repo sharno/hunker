@@ -11,6 +11,7 @@ import Html.Attributes exposing (attribute, class, classList, disabled, id, plac
 import Html.Events exposing (onClick, onInput, onSubmit)
 import Hunker.ApiError as ApiError exposing (ApiError)
 import Hunker.Domain.Review as Review exposing (CommentSide, ReviewAction(..), ReviewComment)
+import Hunker.Keyboard as Keyboard
 import Hunker.Review.Collaboration as Collaboration exposing (Inline(..), ReplyDraft(..), ReviewDraft(..), ReviewOutcome(..), Thread)
 import Hunker.View.Time as TimeView
 import Markdown
@@ -54,7 +55,7 @@ inlineComposer actions collaboration fileAnchor path =
         composer anchor body sending error =
             form [ class "inline-comment-composer", onSubmit (actions.submitInline path) ]
                 [ header [] [ strong [] [ text ("Comment on " ++ path ++ ":" ++ String.fromInt anchor.line) ], span [] [ text (Review.commentSideToString anchor.side) ] ]
-                , textarea [ id ("inline-comment-" ++ fileAnchor), placeholder "Leave a review comment on GitHub…", value body, disabled sending, onInput (actions.changeInlineBody path) ] []
+                , textarea [ id ("inline-comment-" ++ fileAnchor), placeholder "Leave a review comment on GitHub…", value body, disabled sending, onInput (actions.changeInlineBody path), Keyboard.onSubmitShortcut (actions.submitInline path) ] []
                 , div []
                     [ button [ type_ "button", disabled sending, onClick (actions.cancelInline path) ] [ text "Cancel" ]
                     , button [ type_ "submit", disabled (sending || String.trim body == "") ]
@@ -97,7 +98,7 @@ reviewComposer actions collaboration =
     in
     form [ class "github-review-composer" ]
         [ h2 [] [ text "Submit review" ]
-        , textarea [ placeholder "Leave an overall review…", value body, disabled (submitting /= Nothing), onInput actions.changeReviewBody ] []
+        , textarea [ placeholder "Leave an overall review…", value body, disabled (submitting /= Nothing), onInput actions.changeReviewBody, Keyboard.onSubmitShortcut (actions.submitReview CommentReview) ] []
         , div [] (List.map (reviewButton actions draft body) [ CommentReview, ApproveReview, RequestChangesReview ])
         , reviewFeedback draft
         ]
@@ -263,7 +264,7 @@ replyComposer actions collaboration path threadId =
                     ( draft, True, Nothing )
     in
     form [ class "review-reply-composer", onSubmit (actions.submitReply path threadId) ]
-        [ textarea [ placeholder "Reply on GitHub…", value body, disabled sending, onInput (actions.changeReply path threadId) ] []
+        [ textarea [ placeholder "Reply on GitHub…", value body, disabled sending, onInput (actions.changeReply path threadId), Keyboard.onSubmitShortcut (actions.submitReply path threadId) ] []
         , button [ type_ "submit", disabled (sending || String.trim body == "") ]
             [ text
                 (if sending then

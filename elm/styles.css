@@ -1,13 +1,34 @@
 @import "tailwindcss";
 
 @theme {
-  --color-ink: #101b2c;
-  --color-muted: #6f756f;
-  --color-paper: #fffefa;
-  --color-canvas: #f2f0e9;
-  --color-line: #d9d8d0;
-  --color-lime: #d8ff52;
-  --color-lime-dark: #9bb72f;
+  /* GitHub Primer light tokens. */
+  --color-ink: #1f2328;
+  --color-muted: #59636e;
+  --color-paper: #ffffff;
+  --color-canvas: #ffffff;
+  --color-subtle: #f6f8fa;
+  --color-line: #d1d9e0;
+  --color-line-muted: #d1d9e0b3;
+  --color-accent: #0969da;
+  --color-accent-muted: #ddf4ff;
+  --color-accent-border: #54aeff66;
+  --color-success: #1f883d;
+  --color-success-hover: #1c8139;
+  --color-success-fg: #1a7f37;
+  --color-danger: #d1242f;
+  --color-danger-muted: #ffebe9;
+  --color-danger-border: #ff818266;
+  --color-attention: #9a6700;
+  --color-attention-muted: #fff8c5;
+  --color-done: #8250df;
+  --color-done-muted: #fbefff;
+  --color-neutral: #818b981f;
+  --color-hover: #818b981a;
+  --color-selected: #818b9826;
+  --color-track: #eff2f5;
+  --color-btn: #f6f8fa;
+  --color-btn-hover: #eff2f5;
+  --color-btn-text: #25292e;
   /* Diff colors and metrics follow GitHub's light diff view. */
   --color-add: #dafbe1;
   --color-add-strong: #aceebb;
@@ -19,11 +40,99 @@
   --color-diff-muted: #59636e;
   --color-move: #e4dcff;
   --font-sans:
-    Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
-    "Segoe UI", sans-serif;
+    -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica,
+    Arial, sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
   --font-mono:
     ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono",
     monospace;
+}
+
+/* Primer building blocks, applied by the semantic classes below. */
+@utility btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--color-line);
+  border-radius: 6px;
+  background-color: var(--color-btn);
+  color: var(--color-btn-text);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  &:hover:not(:disabled) {
+    background-color: var(--color-btn-hover);
+  }
+  &:disabled {
+    cursor: not-allowed;
+    color: #818b98;
+    background-color: #eff2f5;
+  }
+}
+
+@utility btn-sm {
+  height: 28px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+
+@utility btn-primary {
+  border-color: rgb(31 35 40 / 15%);
+  background-color: var(--color-success);
+  color: #ffffff;
+  &:hover:not(:disabled) {
+    background-color: var(--color-success-hover);
+  }
+  &:disabled {
+    color: rgb(255 255 255 / 80%);
+    background-color: #95d8a6;
+  }
+}
+
+@utility btn-icon {
+  width: 32px;
+  padding: 0;
+}
+
+@utility primer-label {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border: 1px solid var(--color-line);
+  border-radius: 2em;
+  color: var(--color-muted);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+@utility primer-input {
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--color-line);
+  border-radius: 6px;
+  background-color: #ffffff;
+  color: var(--color-ink);
+  font-size: 14px;
+  &:focus,
+  &:focus-visible {
+    border-color: var(--color-accent);
+    outline: none;
+    box-shadow: inset 0 0 0 1px var(--color-accent);
+  }
+}
+
+@utility primer-overlay-shadow {
+  box-shadow:
+    0 0 0 1px var(--color-line),
+    0 8px 24px rgb(140 149 159 / 20%);
 }
 
 @layer base {
@@ -43,7 +152,7 @@
   }
 
   body {
-    @apply m-0 bg-canvas font-sans text-ink antialiased;
+    @apply m-0 bg-canvas font-sans text-sm leading-normal text-ink;
   }
 
   button,
@@ -63,8 +172,8 @@
   textarea:focus-visible,
   select:focus-visible,
   a:focus-visible {
-    outline: 3px solid rgb(167 196 57 / 55%);
-    outline-offset: 2px;
+    outline: 2px solid var(--color-accent);
+    outline-offset: -2px;
   }
 
   code,
@@ -78,10 +187,6 @@
     @apply min-h-screen bg-canvas;
     --app-bar-height: 4rem;
     --review-toolbar-height: 2.75rem;
-    background-image:
-      linear-gradient(rgb(16 27 44 / 2.5%) 1px, transparent 1px),
-      linear-gradient(90deg, rgb(16 27 44 / 2%) 1px, transparent 1px);
-    background-size: 28px 28px;
   }
 
   .hunker-app.top-bar-hidden {
@@ -89,28 +194,28 @@
   }
 
   .app-bar {
-    @apply sticky top-0 z-40 grid h-16 items-center gap-3 bg-ink px-5 text-white shadow-lg;
+    @apply sticky top-0 z-40 grid h-16 items-center gap-3 border-b border-line bg-subtle px-4 text-ink;
     grid-template-columns: auto minmax(0, 1fr) minmax(300px, 520px) auto;
   }
 
   .brand {
-    @apply flex shrink-0 items-center gap-2.5 text-white no-underline;
+    @apply flex shrink-0 items-center gap-2 text-ink no-underline;
   }
 
   .brand-mark {
-    @apply grid size-8 -rotate-3 place-items-center rounded-[7px_2px_7px_2px] bg-lime text-sm font-black text-ink;
+    @apply grid size-8 place-items-center rounded-full bg-ink text-sm font-semibold text-white;
   }
 
   .brand-name {
-    @apply text-xl font-extrabold tracking-[-0.04em];
+    @apply text-base font-semibold;
   }
 
   .brand-tagline {
-    @apply min-w-0 truncate border-l border-white/20 pl-3 text-xs text-slate-400;
+    @apply min-w-0 truncate border-l border-line pl-3 text-xs text-muted;
   }
 
   .app-bar-button {
-    @apply shrink-0 rounded-md border border-slate-600 px-3 py-2 text-xs font-bold text-slate-200 no-underline hover:border-slate-400;
+    @apply btn shrink-0;
   }
 
   .app-bar-settings-icon {
@@ -123,27 +228,27 @@
 
   .top-bar-toggle,
   .top-bar-reveal {
-    @apply grid size-9 shrink-0 cursor-pointer place-items-center rounded-md border border-slate-600 bg-ink text-sm font-bold text-slate-200 shadow-md hover:border-slate-400 hover:text-white;
+    @apply btn btn-icon shrink-0 text-muted;
   }
 
   .top-bar-reveal {
-    @apply fixed top-3 right-3 z-50;
+    @apply fixed top-3 right-3 z-50 shadow-[0_1px_3px_rgb(31_35_40_/_12%)];
   }
 
   .github-location-form {
-    @apply relative grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center rounded-lg border border-slate-600 bg-slate-800 p-1;
+    @apply relative grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2;
   }
 
   .github-location-form input {
-    @apply min-w-0 border-0 bg-transparent px-2.5 py-1.5 text-sm text-white outline-none placeholder:text-slate-400;
+    @apply primer-input w-full min-w-0 placeholder:text-muted;
   }
 
   .github-location-form > button {
-    @apply rounded-md border-0 bg-lime px-4 py-2 text-xs font-extrabold text-ink hover:bg-[#e5ff85];
+    @apply btn;
   }
 
   .github-location-error {
-    @apply absolute top-full right-0 left-0 z-50 mt-1 rounded bg-red-100 px-2 py-1 text-xs text-red-900 shadow;
+    @apply absolute top-full right-0 left-0 z-50 mt-1 rounded-md border border-danger-border bg-danger-muted px-2 py-1 text-xs text-ink shadow-[0_8px_24px_rgb(140_149_159_/_20%)];
   }
 
   .repository-toolbar {
@@ -157,40 +262,40 @@
 
   .repository-identity span,
   .review-app-location span {
-    @apply text-[9px] font-bold tracking-widest text-slate-400 uppercase;
+    @apply text-xs text-muted;
   }
 
   .repository-identity strong,
   .review-app-location strong {
-    @apply truncate text-xs text-white;
+    @apply truncate text-sm font-semibold text-ink;
   }
 
   .segmented {
-    @apply inline-flex rounded-lg bg-black/10 p-1;
+    @apply inline-flex rounded-md bg-track p-0.5;
   }
 
   .segmented-button {
-    @apply cursor-pointer rounded-md border-0 bg-transparent px-3 py-2 text-xs font-bold text-muted;
+    @apply h-7 cursor-pointer rounded-md border border-transparent bg-transparent px-3 text-sm text-ink hover:bg-hover;
   }
 
   .segmented-button.is-active {
-    @apply bg-paper text-ink shadow-sm;
+    @apply border-line bg-white font-semibold hover:bg-white;
   }
 
   .repository-view-tabs {
-    @apply bg-slate-700;
+    @apply bg-track;
   }
 
   .repository-view-tabs .segmented-button {
-    @apply text-slate-300;
+    @apply text-ink;
   }
 
   .repository-view-tabs .segmented-button.is-active {
-    @apply bg-slate-100 text-ink;
+    @apply bg-white text-ink;
   }
 
   .repository-search {
-    @apply grid min-w-0 grid-cols-[auto_minmax(80px,1fr)_auto] items-center rounded-lg border border-slate-600 bg-slate-800 p-1;
+    @apply grid min-w-0 grid-cols-[auto_minmax(80px,1fr)_auto] items-center gap-1 rounded-md border border-line bg-white p-0.5 focus-within:border-accent focus-within:shadow-[inset_0_0_0_1px_var(--color-accent)];
   }
 
   .repository-search.is-active {
@@ -198,7 +303,7 @@
   }
 
   .repository-context-bar {
-    @apply flex h-12 items-center justify-end border-b border-slate-700 bg-ink px-5;
+    @apply flex h-12 items-center justify-end border-b border-line bg-subtle px-4;
   }
 
   .repository-context-bar .repository-search {
@@ -210,19 +315,19 @@
   }
 
   .search-mode-button {
-    @apply size-7 rounded border-0 bg-transparent text-[10px] font-bold text-slate-400 hover:bg-slate-700;
+    @apply size-7 cursor-pointer rounded-md border-0 bg-transparent text-xs font-semibold text-muted hover:bg-hover;
   }
 
   .search-mode-button.is-active {
-    @apply bg-slate-600 text-white;
+    @apply bg-selected text-ink;
   }
 
   .repository-search input {
-    @apply min-w-0 border-0 bg-transparent px-2 text-xs text-white outline-none placeholder:text-slate-400;
+    @apply min-w-0 border-0 bg-transparent px-2 text-sm text-ink outline-none placeholder:text-muted;
   }
 
   .repository-search-submit {
-    @apply rounded-md border-0 bg-lime px-3 py-2 text-xs font-bold text-ink;
+    @apply btn btn-sm;
   }
 
   .page-state,
@@ -233,7 +338,7 @@
   .page-state strong,
   .page-state h1,
   .review-load-error strong {
-    @apply m-0 text-lg font-extrabold;
+    @apply m-0 text-xl font-semibold;
   }
 
   .page-state p,
@@ -243,12 +348,12 @@
 
   .page-state.is-error,
   .review-load-error {
-    @apply text-red-900;
+    @apply text-danger;
   }
 
   .loading-spinner,
   .review-loading-spinner {
-    @apply size-7 rounded-full border-[3px] border-slate-300 border-t-lime-dark;
+    @apply size-7 rounded-full border-[3px] border-line border-t-accent;
     animation: refresh-spin 800ms linear infinite;
   }
 
@@ -262,9 +367,14 @@
     @apply mb-7 flex items-end justify-between gap-5;
   }
 
+  /* Settings stacks its eyebrow, title, and lead like a Primer page header. */
+  .settings-heading {
+    @apply flex-col items-start gap-0 border-b border-line pb-4;
+  }
+
   .home-heading h1,
   .settings-heading h1 {
-    @apply my-1 text-3xl font-extrabold tracking-tight;
+    @apply my-1 text-2xl font-semibold;
   }
 
   .home-heading p,
@@ -273,11 +383,11 @@
   }
 
   .home-heading input {
-    @apply w-72 rounded-lg border border-line bg-paper px-3 py-2 text-sm;
+    @apply primer-input w-72;
   }
 
   .eyebrow {
-    @apply text-[10px] font-extrabold tracking-[0.15em] text-lime-dark uppercase;
+    @apply text-xs font-semibold text-muted;
   }
 
   .repository-catalog {
@@ -285,11 +395,11 @@
   }
 
   .repository-group {
-    @apply overflow-hidden rounded-xl border border-line bg-paper shadow-sm;
+    @apply overflow-hidden rounded-md border border-line bg-white;
   }
 
   .repository-group > header {
-    @apply flex items-center justify-between border-b border-line px-5 py-4;
+    @apply flex items-center justify-between border-b border-line bg-subtle px-4 py-3;
   }
 
   .repository-group h1,
@@ -298,7 +408,7 @@
   }
 
   .repository-group h1 {
-    @apply text-base font-extrabold;
+    @apply text-sm font-semibold;
   }
 
   .repository-group header p,
@@ -307,7 +417,7 @@
   }
 
   .count-badge {
-    @apply inline-flex min-w-7 justify-center rounded-full bg-black/7 px-2 py-1 text-[10px] font-bold text-muted;
+    @apply inline-flex min-w-5 justify-center rounded-full bg-neutral px-1.5 text-xs leading-[18px] font-medium text-ink;
   }
 
   .repository-cards {
@@ -315,11 +425,11 @@
   }
 
   .repository-card {
-    @apply grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 bg-paper px-5 py-4 text-ink no-underline hover:bg-lime/10;
+    @apply grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 bg-white px-4 py-3 text-ink no-underline hover:bg-subtle;
   }
 
   .repository-card-icon {
-    @apply grid size-9 place-items-center rounded-lg bg-ink font-mono text-[9px] font-bold text-lime;
+    @apply grid size-8 place-items-center rounded-md border border-line bg-subtle font-mono text-[11px] font-semibold text-muted;
   }
 
   .repository-card-copy {
@@ -327,11 +437,11 @@
   }
 
   .repository-card-copy strong {
-    @apply truncate text-sm;
+    @apply truncate text-sm font-semibold text-accent;
   }
 
   .repository-card-copy span {
-    @apply truncate text-[10px] text-muted;
+    @apply truncate text-xs text-muted;
   }
 
   .repository-card-arrow {
@@ -343,7 +453,7 @@
   }
 
   .settings-section {
-    @apply grid gap-4 rounded-xl border border-line bg-paper p-5 shadow-sm;
+    @apply grid gap-4 rounded-md border border-line bg-white p-4;
   }
 
   .settings-section > h1,
@@ -352,7 +462,7 @@
   }
 
   .settings-section > h1 {
-    @apply text-base font-extrabold;
+    @apply text-base font-semibold;
   }
 
   .settings-section > p {
@@ -360,16 +470,16 @@
   }
 
   .settings-field {
-    @apply grid grid-cols-[180px_minmax(0,1fr)] items-center gap-4 text-xs font-bold;
+    @apply grid grid-cols-[180px_minmax(0,1fr)] items-center gap-4 text-sm font-semibold;
   }
 
   .settings-field input,
   .settings-field select {
-    @apply rounded-md border border-line bg-white px-3 py-2 font-normal;
+    @apply primer-input font-normal;
   }
 
   .settings-toggle {
-    @apply flex items-start gap-3 rounded-lg border border-line px-3 py-3;
+    @apply flex items-start gap-3 rounded-md border border-line px-3 py-3;
   }
 
   .settings-toggle > span {
@@ -387,7 +497,11 @@
   .settings-actions button,
   .page-state button,
   .review-load-error button {
-    @apply rounded-md border-0 bg-ink px-4 py-2 text-xs font-bold text-white;
+    @apply btn;
+  }
+
+  .settings-actions button[type="submit"] {
+    @apply btn-primary;
   }
 
   .save-feedback,
@@ -402,16 +516,16 @@
   }
 
   .form-success {
-    @apply text-emerald-700;
+    @apply text-success-fg;
   }
 
   .save-feedback.is-success {
-    @apply text-emerald-700;
+    @apply text-success-fg;
   }
 
   .save-feedback.is-error,
   .form-error {
-    @apply text-red-700;
+    @apply text-danger;
   }
 
   .repository-shell {
@@ -419,27 +533,27 @@
   }
 
   .repository-source-control {
-    @apply flex min-h-12 items-center gap-2 border-b border-line bg-paper px-5 text-xs;
+    @apply flex min-h-12 items-center gap-2 border-b border-line bg-subtle px-4 text-xs;
   }
 
   .source-control-branch {
-    @apply flex items-center gap-2 font-bold;
+    @apply flex items-center gap-2 font-semibold;
   }
 
   .source-control-branch select {
-    @apply max-w-60 rounded border border-line bg-white px-2 py-1.5 font-mono text-[10px];
+    @apply h-7 max-w-60 rounded-md border border-line bg-white px-2 font-mono text-xs;
   }
 
   .source-control-count {
-    @apply rounded px-1.5 py-1 font-mono text-[10px] font-bold;
+    @apply rounded-full px-2 py-0.5 font-mono text-xs font-medium;
   }
 
   .source-control-count.is-ahead {
-    @apply bg-add text-emerald-800;
+    @apply bg-add text-success-fg;
   }
 
   .source-control-count.is-behind {
-    @apply bg-remove text-red-800;
+    @apply bg-remove text-danger;
   }
 
   .source-control-changes,
@@ -452,16 +566,16 @@
   }
 
   .source-control-feedback.is-error {
-    @apply text-red-700;
+    @apply text-danger;
   }
 
   .source-control-feedback.is-success {
-    @apply text-emerald-700;
+    @apply text-success-fg;
   }
 
   .source-control-refresh,
   .source-control-pull {
-    @apply ml-auto rounded-md border border-line bg-white px-3 py-1.5 text-xs font-bold disabled:opacity-50;
+    @apply btn btn-sm ml-auto disabled:opacity-50;
   }
 
   .source-control-refresh.is-fetching span {
@@ -470,11 +584,11 @@
   }
 
   .source-control-remote {
-    @apply shrink-0 rounded bg-red-50 px-1.5 py-0.5 text-[11px] font-bold text-red-700;
+    @apply primer-label shrink-0 border-danger-border text-danger;
   }
 
   .source-control-pull {
-    @apply ml-0 bg-ink text-white;
+    @apply btn-primary ml-0;
   }
 
   .repository-workspace {
@@ -483,15 +597,15 @@
   }
 
   .repository-file-sidebar {
-    @apply overflow-auto border-r border-line bg-[#efede6];
+    @apply overflow-auto border-r border-line bg-white;
   }
 
   .repository-file-sidebar > header {
-    @apply sticky top-0 z-10 flex items-center justify-between border-b border-line bg-[#efede6] px-4 py-3;
+    @apply sticky top-0 z-10 flex items-center justify-between border-b border-line bg-white px-4 py-3;
   }
 
   .repository-results {
-    @apply min-w-0 overflow-auto bg-paper/70;
+    @apply min-w-0 overflow-auto bg-white;
   }
 
   .file-tree {
@@ -501,13 +615,13 @@
   .folder-row,
   .file-row,
   .repository-file-row {
-    @apply flex w-full cursor-pointer items-center gap-2 border-0 bg-transparent py-2 pr-3 text-left text-xs hover:bg-white/70;
+    @apply relative flex w-full cursor-pointer items-center gap-2 rounded-md border-0 bg-transparent py-1 pr-2 text-left text-sm leading-6 text-ink hover:bg-hover;
   }
 
   .file-row.is-active,
   .repository-file-row.is-active,
   .file-row.is-selected {
-    @apply bg-white shadow-[inset_3px_0_#a5c42f];
+    @apply bg-selected font-semibold shadow-[inset_4px_0_var(--color-accent)];
   }
 
   .folder-chevron {
@@ -515,27 +629,40 @@
   }
 
   .folder-icon {
-    @apply text-[9px] text-lime-dark;
+    @apply text-xs text-muted;
   }
 
   .tree-count {
-    @apply ml-auto text-[9px] text-muted;
+    @apply ml-auto text-xs text-muted;
   }
 
   .file-status {
-    @apply grid size-6 shrink-0 place-items-center rounded-md bg-slate-200 font-mono text-[9px] font-extrabold text-slate-600;
+    @apply grid size-4 shrink-0 place-items-center rounded-[4px] border border-current bg-transparent font-mono text-[10px] leading-none font-semibold text-attention;
   }
 
   .status-added,
   .file-status.is-added,
   .file-status.is-Added {
-    @apply bg-add text-emerald-700;
+    @apply text-success-fg;
   }
 
   .status-deleted,
   .file-status.is-deleted,
   .file-status.is-Deleted {
-    @apply bg-remove text-red-700;
+    @apply text-danger;
+  }
+
+  .file-status.is-clean {
+    @apply border-transparent text-muted;
+  }
+
+  .repository-file-row strong {
+    @apply font-normal;
+  }
+
+  .repository-file-row small,
+  .folder-row > span:not([class]) + .tree-count {
+    @apply text-xs text-muted;
   }
 
   .file-copy {
@@ -543,19 +670,19 @@
   }
 
   .file-name {
-    @apply font-mono font-semibold;
+    @apply font-normal;
   }
 
   .file-delta {
-    @apply ml-auto flex gap-1 font-mono text-[9px];
+    @apply ml-auto flex gap-1 font-mono text-xs font-normal;
   }
 
   .plus {
-    @apply text-emerald-700;
+    @apply text-success-fg;
   }
 
   .minus {
-    @apply text-red-700;
+    @apply text-danger;
   }
 
   .repository-empty-selection,
@@ -580,11 +707,11 @@
   }
 
   .repository-clone-actions button {
-    @apply rounded-md border border-line bg-white px-4 py-2 text-xs font-bold;
+    @apply btn;
   }
 
   .repository-clone-actions button:first-child {
-    @apply border-ink bg-ink text-white;
+    @apply btn-primary;
   }
 
   .repository-file-view,
@@ -603,7 +730,12 @@
   .repository-file-heading h1,
   .commits-heading h2,
   .repository-pulls-heading h1 {
-    @apply m-0 min-w-0 truncate font-mono text-sm;
+    @apply m-0 min-w-0 truncate font-mono text-sm font-semibold;
+  }
+
+  .commits-heading h2,
+  .repository-pulls-heading h1 {
+    @apply font-sans text-base;
   }
 
   .commits-heading p {
@@ -611,7 +743,7 @@
   }
 
   .repository-file-view pre {
-    @apply m-0 overflow-auto rounded-xl border border-line bg-paper p-0 text-xs leading-6 shadow-sm;
+    @apply m-0 overflow-auto rounded-md border border-line bg-white p-0 text-xs leading-5;
   }
 
   .repository-source > code {
@@ -629,7 +761,7 @@
 
   .repository-source .source-line.is-target,
   .repository-source .source-line.is-target .line-number {
-    @apply bg-amber-100;
+    @apply bg-attention-muted;
   }
 
   .repository-source .line-code {
@@ -641,7 +773,7 @@
   .repository-search-match,
   .repository-pull-row,
   .commit-row {
-    @apply mb-2 grid w-full min-w-0 cursor-pointer items-center gap-3 rounded-lg border border-line bg-paper p-3 text-left text-ink no-underline shadow-sm hover:border-lime-dark;
+    @apply mb-2 grid w-full min-w-0 cursor-pointer items-center gap-3 rounded-md border border-line bg-white p-3 text-left text-ink no-underline hover:bg-subtle;
   }
 
   .repository-search-match {
@@ -649,11 +781,11 @@
   }
 
   .repository-match-heading {
-    @apply flex items-center justify-between gap-4 text-xs;
+    @apply flex items-center justify-between gap-4 text-sm;
   }
 
   .repository-search-match pre {
-    @apply col-span-full m-0 overflow-x-auto rounded bg-slate-100 p-2 text-[11px];
+    @apply col-span-full m-0 overflow-x-auto rounded-md bg-subtle p-2 text-xs;
   }
 
   .repository-search-match .search-line {
@@ -661,11 +793,11 @@
   }
 
   .repository-search-match .search-line.is-match {
-    @apply -mx-2 bg-lime/30 px-2 text-ink;
+    @apply -mx-2 bg-attention-muted px-2 text-ink;
   }
 
   .repository-search-match mark {
-    @apply rounded-sm bg-amber-200 text-ink;
+    @apply rounded-sm bg-[#fae17d] text-ink;
   }
 
   .repository-pull-row {
@@ -674,7 +806,7 @@
 
   .repository-pull-avatar,
   .commit-avatar {
-    @apply size-8 rounded-full bg-slate-200;
+    @apply size-8 rounded-full bg-neutral;
   }
 
   .repository-pull-copy,
@@ -685,12 +817,12 @@
 
   .repository-pull-copy strong,
   .commit-row strong {
-    @apply truncate text-xs;
+    @apply truncate text-sm font-semibold;
   }
 
   .repository-pull-copy span,
   .commit-row span {
-    @apply truncate text-[10px] text-muted;
+    @apply truncate text-xs text-muted;
   }
 
   .repository-pull-labels {
@@ -699,11 +831,11 @@
 
   .repository-pull-labels span,
   .repository-pull-state {
-    @apply rounded-full bg-slate-100 px-2 py-1 text-[9px] font-bold;
+    @apply primer-label;
   }
 
   .repository-pull-load-more {
-    @apply rounded-md border border-line bg-paper px-4 py-2 text-xs font-bold;
+    @apply btn;
   }
 
   .review-loading {
@@ -711,7 +843,7 @@
   }
 
   .review-loading-card {
-    @apply flex w-full max-w-xl items-center gap-4 rounded-xl border border-line bg-paper p-5 shadow-lg;
+    @apply flex w-full max-w-xl items-center gap-4 rounded-md border border-line bg-white p-4;
   }
 
   .review-loading-copy {
@@ -723,7 +855,7 @@
   }
 
   .review-loading-copy code {
-    @apply truncate text-xs text-slate-600;
+    @apply truncate text-xs text-muted;
   }
 
   .review-loading-copy span {
@@ -731,7 +863,7 @@
   }
 
   .review-header {
-    @apply relative grid items-end gap-x-8 gap-y-3 border-b border-line bg-paper/95 px-7 py-5;
+    @apply relative grid items-end gap-x-8 gap-y-2 border-b border-line bg-white px-6 py-4;
     grid-template-columns: minmax(0, 1fr) auto;
   }
 
@@ -741,7 +873,7 @@
 
   .review-kicker,
   .review-header-copy p {
-    @apply m-0 flex items-center gap-2 text-xs text-muted;
+    @apply m-0 flex items-center gap-2 text-sm text-muted;
   }
 
   .review-header-copy p {
@@ -750,19 +882,19 @@
   }
 
   .review-kicker a {
-    @apply font-bold text-slate-700 no-underline hover:underline;
+    @apply font-semibold text-ink no-underline hover:text-accent hover:underline;
   }
 
   .backing-badge {
-    @apply rounded-full border border-slate-300 bg-slate-100 px-2 py-1 font-mono text-[8px] font-bold uppercase;
+    @apply primer-label font-mono;
   }
 
   .review-header h1 {
-    @apply my-2 max-w-4xl text-2xl leading-tight font-extrabold tracking-tight;
+    @apply my-1 max-w-5xl text-[32px] leading-[1.25] font-normal;
   }
 
   .review-header code {
-    @apply rounded bg-slate-100 px-1.5 py-1 text-[10px];
+    @apply rounded-md bg-accent-muted px-1.5 py-0.5 font-mono text-xs text-accent;
     max-width: 100%;
     overflow-wrap: anywhere;
     white-space: normal;
@@ -774,55 +906,55 @@
   }
 
   .review-metric {
-    @apply flex flex-col border-l-2 border-slate-300 pl-3;
+    @apply flex flex-col border-l border-line pl-3;
   }
 
   .review-metric strong {
-    @apply text-xl;
+    @apply text-base font-semibold;
   }
 
   .review-metric span {
-    @apply text-[9px] tracking-widest text-muted uppercase;
+    @apply text-xs text-muted;
   }
 
   .review-metric.is-addition {
-    @apply border-emerald-400 text-emerald-700;
+    @apply text-success-fg;
   }
 
   .review-metric.is-deletion {
-    @apply border-red-400 text-red-700;
+    @apply text-danger;
   }
 
   .review-summary > button {
-    @apply rounded-md border border-line bg-white px-3 py-2 text-xs font-bold;
+    @apply btn;
   }
 
   .revision-notice {
-    @apply col-span-full flex items-center justify-self-end gap-2 rounded-full border border-lime-dark bg-lime px-3 py-1.5 text-[10px] font-bold shadow;
+    @apply col-span-full flex items-center justify-self-end gap-2 rounded-md border border-accent-border bg-accent-muted px-3 py-1.5 text-sm text-ink;
   }
 
   .revision-notice.is-error {
-    @apply border-red-300 bg-red-50 text-red-800;
+    @apply border-danger-border bg-danger-muted text-ink;
   }
 
   .revision-notice button {
-    @apply border-0 bg-transparent underline;
+    @apply cursor-pointer border-0 bg-transparent font-semibold text-accent hover:underline;
   }
 
   .settings-save-banner {
-    @apply flex items-center justify-center gap-3 border-b border-red-300 bg-red-50 px-4 py-2 text-xs font-bold text-red-800;
+    @apply flex items-center justify-center gap-3 border-b border-danger-border bg-danger-muted px-4 py-2 text-sm text-ink;
   }
 
   .settings-save-banner button {
-    @apply border-0 bg-transparent underline;
+    @apply cursor-pointer border-0 bg-transparent font-semibold text-accent hover:underline;
   }
 
   .review-comments-error {
-    @apply mx-4 my-2 rounded border border-red-300 bg-red-50 px-3 py-2 text-xs text-red-800;
+    @apply mx-4 my-2 rounded-md border border-danger-border bg-danger-muted px-3 py-2 text-sm text-ink;
   }
 
   .compact-review-toolbar {
-    @apply sticky z-30 flex h-11 min-w-0 items-center gap-3 border-b border-slate-700 bg-ink px-4 text-white shadow-md;
+    @apply sticky z-30 flex h-11 min-w-0 items-center gap-2 border-b border-line bg-white px-4 text-ink;
     top: var(--app-bar-height);
   }
 
@@ -832,29 +964,33 @@
   }
 
   .review-tab-picker {
-    @apply flex shrink-0 rounded-lg bg-slate-700 p-1;
+    @apply flex shrink-0 rounded-md bg-track p-0.5;
   }
 
   .review-tab-picker .segmented-button {
-    @apply px-3 py-1.5 text-[10px] text-slate-300;
+    @apply px-3 text-sm text-ink;
   }
 
   .review-tab-picker .segmented-button.is-active {
-    @apply bg-slate-100 text-ink;
+    @apply bg-white text-ink;
   }
 
   .review-search {
-    @apply flex min-w-32 flex-1 items-center rounded-md border border-slate-600 bg-slate-800;
+    @apply flex h-8 min-w-32 flex-1 items-center rounded-md border border-line bg-white pl-2 text-muted focus-within:border-accent focus-within:shadow-[inset_0_0_0_1px_var(--color-accent)];
   }
 
   .review-search select,
   .review-search input,
   .diff-options select {
-    @apply min-w-0 border-0 bg-transparent px-2 py-1.5 text-[10px] text-slate-200 outline-none;
+    @apply min-w-0 border-0 bg-transparent px-2 py-1 text-sm text-ink outline-none;
   }
 
   .review-search input {
-    @apply flex-1 placeholder:text-slate-400;
+    @apply flex-1 placeholder:text-muted;
+  }
+
+  .review-search select {
+    @apply border-r border-line;
   }
 
   .diff-options {
@@ -862,15 +998,15 @@
   }
 
   .review-analysis-status {
-    @apply flex min-h-9 items-center gap-2 border-b border-slate-300 bg-slate-100 px-4 py-2 text-xs font-bold text-slate-700;
+    @apply flex min-h-9 items-center gap-2 border-b border-line bg-subtle px-4 py-2 text-sm text-muted;
   }
 
   .review-analysis-status.is-error {
-    @apply border-red-200 bg-red-50 text-red-800;
+    @apply border-danger-border bg-danger-muted text-ink;
   }
 
   .compact-review-toolbar .review-analysis-status {
-    @apply min-h-0 shrink-0 gap-1.5 border-0 bg-transparent px-1 py-0 text-[11px] font-semibold text-slate-300;
+    @apply min-h-0 shrink-0 gap-1.5 border-0 bg-transparent px-1 py-0 text-xs font-normal text-muted;
   }
 
   .compact-review-toolbar .review-analysis-status .loading-spinner {
@@ -879,7 +1015,7 @@
 
   .diff-options select,
   .filter-toggle {
-    @apply h-8 rounded-md border border-slate-600 bg-slate-800 px-2 text-[10px] font-bold text-slate-300;
+    @apply h-7 rounded-md border border-line bg-btn px-2 text-xs font-medium text-btn-text hover:bg-btn-hover;
   }
 
   .filter-toggle {
@@ -891,15 +1027,15 @@
   }
 
   .filter-toggle.is-active {
-    @apply border-lime-dark text-white;
+    @apply border-accent-border bg-accent-muted text-accent hover:bg-accent-muted;
   }
 
   .toggle-dot {
-    @apply size-2 rounded-full bg-slate-500;
+    @apply size-2 rounded-full bg-[#818b98];
   }
 
   .filter-toggle.is-active .toggle-dot {
-    @apply bg-lime;
+    @apply bg-accent;
   }
 
   .workspace {
@@ -912,7 +1048,7 @@
   }
 
   .file-sidebar {
-    @apply sticky self-start overflow-hidden border-r border-line bg-[#efede6];
+    @apply sticky self-start overflow-hidden border-r border-line bg-white;
     top: calc(var(--app-bar-height) + var(--review-toolbar-height));
     height: calc(
       100dvh -
@@ -928,7 +1064,7 @@
   }
 
   .file-sidebar-content > header {
-    @apply flex shrink-0 items-center justify-between border-b border-line py-3 pr-12 pl-4;
+    @apply flex shrink-0 items-center gap-2 border-b border-line py-3 pr-12 pl-4 text-sm font-semibold;
   }
 
   .file-sidebar-tree {
@@ -936,8 +1072,13 @@
     scrollbar-gutter: stable;
   }
 
+  .file-sidebar-tree .file-tree,
+  .file-groups {
+    @apply px-2;
+  }
+
   .sidebar-toggle {
-    @apply absolute top-2 right-2 z-10 grid size-7 place-items-center rounded-md border border-line bg-paper text-sm shadow-sm;
+    @apply btn btn-sm absolute top-2 right-2 z-10 size-7 p-0 text-muted;
   }
 
   .workspace.sidebar-collapsed .sidebar-toggle {
@@ -949,41 +1090,60 @@
   }
 
   .diff-panel {
-    @apply min-w-0 overflow-hidden rounded-xl border border-line bg-paper shadow-sm;
+    @apply min-w-0 overflow-hidden rounded-md border border-line bg-white;
   }
 
   .diff-panel.is-active {
-    @apply border-lime-dark opacity-75;
+    @apply border-line;
   }
 
   .diff-file-header {
-    @apply flex min-h-14 items-center gap-3 border-b border-line px-3 py-2;
+    @apply flex min-h-11 items-center gap-2 border-b border-line bg-subtle px-2 py-1.5;
+  }
+
+  .diff-panel > .diff-file-header:last-child {
+    @apply border-b-0;
   }
 
   .file-header-main {
-    @apply flex min-w-0 flex-1 cursor-pointer items-center gap-3 self-stretch border-0 bg-transparent px-1 text-left;
+    @apply flex min-w-0 flex-1 cursor-pointer items-center gap-2 self-stretch border-0 bg-transparent px-1 text-left text-ink;
   }
 
   .file-header-main > strong {
-    @apply min-w-0 flex-1 truncate font-mono text-xs;
+    @apply min-w-0 flex-1 truncate font-mono text-xs font-semibold;
   }
 
   .previous-path {
-    @apply truncate text-[9px] text-muted;
+    @apply truncate text-xs text-muted;
   }
 
   .file-actions {
-    @apply ml-auto flex shrink-0 gap-2;
+    @apply ml-auto flex shrink-0 items-center gap-1;
   }
 
   .file-actions button,
   .file-actions a,
   .diff-footer button {
-    @apply rounded-md border border-line bg-white px-3 py-2 text-xs font-bold text-ink no-underline;
+    @apply btn btn-sm;
+  }
+
+  /* The reviewed toggle reads as GitHub's "Viewed" checkbox button. */
+  .file-actions button:last-child::before {
+    @apply mr-1 grid size-3.5 place-items-center rounded-[3px] border border-[#818b98] bg-white text-[10px] leading-none text-white;
+    content: "";
+  }
+
+  .diff-panel.is-active .file-actions button:last-child {
+    @apply border-accent-border bg-accent-muted text-ink hover:bg-accent-muted;
+  }
+
+  .diff-panel.is-active .file-actions button:last-child::before {
+    @apply border-accent bg-accent;
+    content: "✓";
   }
 
   .semantic-banner {
-    @apply flex items-start gap-3 border-b border-[#d4caee] bg-[#f1ecff] px-4 py-3 text-xs;
+    @apply flex items-start gap-3 border-b border-line bg-done-muted px-4 py-2 text-sm;
   }
 
   .semantic-banner > div:not(.semantic-chips) {
@@ -991,19 +1151,19 @@
   }
 
   .semantic-banner > div > span {
-    @apply text-[10px] text-[#71678d];
+    @apply text-xs text-muted;
   }
 
   .semantic-banner.is-muted {
-    @apply bg-slate-100 text-slate-600;
+    @apply bg-subtle text-muted;
   }
 
   .semantic-banner.is-error {
-    @apply bg-red-50 text-red-800;
+    @apply bg-danger-muted text-ink;
   }
 
   .semantic-symbol {
-    @apply grid size-7 shrink-0 place-items-center rounded-full bg-[#dfd5fa] text-lg;
+    @apply grid size-6 shrink-0 place-items-center rounded-full bg-[#eddeff] text-base text-done;
   }
 
   .semantic-chips {
@@ -1011,15 +1171,15 @@
   }
 
   .semantic-chip {
-    @apply rounded-full border border-[#cabee7] bg-white/70 px-2 py-1 font-mono text-[8px];
+    @apply primer-label bg-white font-mono text-[11px];
   }
 
   .semantic-chip.is-added {
-    @apply text-emerald-700;
+    @apply text-success-fg;
   }
 
   .semantic-chip.is-deleted {
-    @apply text-red-700;
+    @apply text-danger;
   }
 
   .hunk-header {
@@ -1031,35 +1191,35 @@
   }
 
   .hunk-note {
-    @apply ml-auto shrink-0 truncate rounded-full border border-[#cabee7] bg-white/70 px-2 py-0.5 font-mono text-[9px];
+    @apply primer-label ml-auto shrink-0 truncate bg-white font-sans;
   }
 
   .diff-file-header .file-delta {
-    @apply ml-0 shrink-0 text-[10px];
+    @apply ml-0 shrink-0 text-xs;
   }
 
   .role-badge {
-    @apply shrink-0 rounded-full border border-line bg-slate-100 px-2 py-0.5 text-[9px] font-bold tracking-wide text-slate-600 uppercase;
+    @apply primer-label shrink-0;
   }
 
   .role-test,
   .role-fixture,
   .role-snapshot {
-    @apply border-sky-200 bg-sky-50 text-sky-800;
+    @apply border-accent-border text-accent;
   }
 
   .role-config {
-    @apply border-amber-200 bg-amber-50 text-amber-800;
+    @apply border-[#d4a72c66] text-attention;
   }
 
   .role-lockfile,
   .role-generated,
   .role-vendored {
-    @apply border-slate-200 bg-slate-100 text-slate-500;
+    @apply border-line text-muted;
   }
 
   .dependency-summary {
-    @apply flex flex-wrap items-center gap-2 border-b border-line bg-slate-50 px-4 py-2 text-xs;
+    @apply flex flex-wrap items-center gap-2 border-b border-line bg-subtle px-4 py-2 text-sm;
   }
 
   .dependency-empty {
@@ -1071,15 +1231,15 @@
   }
 
   .dependency-chip {
-    @apply rounded-full border border-line bg-white px-2 py-1 font-mono text-[9px] break-all;
+    @apply primer-label bg-white font-mono text-[11px] break-all;
   }
 
   .dependency-chip.is-added {
-    @apply text-emerald-700;
+    @apply text-success-fg;
   }
 
   .dependency-chip.is-deleted {
-    @apply text-red-700;
+    @apply text-danger;
   }
 
   .file-group + .file-group {
@@ -1087,7 +1247,7 @@
   }
 
   .file-group-header {
-    @apply flex items-center gap-2 px-2 py-1 text-[9px] font-extrabold tracking-wider text-muted uppercase;
+    @apply flex items-center gap-2 px-2 py-1 text-xs font-semibold text-muted;
   }
 
   .diff-line-chunk {
@@ -1150,7 +1310,7 @@
   }
 
   button.line-number {
-    @apply cursor-pointer hover:bg-lime/30 hover:text-ink;
+    @apply cursor-pointer hover:text-accent;
   }
 
   .line-marker {
@@ -1218,7 +1378,7 @@
 
   .source-fold-toggle,
   .diff-fold-toggle {
-    @apply grid size-5 shrink-0 cursor-pointer place-items-center rounded border-0 bg-transparent p-0 font-mono text-[11px] text-slate-500 hover:bg-violet-100 hover:text-violet-800;
+    @apply grid size-5 shrink-0 cursor-pointer place-items-center rounded border-0 bg-transparent p-0 font-mono text-[11px] text-muted hover:bg-hover hover:text-ink;
   }
 
   .source-fold-spacer {
@@ -1226,11 +1386,11 @@
   }
 
   .source-fold-summary {
-    @apply ml-2 rounded bg-violet-100 px-2 py-0.5 font-sans text-[10px] font-semibold text-violet-700 select-none;
+    @apply ml-2 rounded-full border border-line bg-white px-2 font-sans text-xs leading-[18px] text-muted select-none;
   }
 
   .source-line.is-folded .line-code {
-    @apply bg-violet-50/50;
+    @apply bg-[#818b980d];
   }
 
   .line-marker.diff-fold-toggle {
@@ -1250,11 +1410,11 @@
   }
 
   .semantic-move-link {
-    @apply mx-1 my-0.5 h-4 self-start rounded-full border border-violet-300 bg-white/90 px-2 py-0 text-[9px] leading-[14px] font-bold whitespace-nowrap text-violet-700;
+    @apply mx-1 my-0.5 h-4 self-start rounded-full border border-[#d8b9ff] bg-white px-2 py-0 text-[9px] leading-[14px] font-semibold whitespace-nowrap text-done;
   }
 
   .diff-footer {
-    @apply flex items-center justify-between border-t border-line px-4 py-3 text-[10px] text-muted;
+    @apply flex items-center justify-between border-t border-line px-4 py-2 text-xs text-muted;
   }
 
   .inline-review-threads {
@@ -1266,15 +1426,15 @@
   }
 
   .github-review-thread {
-    @apply m-3 overflow-hidden rounded-lg border border-slate-300 bg-white;
+    @apply m-2 overflow-hidden rounded-md border border-line bg-white font-sans;
   }
 
   .github-review-thread.is-resolved {
-    @apply border-slate-200 bg-slate-50;
+    @apply bg-subtle;
   }
 
   .review-thread-header {
-    @apply flex w-full items-center gap-2 border-0 border-b border-slate-200 bg-slate-50 px-3 py-2 text-left text-[10px];
+    @apply flex w-full cursor-pointer items-center gap-2 border-0 border-b border-line bg-subtle px-3 py-2 text-left text-xs text-ink;
   }
 
   .review-thread-header > span:last-child {
@@ -1282,15 +1442,15 @@
   }
 
   .resolved-tag {
-    @apply rounded-full bg-slate-200 px-2 py-1 text-[8px] font-bold uppercase;
+    @apply primer-label;
   }
 
   .review-thread-body {
-    @apply p-3 text-xs;
+    @apply p-3 text-sm;
   }
 
   .github-markdown {
-    @apply leading-5;
+    @apply leading-normal;
   }
 
   .github-markdown > :first-child {
@@ -1303,21 +1463,21 @@
 
   .github-markdown pre,
   .github-markdown code {
-    @apply rounded bg-slate-100 px-1 py-0.5 text-[11px];
+    @apply rounded-md bg-[#818b9833] px-1 py-0.5 text-[85%];
   }
 
   .github-review-reply {
-    @apply mt-3 border-t border-slate-200 pt-3;
+    @apply mt-3 border-t border-line pt-3;
   }
 
   .github-review-reply header {
-    @apply mb-2 flex gap-2 text-[10px];
+    @apply mb-2 flex gap-2 text-xs;
   }
 
   .review-reply-composer,
   .inline-comment-composer,
   .github-review-composer {
-    @apply mt-3 grid gap-2 rounded-lg border border-slate-300 bg-white p-3;
+    @apply mt-3 grid gap-2 rounded-md border border-line bg-white p-3;
   }
 
   .inline-comment-composer {
@@ -1327,13 +1487,18 @@
   .review-reply-composer textarea,
   .inline-comment-composer textarea,
   .github-review-composer textarea {
-    @apply min-h-20 w-full resize-y rounded-md border border-line p-2 text-xs;
+    @apply min-h-20 w-full resize-y rounded-md border border-line bg-subtle p-2 text-sm focus:border-accent focus:bg-white focus:shadow-[inset_0_0_0_1px_var(--color-accent)] focus:outline-none;
   }
 
   .review-reply-composer button,
   .inline-comment-composer button,
   .github-review-composer button {
-    @apply rounded-md border border-line bg-white px-3 py-2 text-xs font-bold;
+    @apply btn;
+  }
+
+  .review-reply-composer button[type="submit"],
+  .inline-comment-composer button[type="submit"] {
+    @apply btn-primary;
   }
 
   .github-review-composer {
@@ -1341,7 +1506,7 @@
   }
 
   .github-review-composer h2 {
-    @apply m-0 text-sm;
+    @apply m-0 text-base font-semibold;
   }
 
   .github-review-composer > div,
@@ -1350,7 +1515,7 @@
   }
 
   .github-review-composer button:nth-last-child(2) {
-    @apply border-emerald-700 bg-emerald-700 text-white;
+    @apply btn-primary;
   }
 
   .full-file-diff {
@@ -1374,7 +1539,7 @@
   }
 
   .repository-commit-row .commit-avatar {
-    @apply grid shrink-0 place-items-center font-mono text-[9px] font-bold text-slate-600;
+    @apply grid shrink-0 place-items-center font-mono text-[10px] font-semibold text-muted;
   }
 
   .repository-commit-row .commit-copy {
@@ -1394,7 +1559,7 @@
   }
 
   .commit-detail {
-    @apply rounded-xl border border-line bg-paper p-5;
+    @apply rounded-md border border-line bg-white p-4;
   }
 
   .commit-diff-view > .commit-detail {
@@ -1406,7 +1571,63 @@
   }
 
   .commit-detail h1 {
-    @apply font-mono text-lg;
+    @apply font-mono text-base font-semibold;
+  }
+
+  .app-bar-help {
+    @apply btn-icon text-muted;
+  }
+
+  .keyboard-help-layer {
+    @apply fixed inset-0 z-[60] grid place-items-center p-4;
+  }
+
+  .keyboard-help-backdrop {
+    @apply absolute inset-0 cursor-default border-0 bg-[rgb(31_35_40_/_50%)] p-0;
+  }
+
+  .keyboard-help {
+    @apply relative max-h-[80vh] w-[min(720px,calc(100vw-32px))] overflow-auto rounded-xl bg-white primer-overlay-shadow;
+  }
+
+  .keyboard-help > header {
+    @apply sticky top-0 flex items-center justify-between border-b border-line bg-white px-4 py-3;
+  }
+
+  .keyboard-help > header h2 {
+    @apply m-0 text-sm font-semibold;
+  }
+
+  .keyboard-help > header button {
+    @apply btn btn-sm btn-icon size-8 border-transparent bg-transparent text-lg text-muted;
+  }
+
+  .keyboard-help-sections {
+    @apply grid gap-x-8 gap-y-4 px-4 py-3 md:grid-cols-2;
+  }
+
+  .keyboard-help-sections h2 {
+    @apply m-0 mb-1 text-base font-semibold;
+  }
+
+  .keyboard-help-sections ul {
+    @apply m-0 list-none p-0;
+  }
+
+  .keyboard-help-sections li {
+    @apply flex items-center justify-between gap-4 border-b border-line-muted py-1.5 text-sm;
+  }
+
+  .keyboard-help-sections li:last-child {
+    @apply border-b-0;
+  }
+
+  .keyboard-keys {
+    @apply flex shrink-0;
+  }
+
+  .keyboard-help kbd {
+    @apply ml-1 inline-block min-w-5 rounded-md border border-line border-b-line-muted bg-subtle px-[5px] py-[3px] text-center font-mono text-[11px] leading-[10px] text-ink shadow-[inset_0_-1px_0_var(--color-line-muted)];
   }
 }
 
@@ -1451,7 +1672,7 @@
   }
 
   .diff-options-trigger {
-    @apply relative z-20 block h-8 shrink-0 rounded-md border border-slate-600 bg-slate-800 px-2 text-[10px] font-bold text-slate-200;
+    @apply btn btn-sm relative z-20 shrink-0;
   }
 
   .diff-options-backdrop {
@@ -1459,7 +1680,7 @@
   }
 
   .diff-options {
-    @apply absolute right-3 z-20 hidden max-w-[calc(100vw-1.5rem)] flex-wrap justify-end rounded-lg border border-slate-600 bg-ink p-2 shadow-xl;
+    @apply absolute right-3 z-20 hidden max-w-[calc(100vw-1.5rem)] flex-wrap justify-end gap-1.5 rounded-xl bg-white p-2 primer-overlay-shadow;
     top: calc(100% + 0.375rem);
   }
 
@@ -1482,7 +1703,7 @@
   }
 
   .app-bar-button {
-    @apply grid size-9 place-items-center overflow-hidden p-0;
+    @apply btn-icon grid size-8 place-items-center overflow-hidden p-0;
   }
 
   .app-bar-settings-label {
@@ -1495,7 +1716,7 @@
   }
 
   .repository-toolbar {
-    @apply fixed right-2 bottom-2 left-2 z-50 block rounded-xl border border-slate-600 bg-ink p-1 shadow-xl;
+    @apply fixed right-2 bottom-2 left-2 z-50 block rounded-xl bg-white p-1 primer-overlay-shadow;
   }
 
   .repository-view-tabs {
@@ -1503,11 +1724,11 @@
   }
 
   .repository-view-tabs .segmented-button {
-    @apply min-w-0 truncate px-2 py-2.5 text-slate-300;
+    @apply min-w-0 truncate px-2 text-ink;
   }
 
   .repository-view-tabs .segmented-button.is-active {
-    @apply bg-white text-ink shadow-sm;
+    @apply border-line bg-subtle text-ink;
   }
 
   .repository-shell {
@@ -1579,6 +1800,18 @@
 
   .review-header {
     @apply px-4 py-4;
+  }
+
+  .review-header h1 {
+    @apply text-2xl;
+  }
+
+  .diff-file-header {
+    @apply flex-wrap;
+  }
+
+  .file-header-main {
+    flex-basis: 100%;
   }
 
   .review-summary {
@@ -1660,12 +1893,13 @@
 
 @media (max-width: 480px) {
   .diff-options-trigger {
-    @apply w-9 overflow-hidden px-0 text-[0];
+    @apply w-8 overflow-hidden px-0;
+    font-size: 0;
   }
 
   .diff-options-trigger::after {
     content: "•••";
-    font-size: 10px;
+    font-size: 12px;
   }
 
   .review-tab-picker .segmented-button {

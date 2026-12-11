@@ -59,7 +59,8 @@ and sets the port.
 - Moved-code detection across files, with jump links between both ends
 - Full-file expansion pinned to the reviewed revision
 - The PR's commits, each viewable as its own diff
-- A file tree, change search, and per-file "Mark reviewed"
+- A file tree, change search, and per-file "Mark reviewed" that opens the next
+  unreviewed file
 
 ![A review thread on a diff line, with a reply box](docs/screenshots/conversation.png)
 
@@ -69,6 +70,23 @@ and sets the port.
   back to GitHub when it doesn't
 - Repository pages with a file browser, `git grep` and fuzzy search, branches,
   and pull lists
+
+### Keyboard shortcuts
+
+Press `?` anywhere for the full list.
+
+| Keys                     | Action                                                  |
+| ------------------------ | ------------------------------------------------------- |
+| `j` / `k`                | Next / previous file                                    |
+| `n` / `p`                | Next / previous hunk                                    |
+| `v`                      | Mark the file reviewed and open the next unreviewed one |
+| `x` / `e`                | Collapse the file / show the full file                  |
+| `u` / `w` / `i`          | Split or unified / whitespace / GitHub comments         |
+| `t`                      | Filter changed files                                    |
+| `c` / `f`                | Commits / changed files                                 |
+| `/`                      | Open a GitHub URL                                       |
+| `g c` / `g p`            | Repository code / pull requests                         |
+| `⌘ Enter` / `Ctrl Enter` | Submit a comment                                        |
 
 URLs mirror GitHub's (`/:owner/:repo/pull/:number/files`, `/commit/:sha`,
 `/compare/:range`, `/blob/:ref/:path`), so links are safe to share and reload.

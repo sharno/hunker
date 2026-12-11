@@ -1021,6 +1021,7 @@ searchForm snapshot =
             ]
         , input
             [ type_ "search"
+            , attribute "id" "repository-search"
             , attribute "aria-label" "Search repository"
             , placeholder "Search repository"
             , value (RepositoryFiles.searchDraft snapshot.files)

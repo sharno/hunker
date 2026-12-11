@@ -111,7 +111,14 @@
   navigation. Cover the final panel position with a real-browser test.
 - Repository trees start collapsed; review trees start expanded. Selecting a
   nested file reveals its ancestors. Marking a review file reviewed also
-  collapses it.
+  collapses it and selects the next unreviewed file.
+- Keyboard shortcuts come from the one binding table in `Hunker.Keyboard`; the
+  dispatcher and the `?` dialog both read it. Keys act only outside text fields
+  and without Cmd, Ctrl, or Alt. Main owns the `g` chord and the dialog; pages
+  run a command through the same messages their controls send, so a shortcut
+  never has its own transition. `n`/`p` step from a hunk cursor that counts only
+  while its file is selected; it never follows scrolling.
+- Comment fields submit on Cmd/Ctrl+Enter through `Keyboard.onSubmitShortcut`.
 - Diff rows follow GitHub's metrics and colors: 12px monospace on a 20px line,
   no row padding or borders, 28px hunk headers. Badges in a row must fit inside
   20px; only wrapped code makes a row taller. A browser test pins the heights.

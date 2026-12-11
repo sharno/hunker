@@ -1,0 +1,285 @@
+module Hunker.Keyboard exposing
+    ( Binding
+    , Chord
+    , Command(..)
+    , GlobalCommand(..)
+    , Help(..)
+    , Keys(..)
+    , Page(..)
+    , RepositoryCommand(..)
+    , ReviewCommand(..)
+    , Section
+    , decoder
+    , idle
+    , keyLabels
+    , onSubmitShortcut
+    , sections
+    , step
+    )
+
+{-| Keyboard shortcuts, as GitHub's: single keys and `g` chords that act only
+while focus is outside a text field. One binding table drives both the
+dispatcher and the help dialog, so they cannot disagree.
+-}
+
+import Html
+import Html.Events
+import Json.Decode as Decode exposing (Decoder)
+
+
+{-| One key, or a two-key chord such as `g c`.
+-}
+type Keys
+    = Key String
+    | Then String String
+
+
+type Command
+    = Global GlobalCommand
+    | Review ReviewCommand
+    | Repository RepositoryCommand
+
+
+type GlobalCommand
+    = ToggleHelp
+    | Dismiss
+    | FocusLocation
+    | GoHome
+    | GoSettings
+    | GoCode
+    | GoPulls
+
+
+type ReviewCommand
+    = NextFile
+    | PreviousFile
+    | NextHunk
+    | PreviousHunk
+    | MarkViewed
+    | ToggleFile
+    | ToggleFullFile
+    | ToggleLayout
+    | ToggleWhitespace
+    | ToggleComments
+    | ToggleSidebar
+    | FocusFilter
+    | ShowCommits
+    | ShowFiles
+
+
+type RepositoryCommand
+    = FocusSearch
+
+
+{-| The page decides which bindings apply besides the global ones.
+-}
+type Page
+    = ReviewPage
+    | RepositoryPage
+    | OtherPage
+
+
+type alias Binding =
+    { keys : Keys
+    , command : Command
+    , description : String
+    }
+
+
+type alias Section =
+    { title : String
+    , bindings : List Binding
+    }
+
+
+type Help
+    = HelpHidden
+    | HelpShown
+
+
+{-| The first key of a chord waits for its second; any other key starts over.
+-}
+type Chord
+    = Idle
+    | After String
+
+
+idle : Chord
+idle =
+    Idle
+
+
+globalBindings : List Binding
+globalBindings =
+    [ { keys = Key "?", command = Global ToggleHelp, description = "Show keyboard shortcuts" }
+    , { keys = Key "/", command = Global FocusLocation, description = "Open a GitHub URL" }
+    , { keys = Key "Escape", command = Global Dismiss, description = "Close dialogs and menus" }
+    , { keys = Then "g" "h", command = Global GoHome, description = "Go to local repositories" }
+    , { keys = Then "g" "c", command = Global GoCode, description = "Go to the repository's code" }
+    , { keys = Then "g" "p", command = Global GoPulls, description = "Go to the repository's pull requests" }
+    , { keys = Then "g" "s", command = Global GoSettings, description = "Go to settings" }
+    ]
+
+
+reviewBindings : List Binding
+reviewBindings =
+    [ { keys = Key "j", command = Review NextFile, description = "Next file" }
+    , { keys = Key "k", command = Review PreviousFile, description = "Previous file" }
+    , { keys = Key "n", command = Review NextHunk, description = "Next hunk" }
+    , { keys = Key "p", command = Review PreviousHunk, description = "Previous hunk" }
+    , { keys = Key "v", command = Review MarkViewed, description = "Mark file reviewed and open the next one" }
+    , { keys = Key "x", command = Review ToggleFile, description = "Collapse or expand the file" }
+    , { keys = Key "e", command = Review ToggleFullFile, description = "Show the full file or the patch" }
+    , { keys = Key "t", command = Review FocusFilter, description = "Filter changed files" }
+    , { keys = Key "u", command = Review ToggleLayout, description = "Switch between split and unified" }
+    , { keys = Key "w", command = Review ToggleWhitespace, description = "Hide or show whitespace changes" }
+    , { keys = Key "i", command = Review ToggleComments, description = "Hide or show GitHub comments" }
+    , { keys = Key "b", command = Review ToggleSidebar, description = "Hide or show the file tree" }
+    , { keys = Key "c", command = Review ShowCommits, description = "Show the commits" }
+    , { keys = Key "f", command = Review ShowFiles, description = "Show the changed files" }
+    ]
+
+
+repositoryBindings : List Binding
+repositoryBindings =
+    [ { keys = Key "t", command = Repository FocusSearch, description = "Search the repository" } ]
+
+
+{-| The bindings in effect on a page, global ones first.
+-}
+sections : Page -> List Section
+sections page =
+    { title = "Everywhere", bindings = globalBindings }
+        :: (case page of
+                ReviewPage ->
+                    [ { title = "Reviewing a change", bindings = reviewBindings } ]
+
+                RepositoryPage ->
+                    [ { title = "Browsing a repository", bindings = repositoryBindings } ]
+
+                OtherPage ->
+                    []
+           )
+
+
+{-| Feeds one key to the chord. A completed binding yields its command; the
+first key of a chord waits for the next one.
+-}
+step : Page -> String -> Chord -> ( Chord, Maybe Command )
+step page key chord =
+    let
+        bindings =
+            List.concatMap .bindings (sections page)
+
+        completes binding =
+            case ( chord, binding.keys ) of
+                ( Idle, Key only ) ->
+                    only == key
+
+                ( After first, Then expected second ) ->
+                    first == expected && second == key
+
+                ( Idle, Then _ _ ) ->
+                    False
+
+                ( After _, Key _ ) ->
+                    False
+
+        starts binding =
+            case binding.keys of
+                Then first _ ->
+                    first == key
+
+                Key _ ->
+                    False
+    in
+    case List.filter completes bindings of
+        binding :: _ ->
+            ( Idle, Just binding.command )
+
+        [] ->
+            case chord of
+                After _ ->
+                    step page key Idle
+
+                Idle ->
+                    if List.any starts bindings then
+                        ( After key, Nothing )
+
+                    else
+                        ( Idle, Nothing )
+
+
+{-| A key pressed outside text fields with no modifier but Shift. Typing,
+browser shortcuts, and IME composition fail the decoder, so they never reach
+the app.
+-}
+decoder : Decoder String
+decoder =
+    Decode.map3
+        (\key modified editable -> { key = key, modified = modified, editable = editable })
+        (Decode.field "key" Decode.string)
+        (Decode.map4 (\ctrl meta alt composing -> ctrl || meta || alt || composing)
+            (Decode.field "ctrlKey" Decode.bool)
+            (Decode.field "metaKey" Decode.bool)
+            (Decode.field "altKey" Decode.bool)
+            (Decode.oneOf [ Decode.field "isComposing" Decode.bool, Decode.succeed False ])
+        )
+        (Decode.oneOf [ Decode.at [ "target" ] editableTarget, Decode.succeed False ])
+        |> Decode.andThen
+            (\press ->
+                if press.modified || (press.editable && press.key /= "Escape") then
+                    Decode.fail "not a shortcut"
+
+                else
+                    Decode.succeed press.key
+            )
+
+
+editableTarget : Decoder Bool
+editableTarget =
+    Decode.map2 (||)
+        (Decode.field "tagName" Decode.string |> Decode.map (\tag -> List.member tag [ "INPUT", "TEXTAREA", "SELECT" ]))
+        (Decode.oneOf [ Decode.field "isContentEditable" Decode.bool, Decode.succeed False ])
+
+
+{-| Cmd+Enter or Ctrl+Enter in a comment field submits it, as on GitHub.
+-}
+onSubmitShortcut : msg -> Html.Attribute msg
+onSubmitShortcut message =
+    Html.Events.preventDefaultOn "keydown"
+        (Decode.map3 (\key ctrl meta -> key == "Enter" && (ctrl || meta))
+            (Decode.field "key" Decode.string)
+            (Decode.field "ctrlKey" Decode.bool)
+            (Decode.field "metaKey" Decode.bool)
+            |> Decode.andThen
+                (\submits ->
+                    if submits then
+                        Decode.succeed ( message, True )
+
+                    else
+                        Decode.fail "not a submit shortcut"
+                )
+        )
+
+
+{-| The keys to press, as the help dialog prints them.
+-}
+keyLabels : Keys -> List String
+keyLabels keys =
+    case keys of
+        Key only ->
+            [ label only ]
+
+        Then first second ->
+            [ label first, label second ]
+
+
+label : String -> String
+label key =
+    case key of
+        "Escape" ->
+            "Esc"
+
+        _ ->
+            key

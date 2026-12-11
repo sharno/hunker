@@ -49,7 +49,7 @@ suite =
                     |> ProgramTest.clickButton "Open"
                     |> ProgramTest.ensureViewHas [ text "Loading the latest change…", text "example/hunker/pull/42" ]
                     |> ProgramTest.expectHttpRequestWasMade "GET" reviewRequest
-        , test "renders a loaded review and auto-collapses a reviewed file" <|
+        , test "renders a loaded review and moves on from a reviewed file" <|
             \() ->
                 startedAt "/example/hunker/pull/42/files/src/greet.ts"
                     |> ProgramTest.simulateHttpOk "GET" "/api/settings" settingsJson
@@ -61,7 +61,8 @@ suite =
                         , text "hello"
                         ]
                     |> ProgramTest.clickButton "Mark reviewed"
-                    |> ProgramTest.expectViewHas [ text "Reviewed" ]
+                    |> ProgramTest.ensureBrowserUrl (Expect.equal (fileUrl "src/other.ts"))
+                    |> ProgramTest.expectViewHas [ class "review-metric", text "1/2" ]
         , test "a commit inside a pull request is pinned: no head check, threads, or composer" <|
             \() ->
                 startedAt ("/example/hunker/pull/42/commits/" ++ headOid)
@@ -397,7 +398,86 @@ suite =
                 rolesReview
                     |> ProgramTest.update (reviewSetting (Settings.SetRoleVisibility FileRole.Test Settings.Expanded))
                     |> ProgramTest.expectView (panelExpanded "src/lib.test.ts" "true")
+        , describe "keyboard shortcuts"
+            [ test "j and k step through the changed files" <|
+                \() ->
+                    greetingReview
+                        |> pressKeys [ "j" ]
+                        |> ProgramTest.ensureBrowserUrl (Expect.equal (fileUrl "src/other.ts"))
+                        |> pressKeys [ "k" ]
+                        |> ProgramTest.expectBrowserUrl (Expect.equal (fileUrl "src/greet.ts"))
+            , test "v marks the file reviewed and opens the next unreviewed one" <|
+                \() ->
+                    greetingReview
+                        |> pressKeys [ "v" ]
+                        |> ProgramTest.ensureBrowserUrl (Expect.equal (fileUrl "src/other.ts"))
+                        |> ProgramTest.ensureViewHas [ class "review-metric", text "1/2" ]
+                        |> pressKeys [ "v" ]
+                        |> ProgramTest.ensureBrowserUrl (Expect.equal (fileUrl "src/other.ts"))
+                        |> ProgramTest.expectViewHas [ class "review-metric", text "2/2" ]
+            , test "n and p step hunk by hunk across file panels" <|
+                \() ->
+                    greetingReview
+                        |> ProgramTest.update (reviewSetting (Settings.SetReviewScope Settings.FullDiff))
+                        |> pressKeys [ "n" ]
+                        |> ProgramTest.ensureBrowserUrl (Expect.equal (fileUrl "src/greet.ts"))
+                        |> pressKeys [ "n" ]
+                        |> ProgramTest.ensureBrowserUrl (Expect.equal (fileUrl "src/other.ts"))
+                        |> pressKeys [ "n" ]
+                        |> ProgramTest.ensureBrowserUrl (Expect.equal (fileUrl "src/other.ts"))
+                        |> pressKeys [ "p" ]
+                        |> ProgramTest.expectBrowserUrl (Expect.equal (fileUrl "src/greet.ts"))
+            , test "x collapses and expands the selected file" <|
+                \() ->
+                    greetingReview
+                        |> pressKeys [ "x" ]
+                        |> ProgramTest.ensureView (panelExpanded "src/greet.ts" "false")
+                        |> pressKeys [ "x" ]
+                        |> ProgramTest.expectView (panelExpanded "src/greet.ts" "true")
+            , test "u switches between split and unified diffs" <|
+                \() ->
+                    greetingReview
+                        |> ProgramTest.ensureViewHas [ class "split-diff" ]
+                        |> pressKeys [ "u" ]
+                        |> ProgramTest.expectViewHas [ class "unified-diff" ]
+            , test "? lists the shortcuts and Escape closes them" <|
+                \() ->
+                    greetingReview
+                        |> pressKeys [ "?" ]
+                        |> ProgramTest.ensureViewHas [ class "keyboard-help", text "Next hunk", text "Go to the repository's code" ]
+                        |> pressKeys [ "Escape" ]
+                        |> ProgramTest.expectViewHasNot [ class "keyboard-help" ]
+            , test "g c opens the repository's code" <|
+                \() ->
+                    greetingReview
+                        |> pressKeys [ "g", "c" ]
+                        |> ProgramTest.expectBrowserUrl (Expect.equal "http://localhost:8787/example/hunker")
+            , test "/ reveals a hidden top bar to type a GitHub URL" <|
+                \() ->
+                    greetingReview
+                        |> ProgramTest.update (Main.ChangedTopBar Settings.Collapsed)
+                        |> ProgramTest.ensureViewHasNot [ attribute (Html.Attributes.id "github-location") ]
+                        |> pressKeys [ "/" ]
+                        |> ProgramTest.expectViewHas [ attribute (Html.Attributes.id "github-location") ]
+            ]
         ]
+
+
+greetingReview : ProgramTest.ProgramTest Main.Model Main.Msg (AppEffect.Effect Main.Msg)
+greetingReview =
+    startedAt "/example/hunker/pull/42/files/src/greet.ts"
+        |> ProgramTest.simulateHttpOk "GET" "/api/settings" settingsJson
+        |> ProgramTest.simulateHttpOk "GET" reviewRequest reviewJson
+
+
+pressKeys : List String -> ProgramTest.ProgramTest Main.Model Main.Msg effect -> ProgramTest.ProgramTest Main.Model Main.Msg effect
+pressKeys keys program =
+    List.foldl (Main.PressedKey >> ProgramTest.update) program keys
+
+
+fileUrl : String -> String
+fileUrl path =
+    "http://localhost:8787/example/hunker/pull/42/files/" ++ path
 
 
 {-| A full-diff pull request with one file of each group the tests need.
