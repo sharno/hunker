@@ -13,6 +13,7 @@ import Hunker.ApiError as ApiError exposing (ApiError)
 import Hunker.Domain.Review as Review exposing (CommentSide, ReviewAction(..), ReviewComment)
 import Hunker.Keyboard as Keyboard
 import Hunker.Review.Collaboration as Collaboration exposing (Inline(..), ReplyDraft(..), ReviewDraft(..), ReviewOutcome(..), Thread)
+import Hunker.View.Icon as Icon
 import Hunker.View.Time as TimeView
 import Markdown
 
@@ -205,7 +206,7 @@ threadView actions collaboration path thread =
     in
     article [ classList [ ( "github-review-thread", True ), ( "is-resolved", root.resolved ) ] ]
         [ button [ type_ "button", class "review-thread-header", onClick (actions.toggleThread path root.id) ]
-            [ span [] [ text (disclosure collapsed) ]
+            [ Icon.disclosure collapsed
             , strong [] [ text root.author ]
             , if root.resolved then
                 span [ class "resolved-tag" ] [ text "Resolved" ]
@@ -233,15 +234,6 @@ threadView actions collaboration path thread =
                     ++ [ replyComposer actions collaboration path root.id ]
                 )
         ]
-
-
-disclosure : Bool -> String
-disclosure collapsed =
-    if collapsed then
-        "›"
-
-    else
-        "⌄"
 
 
 commentBody : ReviewComment -> Html msg

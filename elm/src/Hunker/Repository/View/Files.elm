@@ -12,6 +12,7 @@ import Hunker.Repository.Files as Files
 import Hunker.Repository.View.Local as Local
 import Hunker.Route exposing (OpenFile, Search(..))
 import Hunker.SourceView as SourceView
+import Hunker.View.Icon as Icon
 
 
 type alias Config msg =
@@ -94,15 +95,8 @@ treeNode config depth tree =
                     , style "padding-left" (String.fromInt (depth * 16 + 10) ++ "px")
                     , onClick (config.toggledFolder path)
                     ]
-                    [ span []
-                        [ text
-                            (if collapsed then
-                                "›"
-
-                             else
-                                "⌄"
-                            )
-                        ]
+                    [ span [ class "folder-chevron" ] [ Icon.disclosure collapsed ]
+                    , span [ class "folder-icon" ] [ Icon.view Icon.Directory ]
                     , strong [] [ text name ]
                     , small [] [ text (String.fromInt (leafCount children)) ]
                     ]
@@ -120,7 +114,7 @@ treeNode config depth tree =
                 , style "padding-left" (String.fromInt (depth * 16 + 28) ++ "px")
                 , onClick (config.selectedFile file.path)
                 ]
-                [ span [ class "file-status is-clean" ] [ text "·" ]
+                [ span [ class "file-icon" ] [ Icon.view Icon.File ]
                 , strong [] [ text name ]
                 , small [] [ text (formatSize file.size) ]
                 ]

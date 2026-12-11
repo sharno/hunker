@@ -991,9 +991,13 @@ unchanged model =
 
 toolbar : Model -> List (Html Msg)
 toolbar model =
-    ToolbarView.view
-        { repository = repositoryName model
-        , activeTab =
+    [ ToolbarView.identity (repositoryName model) ]
+
+
+tabs : Model -> Html Msg
+tabs model =
+    ToolbarView.tabs
+        { activeTab =
             case model.view of
                 Files _ ->
                     FilesTab
@@ -1047,7 +1051,8 @@ searchModeButton short labelText mode active =
 view : Feature -> Model -> Html Msg
 view syntaxHighlighting model =
     main_ [ class "repository-shell" ]
-        [ case ( model.view, readySnapshot model ) of
+        [ tabs model
+        , case ( model.view, readySnapshot model ) of
             ( Files _, Just snapshot ) ->
                 div [ class "repository-context-bar" ] [ searchForm snapshot ]
 

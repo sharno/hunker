@@ -1,8 +1,9 @@
-module Hunker.Repository.View.Toolbar exposing (Config, Tab(..), view)
+module Hunker.Repository.View.Toolbar exposing (Config, Tab(..), identity, tabs)
 
-import Html exposing (Html, button, div, span, strong, text)
+import Html exposing (Html, button, div, nav, span, strong, text)
 import Html.Attributes exposing (attribute, class, classList, type_)
 import Html.Events exposing (onClick)
+import Hunker.View.Icon as Icon exposing (Icon)
 
 
 type Tab
@@ -12,31 +13,44 @@ type Tab
 
 
 type alias Config msg =
-    { repository : String
-    , activeTab : Tab
+    { activeTab : Tab
     , selectedTab : Tab -> msg
     }
 
 
-view : Config msg -> List (Html msg)
-view config =
-    [ div [ class "repository-identity" ]
+{-| The repository's name in the app bar.
+-}
+identity : String -> Html msg
+identity repository =
+    div [ class "repository-identity" ]
         [ span [] [ text "Local repository" ]
-        , strong [] [ text config.repository ]
+        , strong [] [ text repository ]
         ]
-    , div [ class "segmented repository-view-tabs", attribute "role" "group", attribute "aria-label" "Repository view" ]
-        [ tabButton config "Files" FilesTab
-        , tabButton config "Pull requests" PullsTab
-        , tabButton config "Commits" CommitsTab
-        ]
-    ]
 
 
-tabButton : Config msg -> String -> Tab -> Html msg
-tabButton config label tab =
+{-| GitHub's repository navigation: one underlined tab per view.
+-}
+tabs : Config msg -> Html msg
+tabs config =
+    nav [ class "repository-tabs", attribute "aria-label" "Repository view" ]
+        [ tabButton config Icon.Code "Code" FilesTab
+        , tabButton config Icon.PullRequest "Pull requests" PullsTab
+        , tabButton config Icon.Commit "Commits" CommitsTab
+        ]
+
+
+tabButton : Config msg -> Icon -> String -> Tab -> Html msg
+tabButton config icon label tab =
     button
         [ type_ "button"
-        , classList [ ( "segmented-button", True ), ( "is-active", tab == config.activeTab ) ]
+        , classList [ ( "repository-tab", True ), ( "is-active", tab == config.activeTab ) ]
+        , attribute "aria-current"
+            (if tab == config.activeTab then
+                "page"
+
+             else
+                "false"
+            )
         , onClick (config.selectedTab tab)
         ]
-        [ text label ]
+        [ Icon.view icon, span [] [ text label ] ]

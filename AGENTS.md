@@ -119,6 +119,12 @@
   never has its own transition. `n`/`p` step from a hunk cursor that counts only
   while its file is selected; it never follows scrolling.
 - Comment fields submit on Cmd/Ctrl+Enter through `Keyboard.onSubmitShortcut`.
+- The UI follows GitHub's Primer look (light chrome, 6px boxes, `#d1d9e0`
+  borders, green primary buttons). Icons are Octicons through
+  `Hunker.View.Icon`, drawn as CSS masks so large trees add no SVG nodes; do not
+  use text glyphs as icons. The review tree merges single-child folders
+  (`FileTree.compact`), and repository views switch through the underline tabs
+  under the app bar.
 - Diff rows follow GitHub's metrics and colors: 12px monospace on a 20px line,
   no row padding or borders, 28px hunk headers. Badges in a row must fit inside
   20px; only wrapped code makes a row taller. A browser test pins the heights.

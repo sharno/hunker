@@ -36,6 +36,7 @@ import Hunker.Review.View.DiffPanel as DiffPanelView
 import Hunker.Review.View.FileTree as FileTreeView
 import Hunker.Review.View.Toolbar as ToolbarView
 import Hunker.Route as Route exposing (PullView(..), ReviewLocation, ReviewSubject(..))
+import Hunker.View.Icon as Icon
 import Hunker.View.Time as TimeView
 import Time
 
@@ -249,7 +250,7 @@ groupFiles files =
                         Nothing
 
                     members ->
-                        Just { group = group, tree = FileTree.build .path members }
+                        Just { group = group, tree = FileTree.compact (FileTree.build .path members) }
             )
 
 
@@ -1479,12 +1480,12 @@ reviewWorkspace settings reviewLocation ready =
                         )
                     )
                 ]
-                [ text
+                [ Icon.view
                     (if collapsed then
-                        "›"
+                        Icon.SidebarExpand
 
                      else
-                        "‹"
+                        Icon.SidebarCollapse
                     )
                 ]
             , if collapsed then

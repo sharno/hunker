@@ -1,6 +1,6 @@
 module Hunker.Repository.View.PullRequests exposing (Config, view)
 
-import Html exposing (Html, a, button, code, div, h1, header, img, p, section, small, span, strong, text)
+import Html exposing (Html, a, button, div, h1, header, img, p, section, small, span, strong, text)
 import Html.Attributes exposing (attribute, class, classList, disabled, href, src, type_)
 import Html.Events exposing (onClick)
 import Hunker.ApiError as ApiError
@@ -9,6 +9,7 @@ import Hunker.Domain.Repository exposing (PullRequest, PullRequestState(..), Pul
 import Hunker.Repository.Pulls as Pulls exposing (Footer(..), Status(..))
 import Hunker.Repository.View.Local as Local
 import Hunker.Route as Route
+import Hunker.View.Icon as Icon
 
 
 type alias Config msg =
@@ -118,41 +119,42 @@ emptyState state =
 
 rowView : Config msg -> PullRequest -> Html msg
 rowView config pull =
+    let
+        ( state, label ) =
+            pullState pull.status
+    in
     a
         [ class "repository-pull-row"
         , href (Route.toPath (Route.Review { repository = config.repository, subject = Route.PullRequest pull.number (Route.PullFiles Nothing) }))
         ]
-        [ case pull.avatarUrl of
+        [ span [ class ("repository-pull-icon is-" ++ state), attribute "title" label ] [ Icon.view Icon.PullRequest ]
+        , span [ class "repository-pull-copy" ]
+            [ span [ class "repository-pull-title" ]
+                (strong [] [ text pull.title ] :: List.map (\tag -> span [ class "repository-pull-label" ] [ text tag ]) pull.labels)
+            , small [] [ text ("#" ++ String.fromInt pull.number ++ " by " ++ pull.author ++ " · " ++ pull.head ++ " → " ++ pull.base ++ " · " ++ label) ]
+            ]
+        , case pull.avatarUrl of
             Just avatar ->
-                img [ class "repository-pull-avatar", src avatar, attribute "alt" "" ] []
+                img [ class "repository-pull-avatar", src avatar, attribute "alt" pull.author ] []
 
             Nothing ->
-                span [ class "repository-pull-avatar" ] [ text (String.left 2 (String.toUpper pull.author)) ]
-        , span [ class "repository-pull-copy" ]
-            [ span [ class "repository-pull-title" ] [ strong [] [ text pull.title ], code [] [ text ("#" ++ String.fromInt pull.number) ] ]
-            , small [] [ text (pull.author ++ " · " ++ pull.head ++ " → " ++ pull.base) ]
-            , span [ class "repository-pull-labels" ] (List.map (\tag -> span [] [ text tag ]) pull.labels)
-            ]
-        , statusBadge pull.status
-        , span [ class "commit-open-arrow" ] [ text "→" ]
+                text ""
         ]
 
 
-statusBadge : PullRequestStatus -> Html msg
-statusBadge status =
-    let
-        badge modifier label =
-            span [ class ("repository-pull-state is-" ++ modifier) ] [ text label ]
-    in
+{-| GitHub colors the pull request icon by state.
+-}
+pullState : PullRequestStatus -> ( String, String )
+pullState status =
     case status of
         DraftPull ->
-            badge "open" "Draft"
+            ( "draft", "Draft" )
 
         OpenPull ->
-            badge "open" "Open"
+            ( "open", "Open" )
 
         MergedPull ->
-            badge "merged" "Merged"
+            ( "merged", "Merged" )
 
         ClosedPull ->
-            badge "closed" "Closed"
+            ( "closed", "Closed" )

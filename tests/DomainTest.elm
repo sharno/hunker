@@ -195,6 +195,17 @@ suite =
                     ]
                     |> List.map treeName
                     |> Expect.equal [ "docs", "src", "README.md" ]
+        , test "merges single-child folders as GitHub's changed-files tree does" <|
+            \() ->
+                FileTree.build .path
+                    [ { path = "crates/uv/src/lib.rs" }
+                    , { path = "crates/uv/src/main.rs" }
+                    , { path = "docs/a/b/guide.md" }
+                    , { path = "docs/readme.md" }
+                    ]
+                    |> FileTree.compact
+                    |> List.map treeShape
+                    |> Expect.equal [ "crates/uv/src(lib.rs main.rs)", "docs(a/b(guide.md) readme.md)" ]
         , test "lists tree leaves in sidebar order" <|
             \() ->
                 FileTree.build .path
@@ -427,3 +438,13 @@ semanticMove =
 sourcePresentationFixture : String
 sourcePresentationFixture =
     """{"_tag":"Complete","value":{"language":"Rust","highlights":[{"line":1,"startCharacter":0,"endCharacter":2,"kind":"keyword"},{"line":1,"startCharacter":3,"endCharacter":8,"kind":"function"}],"folds":[{"id":"function:1:3:greet","kind":"function","label":"greet","startLine":1,"endLine":3}]}}"""
+
+
+treeShape : FileTree.Tree item -> String
+treeShape tree =
+    case tree of
+        Folder name _ children ->
+            name ++ "(" ++ String.join " " (List.map treeShape children) ++ ")"
+
+        Leaf name _ ->
+            name

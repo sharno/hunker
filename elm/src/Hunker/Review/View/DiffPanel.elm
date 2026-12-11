@@ -17,6 +17,7 @@ import Hunker.Review.FileIndex as FileIndex
 import Hunker.Review.View.Collaboration as CollaborationView
 import Hunker.SemanticMove as SemanticMove exposing (Endpoint(..))
 import Hunker.SourceView as SourceView
+import Hunker.View.Icon as Icon
 
 
 type alias Actions msg =
@@ -133,8 +134,8 @@ view actions layout_ lineOptions_ defaultVisibility githubFileUrl fileModel diff
                 , attribute "aria-expanded" (ariaBool (not collapsed))
                 , onClick (config.actions.setFileVisibility file.path (opposite visibility))
                 ]
-                [ span [ class "file-collapse" ] [ text (disclosure collapsed) ]
-                , span [ class ("file-status status-" ++ Review.fileStatusToString file.status) ] [ text (Review.fileStatusGlyph file.status) ]
+                [ span [ class "file-collapse" ] [ Icon.disclosure collapsed ]
+                , span [ class ("file-status status-" ++ Review.fileStatusToString file.status), attribute "title" (Review.fileStatusToString file.status) ] [ Icon.view (Icon.fileStatus file.status) ]
                 , strong [] [ text file.path ]
                 , case file.status of
                     FileRenamed previousPath ->
@@ -156,7 +157,7 @@ view actions layout_ lineOptions_ defaultVisibility githubFileUrl fileModel diff
                 ]
             , div [ class "file-actions", attribute "data-ignore-file-collapse" "true" ]
                 [ fullFileButton config.actions file.path fullFile
-                , a [ href config.githubFileUrl, attribute "title" "Open on GitHub" ] [ text "↗" ]
+                , a [ href config.githubFileUrl, attribute "title" "Open on GitHub", attribute "aria-label" "Open on GitHub" ] [ Icon.view Icon.LinkExternal ]
                 , button [ type_ "button", onClick (config.actions.toggleReviewed file.path) ]
                     [ text
                         (if reviewed then
@@ -422,15 +423,6 @@ dependencyChip change =
                 ]
 
 
-disclosure : Bool -> String
-disclosure collapsed =
-    if collapsed then
-        "›"
-
-    else
-        "⌄"
-
-
 commentSide : Diff.Side -> CommentSide
 commentSide side =
     case side of
@@ -571,7 +563,7 @@ hunkView config file hunk =
             , attribute "aria-expanded" (ariaBool (not collapsed))
             , onClick (config.actions.setHunkVisibility file.path hunk.id (opposite visibility))
             ]
-            [ span [] [ text (disclosure collapsed) ]
+            [ Icon.disclosure collapsed
             , code [] [ text hunk.header ]
             , note |> Maybe.map (.kind >> hunkLabel) |> Maybe.withDefault (text "")
             ]
@@ -870,7 +862,7 @@ foldMarker config path side presentation number kind =
                     )
                 , onClick (config.actions.toggleSourceFold path key)
                 ]
-                [ text (disclosure collapsed) ]
+                [ Icon.disclosure collapsed ]
 
 
 foldSummary : Config msg -> String -> CommentSide -> Presentation -> Int -> List (Html msg)

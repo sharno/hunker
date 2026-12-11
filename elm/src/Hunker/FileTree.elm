@@ -1,4 +1,4 @@
-module Hunker.FileTree exposing (Tree(..), ancestors, build, directoryPaths, leaves)
+module Hunker.FileTree exposing (Tree(..), ancestors, build, compact, directoryPaths, leaves)
 
 
 type Tree item
@@ -15,6 +15,28 @@ build pathOf items =
             )
             []
         |> sortForest
+
+
+{-| Merges each folder whose only child is a folder into one row named by
+both, as GitHub's changed-files tree does (`uv-distribution/src`). The merged
+row keeps the deepest path, so its collapse state follows that folder.
+-}
+compact : List (Tree item) -> List (Tree item)
+compact =
+    List.map compactTree
+
+
+compactTree : Tree item -> Tree item
+compactTree tree =
+    case tree of
+        Folder name _ [ Folder childName childPath children ] ->
+            compactTree (Folder (name ++ "/" ++ childName) childPath children)
+
+        Folder name path children ->
+            Folder name path (compact children)
+
+        Leaf _ _ ->
+            tree
 
 
 {-| Items in the order the tree shows them, so a list of files can follow

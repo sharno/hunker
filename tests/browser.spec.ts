@@ -609,32 +609,28 @@ test("shows a clear empty state for a repository with no open pull requests", as
     page.getByRole("heading", { name: "No open pull requests" }),
   ).toBeVisible();
   await expect(
-    page.getByRole("button", { name: "Files", exact: true }),
+    page.getByRole("button", { name: "Code", exact: true }),
   ).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Pull requests", exact: true }),
   ).toBeVisible();
   await expect(page.getByRole("link", { name: "Settings" })).toBeVisible();
   const mobileLayout = await page.evaluate(() => {
-    const nav = document.querySelector<HTMLElement>(".repository-toolbar");
-    const emptyMessage = document.querySelector<HTMLElement>(
-      ".repository-pulls-empty p",
-    );
+    const appBar = document.querySelector<HTMLElement>(".app-bar");
+    const tabs = document.querySelector<HTMLElement>(".repository-tabs");
     const pull = document.querySelector<HTMLElement>(".source-control-pull");
-    if (!nav || !emptyMessage || !pull)
-      throw new Error("Expected mobile repository controls and empty state");
-    const navRect = nav.getBoundingClientRect();
-    const emptyMessageRect = emptyMessage.getBoundingClientRect();
+    if (!appBar || !tabs || !pull)
+      throw new Error("Expected mobile repository controls");
     return {
-      navPosition: getComputedStyle(nav).position,
-      emptyMessageBottom: emptyMessageRect.bottom,
-      navTop: navRect.top,
+      appBarHeight: appBar.getBoundingClientRect().height,
+      tabsTop: tabs.getBoundingClientRect().top,
       pullWhiteSpace: getComputedStyle(pull).whiteSpace,
     };
   });
-  expect(mobileLayout.navPosition).toBe("fixed");
-  expect(mobileLayout.emptyMessageBottom).toBeLessThanOrEqual(
-    mobileLayout.navTop + LAYOUT_TOLERANCE,
+  // The app bar stays one row, and the tabs sit right below it.
+  expect(mobileLayout.appBarHeight).toBeLessThanOrEqual(64);
+  expect(mobileLayout.tabsTop).toBeLessThanOrEqual(
+    mobileLayout.appBarHeight + LAYOUT_TOLERANCE,
   );
   expect(mobileLayout.pullWhiteSpace).toBe("nowrap");
   await expectNoHorizontalOverflow(page);

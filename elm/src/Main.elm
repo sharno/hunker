@@ -19,6 +19,7 @@ import Hunker.Page.Review as Review
 import Hunker.Page.Settings as SettingsPage
 import Hunker.Route as Route exposing (Route)
 import Hunker.Settings.Sync as SettingsSync
+import Hunker.View.Icon as Icon
 import Json.Decode as Decode
 import Url exposing (Url)
 
@@ -570,7 +571,7 @@ topBarView model =
                 , attribute "title" "Show top bar"
                 , onClick (ChangedTopBar Expanded)
                 ]
-                [ text "↓" ]
+                [ Icon.view Icon.ArrowDown ]
 
         Just Expanded ->
             appBar model
@@ -584,7 +585,7 @@ topBarView model =
                     [ text "?" ]
                 , a [ class "app-bar-button", href "/settings", attribute "aria-label" "Settings", attribute "title" "Settings" ]
                     [ span [ class "app-bar-settings-label" ] [ text "Settings" ]
-                    , span [ class "app-bar-settings-icon", attribute "aria-hidden" "true" ] [ text "⚙" ]
+                    , span [ class "app-bar-settings-icon", attribute "aria-hidden" "true" ] [ Icon.view Icon.Gear ]
                     ]
                 , button
                     [ type_ "button"
@@ -594,7 +595,7 @@ topBarView model =
                     , attribute "title" "Hide top bar"
                     , onClick (ChangedTopBar Collapsed)
                     ]
-                    [ text "↑" ]
+                    [ Icon.view Icon.ArrowUp ]
                 ]
 
         Nothing ->

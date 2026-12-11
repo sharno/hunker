@@ -1,10 +1,11 @@
 module Hunker.Review.View.FileTree exposing (Config, view)
 
 import Html exposing (Html, button, div, span, text)
-import Html.Attributes exposing (class, classList, style, type_)
+import Html.Attributes exposing (attribute, class, classList, style, type_)
 import Html.Events exposing (onClick)
 import Hunker.Domain.Review as Review exposing (FileChange)
 import Hunker.FileTree exposing (Tree(..))
+import Hunker.View.Icon as Icon
 
 
 type alias Config msg =
@@ -33,21 +34,19 @@ node config depth tree =
                 [ button
                     [ type_ "button"
                     , class "folder-row"
-                    , style "padding-left" (String.fromInt (depth * 14 + 8) ++ "px")
+                    , attribute "aria-expanded"
+                        (if collapsed then
+                            "false"
+
+                         else
+                            "true"
+                        )
+                    , style "padding-left" (String.fromInt (depth * 16 + 8) ++ "px")
                     , onClick (config.toggleFolder path)
                     ]
-                    [ span [ class "folder-chevron" ]
-                        [ text
-                            (if collapsed then
-                                "›"
-
-                             else
-                                "⌄"
-                            )
-                        ]
-                    , span [ class "folder-icon" ] [ text "▰" ]
-                    , span [] [ text name ]
-                    , span [ class "tree-count" ] [ text (String.fromInt (fileCount tree)) ]
+                    [ span [ class "folder-chevron" ] [ Icon.disclosure collapsed ]
+                    , span [ class "folder-icon" ] [ Icon.view Icon.Directory ]
+                    , span [ class "file-copy" ] [ text name ]
                     ]
                 , if collapsed then
                     text ""
@@ -63,32 +62,17 @@ node config depth tree =
             in
             button
                 [ type_ "button"
-                , classList [ ( "file-row", True ), ( "is-active", Just file.path == config.selectedPath ) ]
-                , style "padding-left" (String.fromInt (depth * 14 + 20) ++ "px")
+                , classList [ ( "file-row", True ), ( "is-active", Just file.path == config.selectedPath ), ( "is-reviewed", reviewed ) ]
+                , style "padding-left" (String.fromInt (depth * 16 + 32) ++ "px")
+                , attribute "title" (file.path ++ "  +" ++ String.fromInt file.additions ++ " −" ++ String.fromInt file.deletions)
                 , onClick (config.selectFile file.path)
                 ]
-                [ span [ class ("file-status status-" ++ Review.fileStatusToString file.status) ]
-                    [ text
-                        (if reviewed then
-                            "✓"
-
-                         else
-                            Review.fileStatusGlyph file.status
-                        )
-                    ]
+                [ span [ class "file-icon" ] [ Icon.view Icon.File ]
                 , span [ class "file-copy" ] [ span [ class "file-name" ] [ text name ] ]
-                , span [ class "file-delta" ]
-                    [ span [ class "plus" ] [ text ("+" ++ String.fromInt file.additions) ]
-                    , span [ class "minus" ] [ text ("−" ++ String.fromInt file.deletions) ]
-                    ]
+                , if reviewed then
+                    span [ class "file-status is-reviewed", attribute "title" "Reviewed" ] [ Icon.view Icon.Check ]
+
+                  else
+                    span [ class ("file-status status-" ++ Review.fileStatusToString file.status), attribute "title" (Review.fileStatusToString file.status) ]
+                        [ Icon.view (Icon.fileStatus file.status) ]
                 ]
-
-
-fileCount : Tree value -> Int
-fileCount tree =
-    case tree of
-        Leaf _ _ ->
-            1
-
-        Folder _ _ children ->
-            List.sum (List.map fileCount children)

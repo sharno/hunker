@@ -5,6 +5,7 @@ import Html.Attributes exposing (attribute, class, id, type_)
 import Html.Events exposing (onClick)
 import Hunker.Domain.Settings exposing (Feature(..))
 import Hunker.Domain.Source as Source exposing (FoldRegion, Presentation(..))
+import Hunker.View.Icon as Icon
 
 
 type alias Range =
@@ -62,14 +63,7 @@ sourceLineView config number sourceLine =
                         , attribute "title" (foldTitle collapsed region)
                         , onClick (config.toggleFold (Source.foldKey config.namespace region))
                         ]
-                        [ text
-                            (if collapsed then
-                                "›"
-
-                             else
-                                "⌄"
-                            )
-                        ]
+                        [ Icon.disclosure collapsed ]
 
                 Nothing ->
                     span [ class "source-fold-spacer" ] []

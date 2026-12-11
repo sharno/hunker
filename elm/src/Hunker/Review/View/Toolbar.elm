@@ -5,6 +5,7 @@ import Html.Attributes exposing (attribute, checked, class, classList, selected,
 import Html.Events exposing (onCheck, onClick, onInput)
 import Hunker.Domain.Settings as Settings exposing (Change, Settings, Toggle(..))
 import Hunker.Review.DiffView exposing (SearchMode(..))
+import Hunker.View.Icon as Icon
 import Hunker.View.Settings as SettingsView
 import Json.Decode as Decode
 
@@ -52,7 +53,7 @@ view config =
                     [ span [ class "segmented-button is-active" ] [ text "Files" ] ]
             )
         , label [ class "review-search" ]
-            [ span [] [ text "⌕" ]
+            [ Icon.view Icon.Search
             , select [ onSearchMode config.selectSearchMode ]
                 [ option [ value "literal", selected (config.searchMode == Literal) ] [ text "Text" ]
                 , option [ value "regex", selected (config.searchMode == Regex) ] [ text "Regex" ]

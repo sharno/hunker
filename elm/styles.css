@@ -282,16 +282,26 @@
     @apply border-line bg-white font-semibold hover:bg-white;
   }
 
-  .repository-view-tabs {
-    @apply bg-track;
+  /* GitHub's UnderlineNav: the active tab carries a coral bar. */
+  .repository-tabs {
+    @apply flex gap-2 overflow-x-auto border-b border-line bg-subtle px-4 pt-2 pb-2;
+    scrollbar-width: none;
   }
 
-  .repository-view-tabs .segmented-button {
-    @apply text-ink;
+  .repository-tab {
+    @apply relative flex h-8 shrink-0 cursor-pointer items-center gap-2 rounded-md border-0 bg-transparent px-2 text-sm whitespace-nowrap text-ink hover:bg-hover;
   }
 
-  .repository-view-tabs .segmented-button.is-active {
-    @apply bg-white text-ink;
+  .repository-tab .octicon {
+    @apply text-muted;
+  }
+
+  .repository-tab.is-active {
+    @apply font-semibold;
+  }
+
+  .repository-tab.is-active::after {
+    @apply absolute right-0 -bottom-2 left-0 h-0.5 rounded-md bg-[#fd8c73] content-[''];
   }
 
   .repository-search {
@@ -624,12 +634,14 @@
     @apply bg-selected font-semibold shadow-[inset_4px_0_var(--color-accent)];
   }
 
-  .folder-chevron {
-    @apply w-3 text-center text-muted;
+  .folder-chevron,
+  .folder-icon,
+  .file-icon {
+    @apply flex shrink-0 text-muted;
   }
 
   .folder-icon {
-    @apply text-xs text-muted;
+    @apply text-[#54aeff];
   }
 
   .tree-count {
@@ -637,7 +649,19 @@
   }
 
   .file-status {
-    @apply grid size-4 shrink-0 place-items-center rounded-[4px] border border-current bg-transparent font-mono text-[10px] leading-none font-semibold text-attention;
+    @apply flex shrink-0 text-attention;
+  }
+
+  .file-row .file-status {
+    @apply ml-auto;
+  }
+
+  .file-status.is-reviewed {
+    @apply text-accent;
+  }
+
+  .status-renamed {
+    @apply text-muted;
   }
 
   .status-added,
@@ -660,8 +684,7 @@
     @apply font-normal;
   }
 
-  .repository-file-row small,
-  .folder-row > span:not([class]) + .tree-count {
+  .repository-file-row small {
     @apply text-xs text-muted;
   }
 
@@ -771,7 +794,6 @@
   }
 
   .repository-search-match,
-  .repository-pull-row,
   .commit-row {
     @apply mb-2 grid w-full min-w-0 cursor-pointer items-center gap-3 rounded-md border border-line bg-white p-3 text-left text-ink no-underline hover:bg-subtle;
   }
@@ -800,37 +822,70 @@
     @apply rounded-sm bg-[#fae17d] text-ink;
   }
 
+  /* GitHub's issue list: one box, a row per pull request. */
+  .repository-pull-list {
+    @apply overflow-hidden rounded-md border border-line bg-white;
+  }
+
   .repository-pull-row {
+    @apply grid w-full min-w-0 items-start gap-2 border-b border-line px-4 py-2 text-ink no-underline last:border-b-0 hover:bg-subtle;
     grid-template-columns: auto minmax(0, 1fr) auto;
   }
 
-  .repository-pull-avatar,
+  .repository-pull-icon {
+    @apply flex pt-1 text-success-fg;
+  }
+
+  .repository-pull-icon.is-draft {
+    @apply text-muted;
+  }
+
+  .repository-pull-icon.is-merged {
+    @apply text-[#8250df];
+  }
+
+  .repository-pull-icon.is-closed {
+    @apply text-danger;
+  }
+
+  .repository-pull-title {
+    @apply flex min-w-0 flex-wrap items-center gap-1;
+  }
+
+  .repository-pull-title strong {
+    @apply mr-1 text-base font-semibold;
+  }
+
+  .repository-pull-copy small {
+    @apply truncate text-xs text-muted;
+  }
+
+  .repository-pull-avatar {
+    @apply size-5 rounded-full;
+  }
+
   .commit-avatar {
     @apply size-8 rounded-full bg-neutral;
   }
 
-  .repository-pull-copy,
+  .repository-pull-copy {
+    @apply flex min-w-0 flex-col gap-0.5;
+  }
+
   .commit-copy,
   .commit-row > div {
     @apply flex min-w-0 flex-col gap-1;
   }
 
-  .repository-pull-copy strong,
   .commit-row strong {
     @apply truncate text-sm font-semibold;
   }
 
-  .repository-pull-copy span,
   .commit-row span {
     @apply truncate text-xs text-muted;
   }
 
-  .repository-pull-labels {
-    @apply flex flex-wrap gap-1;
-  }
-
-  .repository-pull-labels span,
-  .repository-pull-state {
+  .repository-pull-label {
     @apply primer-label;
   }
 
@@ -1642,8 +1697,9 @@
     display: none;
   }
 
+  /* Only the repository's name lives there, and the tabs below show it. */
   .repository-toolbar {
-    grid-template-columns: minmax(0, 1fr);
+    display: none;
   }
 
   .repository-identity {
@@ -1713,26 +1769,6 @@
   .app-bar-settings-icon {
     display: inline;
     font-size: 14px;
-  }
-
-  .repository-toolbar {
-    @apply fixed right-2 bottom-2 left-2 z-50 block rounded-xl bg-white p-1 primer-overlay-shadow;
-  }
-
-  .repository-view-tabs {
-    @apply grid w-full grid-cols-3 bg-transparent p-0;
-  }
-
-  .repository-view-tabs .segmented-button {
-    @apply min-w-0 truncate px-2 text-ink;
-  }
-
-  .repository-view-tabs .segmented-button.is-active {
-    @apply border-line bg-subtle text-ink;
-  }
-
-  .repository-shell {
-    padding-bottom: 60px;
   }
 
   .repository-source-control {
@@ -1914,5 +1950,103 @@
 @keyframes refresh-spin {
   to {
     transform: rotate(360deg);
+  }
+}
+
+/* GitHub's Octicons (MIT, github.com/primer/octicons) as masks over the text
+   color; Hunker.View.Icon renders one empty span per icon. */
+@layer components {
+  .octicon {
+    display: inline-block;
+    flex: none;
+    width: 16px;
+    height: 16px;
+    vertical-align: text-bottom;
+    background-color: currentColor;
+    mask: var(--octicon) center / 16px 16px no-repeat;
+  }
+
+  .octicon-chevron-down {
+    --octicon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M12.78 5.22a.749.749 0 0 1 0 1.06l-4.25 4.25a.749.749 0 0 1-1.06 0L3.22 6.28a.749.749 0 1 1 1.06-1.06L8 8.939l3.72-3.719a.749.749 0 0 1 1.06 0Z'/%3E%3C/svg%3E");
+  }
+
+  .octicon-chevron-right {
+    --octicon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M6.22 3.22a.75.75 0 0 1 1.06 0l4.25 4.25a.75.75 0 0 1 0 1.06l-4.25 4.25a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042L9.94 8 6.22 4.28a.75.75 0 0 1 0-1.06Z'/%3E%3C/svg%3E");
+  }
+
+  .octicon-file-directory-fill {
+    --octicon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M1.75 1A1.75 1.75 0 0 0 0 2.75v10.5C0 14.216.784 15 1.75 15h12.5A1.75 1.75 0 0 0 16 13.25v-8.5A1.75 1.75 0 0 0 14.25 3H7.5a.25.25 0 0 1-.2-.1l-.9-1.2C6.07 1.26 5.55 1 5 1H1.75Z'/%3E%3C/svg%3E");
+  }
+
+  .octicon-file {
+    --octicon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M2 1.75C2 .784 2.784 0 3.75 0h6.586c.464 0 .909.184 1.237.513l2.914 2.914c.329.328.513.773.513 1.237v9.586A1.75 1.75 0 0 1 13.25 16h-9.5A1.75 1.75 0 0 1 2 14.25Zm1.75-.25a.25.25 0 0 0-.25.25v12.5c0 .138.112.25.25.25h9.5a.25.25 0 0 0 .25-.25V6h-2.75A1.75 1.75 0 0 1 9 4.25V1.5Zm6.75.062V4.25c0 .138.112.25.25.25h2.688l-.011-.013-2.914-2.914-.013-.011Z'/%3E%3C/svg%3E");
+  }
+
+  .octicon-diff-added {
+    --octicon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M2.75 1h10.5c.966 0 1.75.784 1.75 1.75v10.5A1.75 1.75 0 0 1 13.25 15H2.75A1.75 1.75 0 0 1 1 13.25V2.75C1 1.784 1.784 1 2.75 1Zm10.5 1.5H2.75a.25.25 0 0 0-.25.25v10.5c0 .138.112.25.25.25h10.5a.25.25 0 0 0 .25-.25V2.75a.25.25 0 0 0-.25-.25ZM8 4a.75.75 0 0 1 .75.75v2.5h2.5a.75.75 0 0 1 0 1.5h-2.5v2.5a.75.75 0 0 1-1.5 0v-2.5h-2.5a.75.75 0 0 1 0-1.5h2.5v-2.5A.75.75 0 0 1 8 4Z'/%3E%3C/svg%3E");
+  }
+
+  .octicon-diff-modified {
+    --octicon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M13.25 1c.966 0 1.75.784 1.75 1.75v10.5A1.75 1.75 0 0 1 13.25 15H2.75A1.75 1.75 0 0 1 1 13.25V2.75C1 1.784 1.784 1 2.75 1ZM2.75 2.5a.25.25 0 0 0-.25.25v10.5c0 .138.112.25.25.25h10.5a.25.25 0 0 0 .25-.25V2.75a.25.25 0 0 0-.25-.25ZM8 10a2 2 0 1 1-.001-3.999A2 2 0 0 1 8 10Z'/%3E%3C/svg%3E");
+  }
+
+  .octicon-diff-removed {
+    --octicon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M13.25 1c.966 0 1.75.784 1.75 1.75v10.5A1.75 1.75 0 0 1 13.25 15H2.75A1.75 1.75 0 0 1 1 13.25V2.75C1 1.784 1.784 1 2.75 1ZM2.75 2.5a.25.25 0 0 0-.25.25v10.5c0 .138.112.25.25.25h10.5a.25.25 0 0 0 .25-.25V2.75a.25.25 0 0 0-.25-.25Zm8.5 6.25h-6.5a.75.75 0 0 1 0-1.5h6.5a.75.75 0 0 1 0 1.5Z'/%3E%3C/svg%3E");
+  }
+
+  .octicon-diff-renamed {
+    --octicon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M13.25 1c.966 0 1.75.784 1.75 1.75v10.5A1.75 1.75 0 0 1 13.25 15H2.75A1.75 1.75 0 0 1 1 13.25V2.75C1 1.784 1.784 1 2.75 1ZM2.75 2.5a.25.25 0 0 0-.25.25v10.5c0 .138.112.25.25.25h10.5a.25.25 0 0 0 .25-.25V2.75a.25.25 0 0 0-.25-.25Zm9.03 6.03-3.25 3.25a.749.749 0 0 1-1.275-.326.749.749 0 0 1 .215-.734l1.97-1.97H4.75a.75.75 0 0 1 0-1.5h4.69L7.47 5.28a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018l3.25 3.25a.75.75 0 0 1 0 1.06Z'/%3E%3C/svg%3E");
+  }
+
+  .octicon-check {
+    --octicon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M13.78 4.22a.75.75 0 0 1 0 1.06l-7.25 7.25a.75.75 0 0 1-1.06 0L2.22 9.28a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018L6 10.94l6.72-6.72a.75.75 0 0 1 1.06 0Z'/%3E%3C/svg%3E");
+  }
+
+  .octicon-code {
+    --octicon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m11.28 3.22 4.25 4.25a.75.75 0 0 1 0 1.06l-4.25 4.25a.749.749 0 0 1-1.275-.326.749.749 0 0 1 .215-.734L13.94 8l-3.72-3.72a.749.749 0 0 1 .326-1.275.749.749 0 0 1 .734.215Zm-6.56 0a.751.751 0 0 1 1.042.018.751.751 0 0 1 .018 1.042L2.06 8l3.72 3.72a.749.749 0 0 1-.326 1.275.749.749 0 0 1-.734-.215L.47 8.53a.75.75 0 0 1 0-1.06Z'/%3E%3C/svg%3E");
+  }
+
+  .octicon-git-pull-request {
+    --octicon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M1.5 3.25a2.25 2.25 0 1 1 3 2.122v5.256a2.251 2.251 0 1 1-1.5 0V5.372A2.25 2.25 0 0 1 1.5 3.25Zm5.677-.177L9.573.677A.25.25 0 0 1 10 .854V2.5h1A2.5 2.5 0 0 1 13.5 5v5.628a2.251 2.251 0 1 1-1.5 0V5a1 1 0 0 0-1-1h-1v1.646a.25.25 0 0 1-.427.177L7.177 3.427a.25.25 0 0 1 0-.354ZM3.75 2.5a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5Zm0 9.5a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5Zm8.25.75a.75.75 0 1 0 1.5 0 .75.75 0 0 0-1.5 0Z'/%3E%3C/svg%3E");
+  }
+
+  .octicon-git-commit {
+    --octicon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M11.93 8.5a4.002 4.002 0 0 1-7.86 0H.75a.75.75 0 0 1 0-1.5h3.32a4.002 4.002 0 0 1 7.86 0h3.32a.75.75 0 0 1 0 1.5Zm-1.43-.75a2.5 2.5 0 1 0-5 0 2.5 2.5 0 0 0 5 0Z'/%3E%3C/svg%3E");
+  }
+
+  .octicon-search {
+    --octicon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M10.68 11.74a6 6 0 0 1-7.922-8.982 6 6 0 0 1 8.982 7.922l3.04 3.04a.749.749 0 0 1-.326 1.275.749.749 0 0 1-.734-.215ZM11.5 7a4.499 4.499 0 1 0-8.997 0A4.499 4.499 0 0 0 11.5 7Z'/%3E%3C/svg%3E");
+  }
+
+  .octicon-gear {
+    --octicon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M8 0a8.2 8.2 0 0 1 .701.031C9.444.095 9.99.645 10.16 1.29l.288 1.107c.018.066.079.158.212.224.231.114.454.243.668.386.123.082.233.09.299.071l1.103-.303c.644-.176 1.392.021 1.82.63.27.385.506.792.704 1.218.315.675.111 1.422-.364 1.891l-.814.806c-.049.048-.098.147-.088.294.016.257.016.515 0 .772-.01.147.038.246.088.294l.814.806c.475.469.679 1.216.364 1.891a7.977 7.977 0 0 1-.704 1.217c-.428.61-1.176.807-1.82.63l-1.102-.302c-.067-.019-.177-.011-.3.071a5.909 5.909 0 0 1-.668.386c-.133.066-.194.158-.211.224l-.29 1.106c-.168.646-.715 1.196-1.458 1.26a8.006 8.006 0 0 1-1.402 0c-.743-.064-1.289-.614-1.458-1.26l-.289-1.106c-.018-.066-.079-.158-.212-.224a5.738 5.738 0 0 1-.668-.386c-.123-.082-.233-.09-.299-.071l-1.103.303c-.644.176-1.392-.021-1.82-.63a8.12 8.12 0 0 1-.704-1.218c-.315-.675-.111-1.422.363-1.891l.815-.806c.05-.048.098-.147.088-.294a6.214 6.214 0 0 1 0-.772c.01-.147-.038-.246-.088-.294l-.815-.806C.635 6.045.431 5.298.746 4.623a7.92 7.92 0 0 1 .704-1.217c.428-.61 1.176-.807 1.82-.63l1.102.302c.067.019.177.011.3-.071.214-.143.437-.272.668-.386.133-.066.194-.158.211-.224l.29-1.106C6.009.645 6.556.095 7.299.03 7.53.01 7.764 0 8 0Zm-.571 1.525c-.036.003-.108.036-.137.146l-.289 1.105c-.147.561-.549.967-.998 1.189-.173.086-.34.183-.5.29-.417.278-.97.423-1.529.27l-1.103-.303c-.109-.03-.175.016-.195.045-.22.312-.412.644-.573.99-.014.031-.021.11.059.19l.815.806c.411.406.562.957.53 1.456a4.709 4.709 0 0 0 0 .582c.032.499-.119 1.05-.53 1.456l-.815.806c-.081.08-.073.159-.059.19.162.346.353.677.573.989.02.03.085.076.195.046l1.102-.303c.56-.153 1.113-.008 1.53.27.161.107.328.204.501.29.447.222.85.629.997 1.189l.289 1.105c.029.109.101.143.137.146a6.6 6.6 0 0 0 1.142 0c.036-.003.108-.036.137-.146l.289-1.105c.147-.561.549-.967.998-1.189.173-.086.34-.183.5-.29.417-.278.97-.423 1.529-.27l1.103.303c.109.029.175-.016.195-.045.22-.313.411-.644.573-.99.014-.031.021-.11-.059-.19l-.815-.806c-.411-.406-.562-.957-.53-1.456a4.709 4.709 0 0 0 0-.582c-.032-.499.119-1.05.53-1.456l.815-.806c.081-.08.073-.159.059-.19a6.464 6.464 0 0 0-.573-.989c-.02-.03-.085-.076-.195-.046l-1.102.303c-.56.153-1.113.008-1.53-.27a4.44 4.44 0 0 0-.501-.29c-.447-.222-.85-.629-.997-1.189l-.289-1.105c-.029-.11-.101-.143-.137-.146a6.6 6.6 0 0 0-1.142 0ZM11 8a3 3 0 1 1-6 0 3 3 0 0 1 6 0ZM9.5 8a1.5 1.5 0 1 0-3.001.001A1.5 1.5 0 0 0 9.5 8Z'/%3E%3C/svg%3E");
+  }
+
+  .octicon-link-external {
+    --octicon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.75 2h3.5a.75.75 0 0 1 0 1.5h-3.5a.25.25 0 0 0-.25.25v8.5c0 .138.112.25.25.25h8.5a.25.25 0 0 0 .25-.25v-3.5a.75.75 0 0 1 1.5 0v3.5A1.75 1.75 0 0 1 12.25 14h-8.5A1.75 1.75 0 0 1 2 12.25v-8.5C2 2.784 2.784 2 3.75 2Zm6.854-1h4.146a.25.25 0 0 1 .25.25v4.146a.25.25 0 0 1-.427.177L13.03 4.03 9.28 7.78a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042l3.75-3.75-1.543-1.543A.25.25 0 0 1 10.604 1Z'/%3E%3C/svg%3E");
+  }
+
+  .octicon-arrow-up {
+    --octicon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.47 7.78a.75.75 0 0 1 0-1.06l4.25-4.25a.75.75 0 0 1 1.06 0l4.25 4.25a.751.751 0 0 1-.018 1.042.751.751 0 0 1-1.042.018L9 4.81v7.44a.75.75 0 0 1-1.5 0V4.81L4.53 7.78a.75.75 0 0 1-1.06 0Z'/%3E%3C/svg%3E");
+  }
+
+  .octicon-arrow-down {
+    --octicon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M13.03 8.22a.75.75 0 0 1 0 1.06l-4.25 4.25a.75.75 0 0 1-1.06 0L3.47 9.28a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018l2.97 2.97V3.75a.75.75 0 0 1 1.5 0v7.44l2.97-2.97a.75.75 0 0 1 1.06 0Z'/%3E%3C/svg%3E");
+  }
+
+  .octicon-sidebar-collapse {
+    --octicon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M6.823 7.823a.25.25 0 0 1 0 .354l-2.396 2.396A.25.25 0 0 1 4 10.396V5.604a.25.25 0 0 1 .427-.177Z M1.75 0h12.5C15.216 0 16 .784 16 1.75v12.5A1.75 1.75 0 0 1 14.25 16H1.75A1.75 1.75 0 0 1 0 14.25V1.75C0 .784.784 0 1.75 0ZM1.5 1.75v12.5c0 .138.112.25.25.25H9.5v-13H1.75a.25.25 0 0 0-.25.25ZM11 14.5h3.25a.25.25 0 0 0 .25-.25V1.75a.25.25 0 0 0-.25-.25H11Z'/%3E%3C/svg%3E");
+  }
+
+  .octicon-sidebar-expand {
+    --octicon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m4.177 7.823 2.396-2.396A.25.25 0 0 1 7 5.604v4.792a.25.25 0 0 1-.427.177L4.177 8.177a.25.25 0 0 1 0-.354Z M0 1.75C0 .784.784 0 1.75 0h12.5C15.216 0 16 .784 16 1.75v12.5A1.75 1.75 0 0 1 14.25 16H1.75A1.75 1.75 0 0 1 0 14.25Zm1.75-.25a.25.25 0 0 0-.25.25v12.5c0 .138.112.25.25.25H9.5v-13Zm12.5 13a.25.25 0 0 0 .25-.25V1.75a.25.25 0 0 0-.25-.25H11v13Z'/%3E%3C/svg%3E");
+  }
+
+  /* Fold toggles sit in a 20px diff row beside 12px code. */
+  .diff-fold-toggle .octicon,
+  .source-fold-toggle .octicon {
+    width: 12px;
+    height: 12px;
+    mask-size: 12px 12px;
   }
 }

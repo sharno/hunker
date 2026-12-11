@@ -334,7 +334,7 @@ suite =
                     |> ProgramTest.simulateHttpOk "GET" sourceControlRequest (sourceControlJson 0)
                     |> ProgramTest.simulateHttpOk "GET" repositoryFilesRequest repositoryFilesJson
                     |> ProgramTest.clickButton "Commits"
-                    |> ProgramTest.clickButton "Files"
+                    |> ProgramTest.clickButton "Code"
                     |> ProgramTest.simulateHttpOk "GET" repositoryCommitsRequest repositoryCommitsJson
                     |> ProgramTest.expectViewHas [ text "Choose a file" ]
         , test "loads GitHub pull requests even when the repository is not cloned" <|

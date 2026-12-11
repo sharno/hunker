@@ -30,7 +30,6 @@ module Hunker.Domain.Review exposing
     , commentSideToString
     , commentsDecoder
     , commitsDecoder
-    , fileStatusGlyph
     , fileStatusToString
     , fullFileDecoder
     , reviewActionDecoder
@@ -287,22 +286,6 @@ fileStatusToString status =
 
         FileRenamed _ ->
             "renamed"
-
-
-fileStatusGlyph : FileStatus -> String
-fileStatusGlyph status =
-    case status of
-        FileAdded ->
-            "A"
-
-        FileDeleted ->
-            "D"
-
-        FileRenamed _ ->
-            "R"
-
-        FileModified ->
-            "M"
 
 
 
