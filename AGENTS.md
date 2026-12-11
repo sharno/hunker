@@ -112,6 +112,9 @@
 - Repository trees start collapsed; review trees start expanded. Selecting a
   nested file reveals its ancestors. Marking a review file reviewed also
   collapses it.
+- Diff rows follow GitHub's metrics and colors: 12px monospace on a 20px line,
+  no row padding or borders, 28px hunk headers. Badges in a row must fit inside
+  20px; only wrapped code makes a row taller. A browser test pins the heights.
 - Use a shrinkable `minmax(0, 1fr)` code track, `min-width: 0`,
   `white-space: break-spaces`, and `overflow-wrap: anywhere` for diff code.
   Verify split columns with a real-browser layout test.

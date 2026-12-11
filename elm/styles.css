@@ -8,15 +8,22 @@
   --color-line: #d9d8d0;
   --color-lime: #d8ff52;
   --color-lime-dark: #9bb72f;
-  --color-add: #d9f8e9;
-  --color-add-strong: #b6edcf;
-  --color-remove: #ffe0da;
-  --color-remove-strong: #ffc4b8;
+  /* Diff colors and metrics follow GitHub's light diff view. */
+  --color-add: #dafbe1;
+  --color-add-strong: #aceebb;
+  --color-remove: #ffebe9;
+  --color-remove-strong: #ffcecb;
+  --color-hunk: #ddf4ff;
+  --color-diff-empty: #f6f8fa;
+  --color-diff-text: #1f2328;
+  --color-diff-muted: #59636e;
   --color-move: #e4dcff;
   --font-sans:
     Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
     "Segoe UI", sans-serif;
-  --font-mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  --font-mono:
+    ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono",
+    monospace;
 }
 
 @layer base {
@@ -617,7 +624,7 @@
   }
 
   .repository-source .line-number {
-    @apply min-h-6 justify-between py-0.5 pr-2 pl-1 leading-5;
+    @apply justify-between py-0 pr-2 pl-1 leading-5;
   }
 
   .repository-source .source-line.is-target,
@@ -626,7 +633,7 @@
   }
 
   .repository-source .line-code {
-    @apply min-h-6 min-w-max py-0.5 leading-5;
+    @apply min-w-max py-0 pl-2.5 leading-5;
     overflow-wrap: normal;
     white-space: pre;
   }
@@ -1016,38 +1023,39 @@
   }
 
   .hunk-header {
-    @apply flex w-full cursor-pointer items-center gap-2 border-0 border-b border-[#d8d0ef] bg-[#f0ecfa] px-4 py-2 text-left text-[#655d81];
+    @apply flex w-full cursor-pointer items-center gap-2 border-0 bg-hunk px-3 py-1 text-left font-mono text-xs leading-5 text-diff-muted;
   }
 
   .hunk-header code {
-    @apply truncate text-[11px];
+    @apply truncate text-xs leading-5;
   }
 
   .diff-line-chunk {
     content-visibility: auto;
   }
 
+  /* Every row is one 20px line; only wrapped code makes it taller. */
   .split-row {
-    @apply grid min-w-0 border-b border-black/5;
+    @apply grid min-w-0;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   }
 
   .split-cell {
     @apply relative grid min-w-0 items-stretch;
-    grid-template-columns: 46px 24px minmax(0, 1fr) auto;
+    grid-template-columns: 50px 22px minmax(0, 1fr) auto;
   }
 
   .split-cell.left {
-    @apply border-r border-line;
+    @apply border-r border-[#d1d9e0b3];
   }
 
   .split-cell.is-empty {
-    @apply bg-black/[0.025];
+    @apply bg-diff-empty;
   }
 
   .unified-line {
-    @apply relative grid min-w-0 border-b border-black/5;
-    grid-template-columns: 46px 46px 24px minmax(0, 1fr) auto;
+    @apply relative grid min-w-0;
+    grid-template-columns: 50px 50px 22px minmax(0, 1fr) auto;
   }
 
   .split-cell.addition,
@@ -1063,12 +1071,22 @@
   .diff-colors-disabled .split-cell.addition,
   .diff-colors-disabled .unified-line.addition,
   .diff-colors-disabled .split-cell.deletion,
-  .diff-colors-disabled .unified-line.deletion {
+  .diff-colors-disabled .unified-line.deletion,
+  .diff-colors-disabled .addition > .line-number,
+  .diff-colors-disabled .deletion > .line-number {
     background-color: transparent;
   }
 
   .line-number {
-    @apply flex min-h-6 items-start justify-end border-0 border-r border-black/7 bg-black/[0.025] px-2 pt-1 font-mono text-[10px] leading-5 text-muted select-none;
+    @apply flex items-start justify-end border-0 bg-transparent px-2.5 py-0 font-mono text-xs leading-5 text-diff-muted select-none;
+  }
+
+  .addition > .line-number {
+    @apply bg-add-strong text-diff-text;
+  }
+
+  .deletion > .line-number {
+    @apply bg-remove-strong text-diff-text;
   }
 
   button.line-number {
@@ -1076,72 +1094,66 @@
   }
 
   .line-marker {
-    @apply pt-1 text-center font-mono text-xs leading-5 select-none;
+    @apply text-center font-mono text-xs leading-5 text-diff-text select-none;
   }
 
   .line-code {
-    @apply block min-w-0 px-2 py-1 font-mono text-xs leading-5;
+    @apply block min-w-0 py-0 pr-2.5 pl-0 font-mono text-xs leading-5 text-diff-text;
     overflow-wrap: anywhere;
     white-space: break-spaces;
   }
 
   .inline-change {
-    @apply rounded bg-black/10 px-px ring-1 ring-black/10;
+    border-radius: 0.2em;
+  }
+
+  .addition .inline-change {
+    @apply bg-add-strong;
+  }
+
+  .deletion .inline-change {
+    @apply bg-remove-strong;
   }
 
   .diff-colors-disabled .inline-change {
     border-radius: 0;
     background-color: transparent;
-    padding-right: 0;
-    padding-left: 0;
-    box-shadow: none;
   }
 
+  /* GitHub's light syntax theme ("prettylights"), all at regular weight. */
   .syntax-comment {
-    @apply text-slate-500;
+    @apply text-[#59636e];
   }
 
   .syntax-string {
-    @apply text-blue-700;
-  }
-
-  .syntax-number {
-    @apply text-fuchsia-700;
+    @apply text-[#0a3069];
   }
 
   .syntax-keyword {
-    @apply font-semibold text-violet-700;
+    @apply text-[#cf222e];
   }
 
   .syntax-type {
-    @apply text-orange-700;
+    @apply text-[#953800];
   }
 
   .syntax-function {
-    @apply font-medium text-blue-700;
+    @apply text-[#6639ba];
+  }
+
+  .syntax-number,
+  .syntax-constant,
+  .syntax-attribute,
+  .syntax-tag {
+    @apply text-[#0550ae];
   }
 
   .syntax-property,
-  .syntax-attribute,
-  .syntax-tag {
-    @apply text-cyan-800;
-  }
-
-  .syntax-constant {
-    @apply text-fuchsia-700;
-  }
-
-  .syntax-module {
-    @apply font-medium text-teal-700;
-  }
-
+  .syntax-variable,
+  .syntax-module,
   .syntax-operator,
   .syntax-punctuation {
-    @apply text-slate-600;
-  }
-
-  .syntax-variable {
-    @apply text-ink;
+    @apply text-diff-text;
   }
 
   .source-fold-toggle,
@@ -1162,7 +1174,7 @@
   }
 
   .line-marker.diff-fold-toggle {
-    @apply h-full min-h-6 w-6 rounded-none pt-0;
+    @apply h-5 w-full rounded-none;
   }
 
   .line-move {
@@ -1178,7 +1190,7 @@
   }
 
   .semantic-move-link {
-    @apply m-1 self-start rounded-full border border-violet-300 bg-white/90 px-2 py-1 text-[8px] font-bold whitespace-nowrap text-violet-700;
+    @apply mx-1 my-0.5 h-4 self-start rounded-full border border-violet-300 bg-white/90 px-2 py-0 text-[9px] leading-[14px] font-bold whitespace-nowrap text-violet-700;
   }
 
   .diff-footer {

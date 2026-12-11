@@ -375,6 +375,27 @@ test("hides and restores the top bar with focus and without touching file panels
   await expect(toolbar).toHaveCSS("top", APP_BAR_HEIGHT);
 });
 
+test("sizes diff rows like GitHub: 20px per line and 28px hunk headers", async ({
+  page,
+}) => {
+  await page.route("**/api/diff?**", (route) =>
+    fulfillJson(route, reviewResponse),
+  );
+  await mockReviewAnalysis(page);
+  await page.goto("/example/hunker/pull/42/files/src/other.ts");
+  await expect(page.locator(".split-row").first()).toBeVisible();
+  const heights = await page.evaluate(() => ({
+    rows: [...document.querySelectorAll(".split-row")].map(
+      (row) => row.getBoundingClientRect().height,
+    ),
+    hunks: [...document.querySelectorAll(".hunk-header")].map(
+      (header) => header.getBoundingClientRect().height,
+    ),
+  }));
+  expect(new Set(heights.rows)).toEqual(new Set([20]));
+  expect(new Set(heights.hunks)).toEqual(new Set([28]));
+});
+
 test("wraps long split diff lines and keeps the sidebar header aligned", async ({
   page,
 }) => {
@@ -397,8 +418,8 @@ test("wraps long split diff lines and keeps the sidebar header aligned", async (
         whiteSpace: getComputedStyle(code).whiteSpace,
       };
     });
-  // A wrapped line is taller than one 24px row.
-  expect(lineLayout.leftHeight).toBeGreaterThan(24);
+  // A wrapped line is taller than one 20px row.
+  expect(lineLayout.leftHeight).toBeGreaterThan(20);
   expect(lineLayout.leftHeight).toBe(lineLayout.rightHeight);
   expect(lineLayout.codeScrollWidth).toBeLessThanOrEqual(
     lineLayout.codeClientWidth + LAYOUT_TOLERANCE,
