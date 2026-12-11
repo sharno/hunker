@@ -15,6 +15,8 @@ const pull = "/astral-sh/uv/pull/23628/files/crates/uv-distribution/src/source";
 interface Shot {
   readonly name: string;
   readonly path: string;
+  // An added file is all right-hand side, so it reads better unified.
+  readonly layout: "split" | "unified";
   // The element scrolled to the top of the viewport, and how far above it to
   // leave room for the sticky review toolbar.
   readonly focus: { readonly selector: string; readonly index: number };
@@ -25,18 +27,21 @@ const shots: readonly Shot[] = [
   {
     name: "review",
     path: `${pull}/mod.rs`,
+    layout: "split",
     focus: { selector: ".diff-hunk", index: 1 },
     offset: 120,
   },
   {
     name: "semantic",
     path: `${pull}/local_source.rs`,
+    layout: "split",
     focus: { selector: ".diff-panel", index: 0 },
     offset: 300,
   },
   {
     name: "conversation",
     path: `${pull}/local_source.rs`,
+    layout: "unified",
     focus: { selector: ".inline-review-threads", index: 0 },
     offset: 420,
   },
@@ -56,6 +61,15 @@ const formats = [
   },
 ] as const;
 
+const isSettingsDocument = (
+  value: unknown,
+): value is { readonly settings: object } =>
+  typeof value === "object" &&
+  value !== null &&
+  "settings" in value &&
+  typeof value.settings === "object" &&
+  value.settings !== null;
+
 const capture = async (
   browser: Browser,
   format: (typeof formats)[number],
@@ -64,6 +78,21 @@ const capture = async (
   const page = await browser.newPage({
     viewport: format.viewport,
     deviceScaleFactor: format.deviceScaleFactor,
+  });
+  // Shots run in parallel, so each sets its layout on its own page instead
+  // of saving it on the server.
+  await page.route("**/api/settings", async (route) => {
+    const response = await route.fetch();
+    const document: unknown = await response.json();
+    if (!isSettingsDocument(document))
+      throw new Error("Hunker returned an unexpected settings document");
+    await route.fulfill({
+      response,
+      json: {
+        ...document,
+        settings: { ...document.settings, viewMode: shot.layout },
+      },
+    });
   });
   await page.goto(`${base}${shot.path}`);
   // The semantic banner arrives with the analysis snapshot, after the diff.
