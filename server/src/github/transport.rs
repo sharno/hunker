@@ -2,7 +2,7 @@ use std::env;
 
 use futures::{StreamExt, stream};
 use reqwest::{Method, StatusCode, header};
-use serde::{Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::{
     command,
@@ -118,6 +118,31 @@ impl GitHub {
             .await
     }
 
+    /// Runs one GraphQL operation. GitHub answers refusals with HTTP 200 and an
+    /// `errors` list; the first error's message reaches the user, so a refused
+    /// merge says why.
+    pub(super) async fn graphql<V: Serialize, T: DeserializeOwned>(
+        &self,
+        query: &'static str,
+        variables: V,
+    ) -> AppResult<T> {
+        let response: GraphQlResponse<T> = self
+            .post(
+                "https://api.github.com/graphql",
+                "application/json",
+                &GraphQlRequest { query, variables },
+            )
+            .await?
+            .json()
+            .await
+            .map_err(|_| AppError::upstream("GitHub returned malformed data."))?;
+        match (response.data, response.errors.into_iter().next()) {
+            (_, Some(error)) => Err(error.into_app_error()),
+            (Some(data), None) => Ok(data),
+            (None, None) => Err(AppError::upstream("GitHub returned no data.")),
+        }
+    }
+
     pub(super) async fn bytes(&self, url: &str, accept: &str) -> AppResult<Vec<u8>> {
         self.request(Method::GET, url, accept)
             .await?
@@ -207,6 +232,38 @@ impl GitHub {
             return Ok(response);
         }
         Err(rejection(response.status(), &self.credential))
+    }
+}
+
+#[derive(Serialize)]
+struct GraphQlRequest<V> {
+    query: &'static str,
+    variables: V,
+}
+
+#[derive(Deserialize)]
+struct GraphQlResponse<T> {
+    data: Option<T>,
+    #[serde(default)]
+    errors: Vec<GraphQlError>,
+}
+
+#[derive(Deserialize)]
+struct GraphQlError {
+    message: String,
+    #[serde(rename = "type")]
+    kind: Option<String>,
+}
+
+impl GraphQlError {
+    fn into_app_error(self) -> AppError {
+        match self.kind.as_deref() {
+            Some("NOT_FOUND") => AppError::not_found(self.message),
+            Some("FORBIDDEN") => AppError::new(ErrorCode::Unauthorized, self.message),
+            // Everything else is GitHub declining the operation: a pull request that
+            // cannot merge yet, a moved head, a disabled queue.
+            _ => AppError::conflict(self.message),
+        }
     }
 }
 

@@ -22,6 +22,9 @@ type Icon
     | Check
     | Code
     | PullRequest
+    | Merge
+    | MergeQueue
+    | Stack
     | Commit
     | Search
     | Gear
@@ -101,6 +104,15 @@ name icon =
 
         PullRequest ->
             "git-pull-request"
+
+        Merge ->
+            "git-merge"
+
+        MergeQueue ->
+            "git-merge-queue"
+
+        Stack ->
+            "stack"
 
         Commit ->
             "git-commit"

@@ -34,6 +34,8 @@ module Hunker.Review.Collaboration exposing
     , inlineFailed
     , inlineLoaded
     , isThreadCollapsed
+    , landing
+    , mapLanding
     , noFileState
     , openInline
     , pull
@@ -48,6 +50,7 @@ module Hunker.Review.Collaboration exposing
     , revisionFailed
     , revisionLoaded
     , session
+    , startLanding
     , submitInline
     , threadsAt
     , toggleThread
@@ -68,6 +71,7 @@ import Dict exposing (Dict)
 import Hunker.ApiError exposing (ApiError)
 import Hunker.Domain.Review exposing (CommentAnchor(..), CommentSide(..), PullCommit, ReviewAction(..), ReviewComment, Revision)
 import Hunker.Remote exposing (Remote(..))
+import Hunker.Review.Landing as Landing
 import Hunker.Review.Session as Session
 import Hunker.Route exposing (PullRequestRef)
 import Set exposing (Set)
@@ -85,6 +89,7 @@ type alias Details =
     , comments : Remote Session.Id ApiError ()
     , files : Dict String FileState
     , review : ReviewDraft
+    , landing : Landing.Model
     }
 
 
@@ -189,6 +194,7 @@ init sessionId pullRequest =
         , comments = NotAsked
         , files = Dict.empty
         , review = DraftingReview "" Nothing
+        , landing = Landing.init sessionId pullRequest
         }
 
 
@@ -252,6 +258,26 @@ settle requested result current =
 
         Failure _ _ ->
             current
+
+
+
+-- LANDING
+
+
+landing : Model -> Landing.Model
+landing (Model details) =
+    details.landing
+
+
+mapLanding : (Landing.Model -> Landing.Model) -> Model -> Model
+mapLanding transform (Model details) =
+    Model { details | landing = transform details.landing }
+
+
+startLanding : (Landing.Model -> Maybe ( Landing.Model, start )) -> Model -> Maybe ( Model, start )
+startLanding start (Model details) =
+    start details.landing
+        |> Maybe.map (Tuple.mapFirst (\next -> Model { details | landing = next }))
 
 
 

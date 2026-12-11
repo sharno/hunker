@@ -2,8 +2,10 @@ module ReviewSessionTest exposing (suite)
 
 import Dict
 import Expect exposing (Expectation)
+import Hunker.ApiError as ApiError
 import Hunker.Domain.FileRole as FileRole
 import Hunker.Domain.Git as Git
+import Hunker.Domain.Landing exposing (Landing(..), MergeAction(..), MergeMethod(..), MergeState(..), PullStatus, Readiness(..))
 import Hunker.Domain.Review exposing (CommentAnchor(..), CommentSide(..), FileChange, FileStatus(..), ReviewAction(..), ReviewComment)
 import Hunker.Domain.Settings exposing (Feature(..), InlineDiffMode(..), Visibility(..), Whitespace(..))
 import Hunker.Domain.Source as Source
@@ -12,6 +14,7 @@ import Hunker.Review.Analysis as Analysis
 import Hunker.Review.Collaboration as Collaboration exposing (Inline(..), ReplyDraft(..))
 import Hunker.Review.DiffView as DiffView
 import Hunker.Review.FileIndex as FileIndex
+import Hunker.Review.Landing as Landing
 import Hunker.Review.Session as Session
 import Hunker.Route as Route
 import Hunker.SemanticMove exposing (Endpoint(..))
@@ -245,6 +248,56 @@ suite =
                             , \_ -> Expect.equal Nothing (labelAt "src/first.elm" Source 7)
                             ]
                             ()
+        , test "a status check started before a landing cannot put the old state back" <|
+            \() ->
+                withSessions <|
+                    \session _ ->
+                        expectJust "a status check" (Landing.beginStatus (Landing.init session firstPull)) <|
+                            \( loading, first ) ->
+                                expectJust "a recheck" (Landing.beginStatus (Landing.statusLoaded first openStatus loading)) <|
+                                    \( rechecking, stale ) ->
+                                        expectJust "a landing" (Landing.beginLanding (MergeWith Squash) rechecking) <|
+                                            \( sending, submission ) ->
+                                                case
+                                                    Landing.landed submission.request (withMerge Merged) sending
+                                                        |> Landing.statusLoaded stale openStatus
+                                                        |> Landing.status
+                                                of
+                                                    Success _ status ->
+                                                        Expect.equal Merged status.merge
+
+                                                    _ ->
+                                                        Expect.fail "expected the landed status"
+        , test "a landing is pinned to the reviewed head and refuses a second one" <|
+            \() ->
+                withSessions <|
+                    \session _ ->
+                        expectJust "a landing" (Landing.beginLanding AddToQueue (Landing.init session firstPull)) <|
+                            \( sending, submission ) ->
+                                Expect.all
+                                    [ \_ -> Expect.equal (Session.headOid session) submission.headOid
+                                    , \_ -> Expect.equal Nothing (Landing.beginLanding RemoveFromQueue sending)
+                                    , \_ -> Expect.equal Nothing (Landing.beginStatus sending)
+                                    ]
+                                    ()
+        , test "a refused landing keeps the status and reports the refusal" <|
+            \() ->
+                withSessions <|
+                    \session _ ->
+                        expectJust "a status check" (Landing.beginStatus (Landing.init session firstPull)) <|
+                            \( loading, first ) ->
+                                expectJust "a landing" (Landing.beginLanding (MergeWith Squash) (Landing.statusLoaded first openStatus loading)) <|
+                                    \( sending, submission ) ->
+                                        let
+                                            refused =
+                                                Landing.landingFailed submission.request (ApiError.transport "Head moved") sending
+                                        in
+                                        case ( Landing.landingAction refused, Landing.status refused ) of
+                                            ( Landing.Idle (Just error), Success _ status ) ->
+                                                Expect.equal ( "Head moved", openStatus ) ( ApiError.message error, status )
+
+                                            _ ->
+                                                Expect.fail "expected the refusal beside the loaded status"
         ]
 
 
@@ -333,3 +386,13 @@ changedFile =
     , patch = "@@ -1 +1 @@\n-old\n+new"
     , role = FileRole.Source
     }
+
+
+openStatus : PullStatus
+openStatus =
+    withMerge (Open Ready (MergeNow { default = Squash, others = [ Rebase ] }))
+
+
+withMerge : MergeState -> PullStatus
+withMerge merge =
+    { merge = merge, stack = { trunk = "main", pulls = [] } }

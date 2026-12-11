@@ -15,8 +15,9 @@ use crate::{
     error::{AppError, AppResult},
     file_role::FileRole,
     github::{
-        CommentAnchor, CommentSide, PullRequestState, PullRequestStatus, PullsPage,
-        RepositoryPullRequest, RepositoryPullsPage, ReviewComment,
+        CommentAnchor, CommentSide, Landing, MergeMethod, MergeState, PullRequestState,
+        PullRequestStatus, PullStage, PullStatus, PullsPage, Readiness, RepositoryPullRequest,
+        RepositoryPullsPage, ReviewComment, Stack, StackEntry,
     },
     hunks::{HunkKind, HunkNote},
     local::{
@@ -66,6 +67,28 @@ type Fixture = (&'static str, fn() -> AppResult<String>);
 const FIXTURES: &[Fixture] = &[
     ("analysisSnapshot", || json(&analysis_snapshot())),
     ("pullCommits", || json(&pull_commits())),
+    ("pullStatus", || {
+        json(&pull_status(MergeState::Open {
+            readiness: Readiness::Ready,
+            landing: Landing::Merge {
+                methods: vec![MergeMethod::Squash, MergeMethod::Rebase],
+            },
+        }))
+    }),
+    ("pullStatusAutoMerge", || {
+        json(&pull_status(MergeState::AutoMergeEnabled {
+            method: Some(MergeMethod::Squash),
+        }))
+    }),
+    ("pullStatusQueued", || {
+        json(&pull_status(MergeState::Queued { position: Some(2) }))
+    }),
+    ("pullStatusWaiting", || {
+        json(&pull_status(MergeState::Open {
+            readiness: Readiness::Blocked,
+            landing: Landing::EnqueueWhenReady,
+        }))
+    }),
     ("repositoryCommits", || json(&repository_commits())),
     ("repositoryPulls", || json(&repository_pulls())),
     ("reviewComments", || json(&review_comments())),
@@ -281,6 +304,32 @@ fn revision_behind() -> RevisionResponse {
         checked_at: 1_786_363_200_000,
         head: HeadFreshness::Behind {
             latest_head_oid: oid('3'),
+        },
+    }
+}
+
+fn pull_status(merge: MergeState) -> PullStatus {
+    PullStatus {
+        merge,
+        stack: Stack {
+            trunk: "main".to_owned(),
+            pulls: vec![
+                StackEntry {
+                    number: 41,
+                    title: "Decode the boundary".to_owned(),
+                    stage: PullStage::Open,
+                },
+                StackEntry {
+                    number: 42,
+                    title: "Type the boundary".to_owned(),
+                    stage: PullStage::Open,
+                },
+                StackEntry {
+                    number: 43,
+                    title: "Render the boundary".to_owned(),
+                    stage: PullStage::Draft,
+                },
+            ],
         },
     }
 }

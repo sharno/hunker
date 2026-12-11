@@ -5,6 +5,7 @@ import Expect
 import Hunker.Diff as Diff exposing (DiffLine(..), Kind(..))
 import Hunker.Domain.FileRole as FileRole
 import Hunker.Domain.Git as Git
+import Hunker.Domain.Landing as Landing exposing (Landing(..), MergeMethod(..), MergeState(..), Readiness(..))
 import Hunker.Domain.Repository as Repository exposing (PullRequestState(..), SearchMode(..))
 import Hunker.Domain.Review as Review exposing (MovedBlock)
 import Hunker.Domain.Settings as Settings
@@ -318,6 +319,21 @@ suite =
 
                                 Review.GitHubRevision ->
                                     Expect.fail "Expected a local revision"
+            , test "decodes a mergeable pull request and its stack" <|
+                \() ->
+                    expectDecodes Landing.pullStatusDecoder ContractFixtures.pullStatus <|
+                        \status ->
+                            Expect.equal
+                                ( Open Ready (MergeNow { default = Squash, others = [ Rebase ] }), "main", [ 41, 42, 43 ] )
+                                ( status.merge, status.stack.trunk, List.map .number status.stack.pulls )
+            , test "decodes queued, auto-merge, and waiting pull requests" <|
+                \() ->
+                    Expect.all
+                        [ \_ -> expectDecodes Landing.pullStatusDecoder ContractFixtures.pullStatusQueued (.merge >> Expect.equal (Queued (Just 2)))
+                        , \_ -> expectDecodes Landing.pullStatusDecoder ContractFixtures.pullStatusAutoMerge (.merge >> Expect.equal (AutoMergeEnabled (Just Squash)))
+                        , \_ -> expectDecodes Landing.pullStatusDecoder ContractFixtures.pullStatusWaiting (.merge >> Expect.equal (Open Blocked EnqueueWhenReady))
+                        ]
+                        ()
             , test "decodes pull request commits with optional author details" <|
                 \() ->
                     expectDecodes Review.commitsDecoder ContractFixtures.pullCommits <|

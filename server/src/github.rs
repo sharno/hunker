@@ -8,11 +8,16 @@ use crate::{
     types::{CommitId, RepositorySlug},
 };
 
+mod landing;
 mod repository;
 mod review_source;
 pub mod reviews;
 mod transport;
 
+pub use landing::{
+    Landing, MergeAction, MergeMethod, MergeState, PullStage, PullStatus, Readiness, Stack,
+    StackEntry,
+};
 pub use repository::{
     PullRequestState, PullRequestStatus, PullsPage, RepositoryPullRequest, RepositoryPullsPage,
 };

@@ -11,7 +11,8 @@ use crate::{
     AppState, analysis,
     error::{AppError, AppResult},
     github::{
-        GitHubTarget, InlineComment, PullTarget, ReviewComment, ReviewSubmission,
+        GitHubTarget, InlineComment, MergeAction, PullStatus, PullTarget, ReviewComment,
+        ReviewSubmission,
         reviews::{CommentId, ReviewAction},
     },
     revision::{Backing, RevisionKey, RevisionSnapshot},
@@ -30,6 +31,8 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/api/reviews/comment", post(post_comment))
         .route("/api/reviews/reply", post(post_reply))
         .route("/api/reviews/submit", post(post_review))
+        .route("/api/pull/status", get(get_pull_status))
+        .route("/api/pull/land", post(post_land))
 }
 
 impl AppState {
@@ -305,6 +308,34 @@ async fn post_comment(
     Ok(Json(CommentResponse {
         comment: state.github.create_comment(&comment).await?,
     }))
+}
+
+async fn get_pull_status(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<PullQuery>,
+) -> AppResult<Json<PullStatus>> {
+    Ok(Json(state.github.pull_status(&query.url).await?))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LandBody {
+    url: PullTarget,
+    /// The head the reviewer read; GitHub refuses to land a branch that moved since.
+    head_oid: Oid,
+    action: MergeAction,
+}
+
+async fn post_land(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<LandBody>,
+) -> AppResult<Json<PullStatus>> {
+    Ok(Json(
+        state
+            .github
+            .land(&body.url, &body.head_oid, body.action)
+            .await?,
+    ))
 }
 
 #[derive(Deserialize)]

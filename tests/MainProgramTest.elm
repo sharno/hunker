@@ -6,6 +6,7 @@ import Hunker.Domain.FileRole as FileRole
 import Hunker.Domain.Git as Git
 import Hunker.Domain.Settings as Settings
 import Hunker.Effect as AppEffect
+import Hunker.Generated.ContractFixtures as ContractFixtures
 import Hunker.Page.Repository as Repository
 import Hunker.Page.Review as Review
 import Hunker.Review.View.DiffPanel as DiffPanel
@@ -134,6 +135,52 @@ suite =
                     |> ProgramTest.ensureHttpRequests "POST" "/api/reviews/submit" (List.length >> Expect.equal 1)
                     |> ProgramTest.simulateHttpOk "POST" "/api/reviews/submit" "{\"event\":\"APPROVE\"}"
                     |> ProgramTest.expectViewHas [ text "Review approved on GitHub." ]
+        , test "merges a pull request after a confirming click, pinned to the reviewed head" <|
+            \() ->
+                startedAt "/example/hunker/pull/42/files/src/greet.ts"
+                    |> ProgramTest.simulateHttpOk "GET" "/api/settings" settingsJson
+                    |> ProgramTest.simulateHttpOk "GET" reviewRequest reviewJson
+                    |> ProgramTest.simulateHttpOk "GET" pullStatusRequest ContractFixtures.pullStatus
+                    |> ProgramTest.ensureView
+                        (Query.find [ class "pull-stack" ]
+                            >> Query.has [ tag "a", attribute (Html.Attributes.href "/example/hunker/pull/41/files"), containing [ text "Decode the boundary" ] ]
+                        )
+                    |> ProgramTest.clickButton "Squash and merge"
+                    |> ProgramTest.ensureHttpRequests "POST" "/api/pull/land" (List.length >> Expect.equal 0)
+                    |> ProgramTest.clickButton "Confirm: Squash and merge"
+                    |> ProgramTest.ensureViewHas [ tag "button", containing [ text "Working…" ], disabled True ]
+                    |> ProgramTest.ensureHttpRequest "POST"
+                        "/api/pull/land"
+                        (.body
+                            >> Expect.equal
+                                ("{\"url\":\"https://github.com/example/hunker/pull/42\",\"headOid\":\""
+                                    ++ headOid
+                                    ++ "\",\"action\":{\"_tag\":\"Merge\",\"method\":\"SQUASH\"}}"
+                                )
+                        )
+                    |> ProgramTest.simulateHttpOk "POST" "/api/pull/land" """{"merge":{"_tag":"Merged"},"stack":{"trunk":"main","pulls":[]}}"""
+                    |> ProgramTest.expectViewHas [ class "landing-badge", text "Merged" ]
+        , test "keeps the merge box and shows GitHub's refusal when a landing fails" <|
+            \() ->
+                startedAt "/example/hunker/pull/42/files/src/greet.ts"
+                    |> ProgramTest.simulateHttpOk "GET" "/api/settings" settingsJson
+                    |> ProgramTest.simulateHttpOk "GET" reviewRequest reviewJson
+                    |> ProgramTest.simulateHttpOk "GET" pullStatusRequest ContractFixtures.pullStatusWaiting
+                    |> ProgramTest.ensureViewHas [ text "Required reviews or checks are missing." ]
+                    |> ProgramTest.clickButton "Merge when ready"
+                    |> ProgramTest.clickButton "Confirm: Merge when ready"
+                    |> ProgramTest.simulateHttpResponse "POST"
+                        "/api/pull/land"
+                        (TestHttp.httpResponse
+                            { statusCode = 409
+                            , headers = []
+                            , body = """{"code":"conflict","message":"Head branch was modified.","retryable":false}"""
+                            }
+                        )
+                    |> ProgramTest.expectViewHas
+                        [ text "Head branch was modified."
+                        , text "Merge when ready"
+                        ]
         , test "serializes rapid review setting changes and coalesces the latest document" <|
             \() ->
                 startedAt "/example/hunker/pull/42/files/src/greet.ts"
@@ -843,6 +890,11 @@ sourceControlWith branch oid behind remote =
 headOid : String
 headOid =
     "2222222222222222222222222222222222222222"
+
+
+pullStatusRequest : String
+pullStatusRequest =
+    "/api/pull/status?url=https%3A%2F%2Fgithub.com%2Fexample%2Fhunker%2Fpull%2F42"
 
 
 reviewRequest : String

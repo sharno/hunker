@@ -145,6 +145,13 @@
   Verify split columns with a real-browser layout test.
 - Bind GitHub inline comments to the loaded head OID, path, side, and a real
   patch line. Full-file synthetic context is not a valid GitHub anchor.
+- `Hunker.Review.Landing` owns a pull request's merge status and the one landing
+  action in flight. Landing takes a confirming click, and every action that
+  lands is pinned to the session's head OID. Status checks are numbered: a
+  landing response carries the newest status and retires older checks.
+- `Effect.ScrollIntoView` stops aligning once the page is no longer where it
+  left it, so a newer jump or the reader's own scroll wins. Two jumps in flight
+  must never pull the page back and forth.
 - Render GitHub Markdown with sanitization enabled. Resolved threads are tagged
   and collapsed by default.
 - Cross-file move annotations use one stable identity with distinct source and
@@ -273,6 +280,11 @@
   GitHub backing), then a generated-file header the patch shows, then the
   `RULES` path table in `file_role.rs`. An explicitly unset linguist attribute
   disables the matching rule. Add path conventions to the table, not to code.
+- Landing runs through GitHub GraphQL in `github/landing.rs`, whose refusals
+  keep GitHub's reason. Rust decides `Landing` from readiness, the merge-queue
+  rule, and auto-merge with one pure table; Elm renders it and never re-derives
+  mergeability. A stack is open same-repository pull requests chained by branch
+  (each base is the previous head), walked per status read.
 - Hunk notes and lockfile dependency changes belong to the semantic analysis
   feature. Test and import regions come from the retained Tree-sitter forest
   (`hunks::Regions`), moved hunks only from exact moves, and dependency changes

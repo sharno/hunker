@@ -77,6 +77,11 @@ It assumes the default port, 5173; edit the URL if you run Hunker elsewhere.
 
 - GitHub review threads on their diff lines; reply, comment, approve, or request
   changes from Hunker
+- Merge, squash, or rebase a PR, add it to the merge queue, or turn on
+  auto-merge, as `gh pr merge` does. Every merge is pinned to the head you
+  reviewed, so GitHub refuses it if the branch moved.
+- Stacked PRs: a PR whose base is another open PR's branch shows the whole
+  stack, down to the branch it lands on, with links to switch between them
 - Local clones: reviews read diffs from your checkout when one exists and fall
   back to GitHub when it doesn't
 - Repository pages with a file browser, `git grep` and fuzzy search, branches,

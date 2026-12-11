@@ -1,4 +1,4 @@
-module Hunker.Generated.ContractFixtures exposing (analysisSnapshot, pullCommits, repositoryCommits, repositoryPulls, reviewComments, reviewDocument, revisionBehind, settingsDocument, sourceControl, sourceControlNotChecked)
+module Hunker.Generated.ContractFixtures exposing (analysisSnapshot, pullCommits, pullStatus, pullStatusAutoMerge, pullStatusQueued, pullStatusWaiting, repositoryCommits, repositoryPulls, reviewComments, reviewDocument, revisionBehind, settingsDocument, sourceControl, sourceControlNotChecked)
 
 
 analysisSnapshot : String
@@ -9,6 +9,26 @@ analysisSnapshot =
 pullCommits : String
 pullCommits =
     "{\"commits\":[{\"sha\":\"4444444444444444444444444444444444444444\",\"message\":\"Type the boundary\",\"author\":\"agent\",\"avatarUrl\":null,\"authoredAt\":1786363200000,\"htmlUrl\":\"https://github.com/acme/hunker/commit/4444444444444444444444444444444444444444\"}]}"
+
+
+pullStatus : String
+pullStatus =
+    "{\"merge\":{\"_tag\":\"Open\",\"readiness\":\"Ready\",\"landing\":{\"_tag\":\"Merge\",\"methods\":[\"SQUASH\",\"REBASE\"]}},\"stack\":{\"trunk\":\"main\",\"pulls\":[{\"number\":41,\"title\":\"Decode the boundary\",\"stage\":\"Open\"},{\"number\":42,\"title\":\"Type the boundary\",\"stage\":\"Open\"},{\"number\":43,\"title\":\"Render the boundary\",\"stage\":\"Draft\"}]}}"
+
+
+pullStatusAutoMerge : String
+pullStatusAutoMerge =
+    "{\"merge\":{\"_tag\":\"AutoMergeEnabled\",\"method\":\"SQUASH\"},\"stack\":{\"trunk\":\"main\",\"pulls\":[{\"number\":41,\"title\":\"Decode the boundary\",\"stage\":\"Open\"},{\"number\":42,\"title\":\"Type the boundary\",\"stage\":\"Open\"},{\"number\":43,\"title\":\"Render the boundary\",\"stage\":\"Draft\"}]}}"
+
+
+pullStatusQueued : String
+pullStatusQueued =
+    "{\"merge\":{\"_tag\":\"Queued\",\"position\":2},\"stack\":{\"trunk\":\"main\",\"pulls\":[{\"number\":41,\"title\":\"Decode the boundary\",\"stage\":\"Open\"},{\"number\":42,\"title\":\"Type the boundary\",\"stage\":\"Open\"},{\"number\":43,\"title\":\"Render the boundary\",\"stage\":\"Draft\"}]}}"
+
+
+pullStatusWaiting : String
+pullStatusWaiting =
+    "{\"merge\":{\"_tag\":\"Open\",\"readiness\":\"Blocked\",\"landing\":{\"_tag\":\"EnqueueWhenReady\"}},\"stack\":{\"trunk\":\"main\",\"pulls\":[{\"number\":41,\"title\":\"Decode the boundary\",\"stage\":\"Open\"},{\"number\":42,\"title\":\"Type the boundary\",\"stage\":\"Open\"},{\"number\":43,\"title\":\"Render the boundary\",\"stage\":\"Draft\"}]}}"
 
 
 repositoryCommits : String

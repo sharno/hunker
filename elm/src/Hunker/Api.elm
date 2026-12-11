@@ -6,6 +6,7 @@ module Hunker.Api exposing
     , fetchAnalysis
     , fetchCommits
     , fetchFullFile
+    , fetchPullStatus
     , fetchRemote
     , fetchRepositoryCommits
     , fetchRepositoryFile
@@ -13,6 +14,7 @@ module Hunker.Api exposing
     , fetchRepositoryPulls
     , fetchReview
     , fetchReviewComments
+    , land
     , listRepositories
     , loadSettings
     , postInlineComment
@@ -27,6 +29,7 @@ module Hunker.Api exposing
 
 import Hunker.ApiError exposing (ApiError)
 import Hunker.Domain.Git as Git exposing (BranchName, Oid, RepositoryId)
+import Hunker.Domain.Landing as Landing exposing (MergeAction, PullStatus)
 import Hunker.Domain.Repository as Repository exposing (PullRequestState, RepositoryRoot, SearchMode)
 import Hunker.Domain.Review as Review exposing (CommentSide, ReviewAction, ReviewRevision)
 import Hunker.Domain.Settings as Settings exposing (AnalysisOptions, Feature(..), Whitespace(..))
@@ -276,3 +279,22 @@ submitReview pull body action =
         , ( "event", Encode.string (Review.reviewActionToString action) )
         ]
         (Decode.field "event" Review.reviewActionDecoder)
+
+
+fetchPullStatus : PullRequestRef -> (PullStatus -> msg) -> (ApiError -> msg) -> Effect msg
+fetchPullStatus pull =
+    get [ "pull", "status" ] [ pullParameter pull ] Landing.pullStatusDecoder
+
+
+{-| Merges, queues, or changes auto-merge on the pull request. GitHub refuses
+an action that lands a head other than `headOid`.
+-}
+land : PullRequestRef -> Oid -> MergeAction -> (PullStatus -> msg) -> (ApiError -> msg) -> Effect msg
+land pull headOid action =
+    send Post
+        [ "pull", "land" ]
+        [ ( "url", Encode.string (Route.pullRequestUrl pull) )
+        , ( "headOid", Encode.string (Git.oidToString headOid) )
+        , ( "action", Landing.encodeAction action )
+        ]
+        Landing.pullStatusDecoder

@@ -265,23 +265,33 @@ scrollIntoView id =
         -- only once a scroll brings them into view, which moves the target.
         -- Each `getElement` waits for the next frame, so align until the
         -- target stays put, a few frames at most.
-        settle attempts =
+        --
+        -- `placed` is where the previous frame left the page, clamped as the
+        -- browser clamps it. If the page is elsewhere now, a newer jump or the
+        -- reader's own scroll moved it, and that one wins: two quick `n`
+        -- presses would otherwise keep pulling the page back and forth.
+        settle attempts placed =
             Browser.Dom.getElement id
                 |> Task.andThen
                     (\element ->
                         let
                             target =
                                 max 0 (element.element.y - stickyOffset element)
+
+                            displaced =
+                                placed
+                                    |> Maybe.map (\y -> abs (element.viewport.y - y) >= 1)
+                                    |> Maybe.withDefault False
                         in
-                        if attempts == 0 || abs (target - element.viewport.y) < 1 then
+                        if attempts == 0 || displaced || abs (target - element.viewport.y) < 1 then
                             Task.succeed ()
 
                         else
                             Browser.Dom.setViewport element.viewport.x target
-                                |> Task.andThen (\_ -> settle (attempts - 1))
+                                |> Task.andThen (\_ -> settle (attempts - 1) (Just (min target (element.scene.height - element.viewport.height))))
                     )
     in
-    settle 6
+    settle 6 Nothing
 
 
 {-| Interprets an HTTP response for both the browser runtime and the

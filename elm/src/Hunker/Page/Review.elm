@@ -20,6 +20,7 @@ import Hunker.Api as Api
 import Hunker.ApiError as ApiError exposing (ApiError)
 import Hunker.Domain.FileRole as FileRole
 import Hunker.Domain.Git as Git
+import Hunker.Domain.Landing exposing (MergeAction, MergeMethod, PullStatus)
 import Hunker.Domain.Review exposing (AnalysisSnapshot, FileChange, FullFile, HeadFreshness(..), PullCommit, ReviewAction, ReviewComment, ReviewDocument, ReviewSource(..), Revision(..))
 import Hunker.Domain.Settings as Settings exposing (Change, Feature(..), ReviewScope(..), Settings, ViewMode(..), Visibility(..), Whitespace(..))
 import Hunker.Effect as Effect exposing (Effect)
@@ -30,10 +31,12 @@ import Hunker.Review.Analysis as Analysis
 import Hunker.Review.Collaboration as Collaboration
 import Hunker.Review.DiffView as DiffView exposing (SearchMode)
 import Hunker.Review.FileIndex as FileIndex
+import Hunker.Review.Landing as Landing
 import Hunker.Review.Session as Session
 import Hunker.Review.View.Collaboration as CollaborationView
 import Hunker.Review.View.DiffPanel as DiffPanelView
 import Hunker.Review.View.FileTree as FileTreeView
+import Hunker.Review.View.Landing as LandingView
 import Hunker.Review.View.Toolbar as ToolbarView
 import Hunker.Route as Route exposing (PullView(..), ReviewLocation, ReviewSubject(..))
 import Hunker.View.Icon as Icon
@@ -169,6 +172,14 @@ type ReadyMsg
     | SubmittedInlineComment String
     | InlineCommentLoaded Collaboration.InlineRequest ReviewComment
     | InlineCommentFailed Collaboration.InlineRequest ApiError
+    | LandingStatusLoaded Landing.StatusRequest PullStatus
+    | LandingStatusFailed Landing.StatusRequest ApiError
+    | ChoseMergeMethod MergeMethod
+    | ConfirmedLanding MergeAction
+    | CancelledLanding
+    | SubmittedLanding MergeAction
+    | LandingSucceeded Landing.Request PullStatus
+    | LandingFailed Landing.Request ApiError
 
 
 init : ReviewLocation -> ( Model, Effect Msg )
@@ -353,8 +364,11 @@ update settings msg model =
             let
                 ( checked, effect ) =
                     checkRevision ready
+
+                ( landing, landingEffect ) =
+                    checkLanding checked
             in
-            ( { model | review = ReviewReady checked }, effect, [] )
+            ( { model | review = ReviewReady landing }, Effect.batch [ effect, landingEffect ], [] )
 
         ( PollRevision _, ReviewLoading _ ) ->
             unchanged model
@@ -617,6 +631,42 @@ updateReady settings msg ready model =
                             )
                         )
                 )
+
+        LandingStatusLoaded request status ->
+            mapPull (Collaboration.mapLanding (Landing.statusLoaded request status))
+
+        LandingStatusFailed request error ->
+            mapPull (Collaboration.mapLanding (Landing.statusFailed request error))
+
+        ChoseMergeMethod method ->
+            mapPull (Collaboration.mapLanding (Landing.chooseMethod method))
+
+        ConfirmedLanding action ->
+            mapPull (Collaboration.mapLanding (Landing.confirm action))
+
+        CancelledLanding ->
+            mapPull (Collaboration.mapLanding Landing.cancel)
+
+        SubmittedLanding action ->
+            startPull
+                (Collaboration.startLanding (Landing.beginLanding action)
+                    >> Maybe.map
+                        (Tuple.mapSecond
+                            (\submission ->
+                                Api.land submission.pull
+                                    submission.headOid
+                                    submission.action
+                                    (ReadyMsg << LandingSucceeded submission.request)
+                                    (ReadyMsg << LandingFailed submission.request)
+                            )
+                        )
+                )
+
+        LandingSucceeded request status ->
+            mapPull (Collaboration.mapLanding (Landing.landed request status))
+
+        LandingFailed request error ->
+            mapPull (Collaboration.mapLanding (Landing.landingFailed request error))
 
         ReviewSubmitted request accepted ->
             mapPull (Collaboration.reviewLoaded request accepted)
@@ -972,8 +1022,11 @@ startReady settings document model =
         ( withComments, commentsEffect ) =
             beginComments settings analyzed
 
-        ( checked, revisionEffect ) =
+        ( revisionChecked, revisionEffect ) =
             checkRevision withComments
+
+        ( checked, landingEffect ) =
+            checkLanding revisionChecked
     in
     ( { model | location = canonical, review = ReviewReady checked }
     , Effect.batch
@@ -986,6 +1039,7 @@ startReady settings document model =
         , analysisEffect
         , commentsEffect
         , revisionEffect
+        , landingEffect
         , landOnSelection settings model.location
         ]
     )
@@ -1138,6 +1192,28 @@ checkRevision ready =
             ( ready, Effect.none )
 
 
+{-| Reads whether and how the pull request can land, and its stack. It runs
+with the revision poll, so a check that passes on GitHub shows up here.
+-}
+checkLanding : ReadyReview -> ( ReadyReview, Effect Msg )
+checkLanding ready =
+    case ready.kind of
+        PullReview collaboration ->
+            case Collaboration.startLanding Landing.beginStatus collaboration of
+                Just ( next, request ) ->
+                    ( { ready | kind = PullReview next }
+                    , Api.fetchPullStatus (Collaboration.pull next)
+                        (ReadyMsg << LandingStatusLoaded request)
+                        (ReadyMsg << LandingStatusFailed request)
+                    )
+
+                Nothing ->
+                    ( ready, Effect.none )
+
+        ChangeReview ->
+            ( ready, Effect.none )
+
+
 withoutChanges : ( Model, Effect Msg ) -> ( Model, Effect Msg, List Change )
 withoutChanges ( model, effect ) =
     ( model, effect, [] )
@@ -1251,6 +1327,12 @@ reviewHeader settings reviewLocation ready =
                 ]
             , h1 [] [ text ready.document.title ]
             , p [] (changeSummary reviewLocation ready.document)
+            , case ready.kind of
+                PullReview collaboration ->
+                    LandingView.stack (stackPath reviewLocation) (Collaboration.pull collaboration).number (Collaboration.landing collaboration)
+
+                ChangeReview ->
+                    text ""
             ]
         , div [ class "review-summary" ]
             [ metric (progress toRead) "reviewed" "is-progress"
@@ -1286,7 +1368,29 @@ reviewHeader settings reviewLocation ready =
 
             ChangeReview ->
                 text ""
+        , case ready.kind of
+            PullReview collaboration ->
+                LandingView.controls landingActions (Collaboration.landing collaboration)
+
+            ChangeReview ->
+                text ""
         ]
+
+
+landingActions : LandingView.Actions Msg
+landingActions =
+    { chooseMethod = ReadyMsg << ChoseMergeMethod
+    , confirm = ReadyMsg << ConfirmedLanding
+    , cancel = ReadyMsg CancelledLanding
+    , land = ReadyMsg << SubmittedLanding
+    }
+
+
+{-| A stacked pull request opens on its files, as the current one does.
+-}
+stackPath : ReviewLocation -> Int -> String
+stackPath reviewLocation number =
+    Route.toPath (Route.Review { repository = reviewLocation.repository, subject = PullRequest number (PullFiles Nothing) })
 
 
 {-| Describes the change the way GitHub does for its subject.
