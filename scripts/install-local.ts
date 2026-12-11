@@ -76,6 +76,9 @@ function targetDirectory(): string {
     ["metadata", "--format-version", "1", "--no-deps"],
     { cwd: root, encoding: "utf8" },
   );
+  if (result.status !== 0) {
+    fail("cargo metadata failed.");
+  }
   const metadata: unknown = JSON.parse(result.stdout);
   return isCargoMetadata(metadata)
     ? metadata.target_directory
