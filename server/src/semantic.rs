@@ -10,7 +10,7 @@ use regex::Regex;
 use serde::Serialize;
 
 use crate::{
-    language::{self, LanguageSpec},
+    language::{self, LanguageSpec, UnitKinds},
     source_presentation::{self, FilePresentation, FoldSeed, SourcePresentationResult},
     types::{FilePair, FileStatus, RelativePath, Side, SourceRange},
 };
@@ -152,66 +152,6 @@ impl PreparedReview {
 
 type SgNode<'a> = Node<'a, StrDoc<SupportLang>>;
 
-fn declaration(kind: &str) -> bool {
-    matches!(
-        kind,
-        "class_declaration"
-            | "class_definition"
-            | "decorated_definition"
-            | "enum_declaration"
-            | "function_declaration"
-            | "function_definition"
-            | "interface_declaration"
-            | "lexical_declaration"
-            | "type_alias_declaration"
-            | "variable_declaration"
-            | "const_item"
-            | "enum_item"
-            | "foreign_mod_item"
-            | "function_item"
-            | "function_signature_item"
-            | "impl_item"
-            | "macro_definition"
-            | "mod_item"
-            | "static_item"
-            | "struct_item"
-            | "trait_item"
-            | "type_item"
-            | "union_item"
-            | "assignment"
-            | "attribute"
-            | "block"
-    )
-}
-fn member(kind: &str) -> bool {
-    matches!(
-        kind,
-        "abstract_method_signature"
-            | "method_definition"
-            | "method_signature"
-            | "public_field_definition"
-            | "associated_type"
-            | "const_item"
-            | "function_item"
-            | "function_signature_item"
-            | "function_definition"
-            | "type_item"
-            | "attribute"
-            | "block"
-    )
-}
-fn container(kind: &str) -> bool {
-    matches!(
-        kind,
-        "class_declaration"
-            | "class_definition"
-            | "impl_item"
-            | "interface_declaration"
-            | "mod_item"
-            | "trait_item"
-            | "block"
-    )
-}
 fn identifier(kind: &str) -> bool {
     matches!(
         kind,
@@ -310,48 +250,82 @@ fn preview(node: SgNode<'_>) -> String {
         .collect()
 }
 
-fn source_range(node: &SgNode<'_>) -> SourceRange {
-    let start = node.start_pos();
-    let end = node.end_pos();
+/// The source span from the start of `first` to the end of `last`.
+fn source_range(first: &SgNode<'_>, last: &SgNode<'_>) -> SourceRange {
+    let start = first.start_pos();
+    let end = last.end_pos();
     SourceRange {
         start_line: start.line() + 1,
         end_line: end.line() + 1,
-        start_column: start.column(node) + 1,
-        end_column: end.column(node) + 1,
+        start_column: start.column(first) + 1,
+        end_column: end.column(last) + 1,
     }
 }
 
-fn collect_units(root: &SgNode<'_>) -> Vec<AstUnit> {
-    fn visit(node: &SgNode<'_>, inside_container: bool, units: &mut Vec<AstUnit>) {
+fn collect_units(root: &SgNode<'_>, kinds: &UnitKinds) -> Vec<AstUnit> {
+    /// `annotations` are the attribute or decorator siblings right before
+    /// `node`; a unit spans and fingerprints them with its own node, so
+    /// adding `#[derive(Clone)]` updates the struct instead of inserting an
+    /// anonymous attribute, and a file of `#[test]` functions does not
+    /// report one unpairable unit per identical attribute.
+    fn visit<'a>(
+        node: &SgNode<'a>,
+        annotations: &[SgNode<'a>],
+        inside_container: bool,
+        kinds: &UnitKinds,
+        units: &mut Vec<AstUnit>,
+    ) {
         let kind = node.kind().into_owned();
-        if declaration(&kind) || (inside_container && member(&kind)) {
-            let mut exact = Vec::new();
-            leaf_tokens(node, false, &mut exact);
-            let mut shape = Vec::new();
-            leaf_tokens(node, true, &mut shape);
+        if kinds.is_unit(&kind, inside_container) {
+            let tokens = |shape: bool| {
+                annotations
+                    .iter()
+                    .chain(std::iter::once(node))
+                    .fold(Vec::new(), |mut tokens, part| {
+                        leaf_tokens(part, shape, &mut tokens);
+                        tokens
+                    })
+                    .join("|")
+            };
             let label = node_label(node);
             units.push(AstUnit {
                 kind: kind.clone(),
                 label_fingerprint: format!("{kind}|{label}"),
                 label,
-                range: source_range(node),
-                exact_fingerprint: format!("{kind}|{}", exact.join("|")),
-                shape_fingerprint: format!("{kind}|{}", shape.join("|")),
+                range: source_range(annotations.first().unwrap_or(node), node),
+                exact_fingerprint: format!("{kind}|{}", tokens(false)),
+                shape_fingerprint: format!("{kind}|{}", tokens(true)),
                 preview: preview(node.clone()),
-                byte_len: node.text().len(),
+                byte_len: annotations
+                    .iter()
+                    .chain(std::iter::once(node))
+                    .map(|part| part.text().len())
+                    .sum(),
                 order: units.len(),
                 primary: !inside_container,
             });
-            if !container(&kind) {
+            if !kinds.is_container(&kind) {
                 return;
             }
         }
-        for child in node.children() {
-            visit(&child, inside_container || container(&kind), units);
-        }
+        let inside = inside_container || kinds.is_container(&kind);
+        // Comments may sit between an annotation and its item (`#[test]`
+        // then `/// docs`); any other node ends the pending annotations.
+        node.children().fold(Vec::new(), |mut pending, child| {
+            let child_kind = child.kind();
+            if kinds.is_annotation(&child_kind) {
+                pending.push(child);
+                pending
+            } else if child_kind.contains("comment") {
+                pending
+            } else {
+                visit(&child, &pending, inside, kinds, units);
+                Vec::new()
+            }
+        });
     }
     let mut units = Vec::new();
-    visit(root, false, &mut units);
+    visit(root, &[], false, kinds, &mut units);
     units
 }
 
@@ -374,7 +348,7 @@ fn parse_units(language: &'static LanguageSpec, source: &str) -> Parsed {
     Parsed {
         state,
         fingerprint: fingerprint.join("|"),
-        units: collect_units(&root),
+        units: collect_units(&root, &language.units),
         language,
         source,
         tree,
@@ -824,6 +798,112 @@ mod tests {
         assert_eq!(
             labels(analyze_file(&pair("src/lib.rs", old, new))),
             vec!["a", "b", "c", "d"]
+        );
+    }
+
+    fn change_labels(result: SemanticResult) -> Vec<String> {
+        match result {
+            SemanticResult::Parsed { changes, .. } => changes
+                .into_iter()
+                .map(|change| match change {
+                    SemanticChange::Inserted { kind, label, .. } => format!("+ {kind} {label}"),
+                    SemanticChange::Deleted { kind, label, .. } => format!("- {kind} {label}"),
+                    SemanticChange::Updated { kind, label, .. } => format!("~ {kind} {label}"),
+                    SemanticChange::Renamed {
+                        kind,
+                        old_label,
+                        new_label,
+                        ..
+                    } => format!("{kind} {old_label} → {new_label}"),
+                })
+                .collect(),
+            other => panic!("expected a parsed result, got {other:?}"),
+        }
+    }
+
+    fn unit_kinds(path: &str, source: &str) -> Vec<String> {
+        let language = LanguageSpec::for_path(path).unwrap();
+        parse_units(language, source)
+            .units
+            .into_iter()
+            .map(|unit| format!("{} {}", unit.kind, unit.label))
+            .collect()
+    }
+
+    #[test]
+    fn rust_attributes_belong_to_the_item_they_annotate() {
+        let old = "#[test]\nfn a() { 1 }\n\n#[test]\nfn b() { 2 }\n";
+        let new = "#[test]\nfn a() { 1 }\n\n#[test]\nfn b() { 20 }\n\n#[test]\nfn c() { 3 }\n";
+        assert_eq!(
+            change_labels(analyze_file(&pair("tests/it.rs", old, new))),
+            vec!["~ function_item b", "+ function_item c"]
+        );
+    }
+
+    #[test]
+    fn a_changed_attribute_updates_its_item() {
+        let result = analyze_file(&pair(
+            "src/lib.rs",
+            "struct Point { x: i32 }\n",
+            "#[derive(Clone)]\nstruct Point { x: i32 }\n",
+        ));
+        assert_eq!(change_labels(result), vec!["~ struct_item Point"]);
+    }
+
+    #[test]
+    fn rust_units_start_at_their_attributes() {
+        let language = LanguageSpec::for_path("src/lib.rs").unwrap();
+        let parsed = parse_units(
+            language,
+            "#[cfg(test)]\n/// Tests.\nmod tests {\n    #[test]\n    fn works() {}\n}\n",
+        );
+        let ranges = parsed
+            .units
+            .iter()
+            .map(|unit| (unit.label.as_str(), unit.range.start_line))
+            .collect::<Vec<_>>();
+        assert_eq!(ranges, vec![("tests", 1), ("works", 4)]);
+    }
+
+    #[test]
+    fn python_attribute_access_is_not_a_member() {
+        assert_eq!(
+            unit_kinds(
+                "app.py",
+                "class Service:\n    retries = 3\n\n    def run(self):\n        self.value = 1\n\n    @property\n    def ready(self):\n        return self.value\n"
+            ),
+            vec![
+                "class_definition Service",
+                "assignment retries",
+                "function_definition run",
+                "decorated_definition ready",
+            ]
+        );
+    }
+
+    #[test]
+    fn typescript_decorators_belong_to_their_member() {
+        let language = LanguageSpec::for_path("src/a.ts").unwrap();
+        let parsed = parse_units(language, "class Api {\n  @Get()\n  find() {}\n}\n");
+        let ranges = parsed
+            .units
+            .iter()
+            .map(|unit| (unit.kind.as_str(), unit.range.start_line))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            ranges,
+            vec![("class_declaration", 1), ("method_definition", 2)]
+        );
+    }
+
+    #[test]
+    fn opentofu_blocks_and_attributes_stay_units() {
+        assert_eq!(
+            unit_kinds(
+                "main.tf",
+                "resource \"aws_s3_bucket\" \"logs\" {\n  bucket = \"logs\"\n}\n"
+            ),
+            vec!["block resource aws_s3_bucket.logs", "attribute bucket"]
         );
     }
 
