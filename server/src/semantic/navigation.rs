@@ -1,0 +1,414 @@
+//! Navigation hints from the same revision forest as hunk folding. Name
+//! matches are candidates, not type resolution. They never hide a change.
+use super::{Parsed, PreparedFile, PreparedReview, TreeState, identifier};
+use crate::{
+    file_role::FileRole,
+    hunks,
+    types::{FileChange, RelativePath, Side},
+};
+use serde::Serialize;
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Debug, Default, Serialize)]
+pub struct Navigation {
+    pub symbols: Vec<Symbol>,
+    pub references: BTreeMap<String, Vec<Site>>,
+    pub groups: Vec<Group>,
+}
+#[derive(Debug, Serialize)]
+pub struct Symbol {
+    pub name: String,
+    pub label: String,
+    pub kind: Kind,
+    pub location: Location,
+}
+#[derive(Debug, Serialize, PartialEq, Eq)]
+pub enum Kind {
+    Function,
+    Type,
+    Value,
+}
+#[derive(Debug, Serialize, Clone, PartialEq, Eq)]
+pub struct Location {
+    pub path: RelativePath,
+    pub side: Side,
+    pub line: usize,
+}
+#[derive(Debug, Serialize)]
+pub struct Site {
+    pub kind: Usage,
+    pub location: Location,
+    pub preview: String,
+}
+#[derive(Debug, Serialize, PartialEq, Eq)]
+pub enum Usage {
+    Call,
+    Test,
+    Reference,
+    Definition,
+}
+#[derive(Debug, Serialize)]
+pub struct Group {
+    pub pattern: String,
+    pub matches: Vec<Site>,
+    pub exceptions: Vec<Site>,
+}
+
+struct Source<'a> {
+    path: &'a RelativePath,
+    role: FileRole,
+    before: &'a Parsed,
+    after: &'a Parsed,
+    hunks: Vec<hunks::PatchHunk>,
+}
+
+impl PreparedReview {
+    pub fn navigation(&self, changes: &[FileChange]) -> Navigation {
+        let patches = changes
+            .iter()
+            .map(|c| (&c.path, &c.patch))
+            .collect::<BTreeMap<_, _>>();
+        let files = self
+            .files
+            .iter()
+            .filter_map(|file| match file {
+                PreparedFile::Supported {
+                    path,
+                    role,
+                    before,
+                    after,
+                } if !matches!(
+                    role,
+                    FileRole::Generated | FileRole::Vendored | FileRole::Lockfile
+                ) && before.state == TreeState::Complete
+                    && after.state == TreeState::Complete =>
+                {
+                    Some(Source {
+                        path,
+                        role: *role,
+                        before,
+                        after,
+                        hunks: hunks::patch_hunks(patches.get(path)?),
+                    })
+                }
+                PreparedFile::Supported { .. } | PreparedFile::Unsupported { .. } => None,
+            })
+            .collect::<Vec<_>>();
+        let symbols = files.iter().flat_map(Source::symbols).collect::<Vec<_>>();
+        let names = symbols
+            .iter()
+            .map(|s| s.name.as_str())
+            .collect::<BTreeSet<_>>();
+        let mut references = BTreeMap::new();
+        let mut edits = BTreeMap::new();
+        for file in &files {
+            file.index(&names, &mut references, &mut edits);
+        }
+        Navigation {
+            symbols,
+            references,
+            groups: groups(edits),
+        }
+    }
+}
+
+// A family is one original callee. Keep divergent replacements visible.
+type Edits = BTreeMap<String, BTreeMap<String, Vec<Site>>>;
+fn groups(edits: Edits) -> Vec<Group> {
+    edits
+        .into_values()
+        .filter_map(|mut variants| {
+            let (pattern, size) = variants
+                .iter()
+                .map(|(key, sites)| (key.clone(), sites.len()))
+                .max_by_key(|(_, count)| *count)?;
+            if size < 2 || size * 2 <= variants.values().map(Vec::len).sum::<usize>() {
+                return None;
+            }
+            let matches = variants.remove(&pattern)?;
+            Some(Group {
+                pattern,
+                matches,
+                exceptions: variants.into_values().flatten().collect(),
+            })
+        })
+        .collect()
+}
+
+impl Source<'_> {
+    fn symbols(&self) -> Vec<Symbol> {
+        let changed = |side, parsed: &Parsed| {
+            let lines = self
+                .hunks
+                .iter()
+                .flat_map(|h| match side {
+                    Side::Old => &h.lines.removed,
+                    Side::New => &h.lines.added,
+                })
+                .copied()
+                .collect::<BTreeSet<_>>();
+            parsed
+                .units
+                .iter()
+                .filter_map(|unit| {
+                    let line = *lines
+                        .range(unit.range.start_line..=unit.range.end_line)
+                        .next()?;
+                    let kind = if unit.callable {
+                        Kind::Function
+                    } else if matches!(
+                        unit.kind.as_str(),
+                        "struct_item"
+                            | "trait_item"
+                            | "type_item"
+                            | "enum_item"
+                            | "union_item"
+                            | "class_definition"
+                            | "class_declaration"
+                            | "abstract_class_declaration"
+                            | "interface_declaration"
+                            | "type_alias_declaration"
+                            | "enum_declaration"
+                    ) {
+                        Kind::Type
+                    } else if matches!(unit.kind.as_str(), "impl_item" | "mod_item") {
+                        return None;
+                    } else {
+                        Kind::Value
+                    };
+                    Some(Symbol {
+                        name: unit.label.clone(),
+                        label: unit.qualified(),
+                        kind,
+                        location: Location {
+                            path: self.path.clone(),
+                            line,
+                            side,
+                        },
+                    })
+                })
+                .collect::<Vec<_>>()
+        };
+        let new = changed(Side::New, self.after);
+        let present = self
+            .after
+            .units
+            .iter()
+            .map(super::AstUnit::qualified)
+            .collect::<BTreeSet<_>>();
+        new.into_iter()
+            .chain(
+                changed(Side::Old, self.before)
+                    .into_iter()
+                    .filter(|s| !present.contains(&s.label)),
+            )
+            .collect()
+    }
+
+    fn index(
+        &self,
+        names: &BTreeSet<&str>,
+        references: &mut BTreeMap<String, Vec<Site>>,
+        edits: &mut Edits,
+    ) {
+        let lines = self.after.source.lines().collect::<Vec<_>>();
+        let old_lines = self.before.source.lines().collect::<Vec<_>>();
+        let site = |kind, line: usize| Site {
+            kind,
+            location: Location {
+                path: self.path.clone(),
+                side: Side::New,
+                line,
+            },
+            preview: lines
+                .get(line - 1)
+                .map_or_else(String::new, |text| text.trim().chars().take(160).collect()),
+        };
+        let mut seen = BTreeSet::new();
+        let mut cursor = self.after.tree.walk();
+        loop {
+            let node = cursor.node();
+            if identifier(node.kind()) {
+                let name = &self.after.source[node.byte_range()];
+                let line = node.start_position().row + 1;
+                if names.contains(name) && seen.insert((name, line)) {
+                    let is_definition = node.parent().is_some_and(|parent| {
+                        parent.child_by_field_name("name") == Some(node)
+                            && (self.after.language.units.is_unit(parent.kind(), true)
+                                || parent.kind() == "variable_declarator")
+                    });
+                    let test = self.role == FileRole::Test || self.after.regions.is_test(line);
+                    let kind = if is_definition {
+                        Usage::Definition
+                    } else if test {
+                        Usage::Test
+                    } else if self.after.source[node.end_byte()..]
+                        .trim_start()
+                        .starts_with('(')
+                    {
+                        Usage::Call
+                    } else {
+                        Usage::Reference
+                    };
+                    references
+                        .entry(name.to_owned())
+                        .or_default()
+                        .push(site(kind, line));
+                }
+            }
+            if cursor.goto_first_child() {
+                continue;
+            }
+            while !cursor.goto_next_sibling() {
+                if !cursor.goto_parent() {
+                    self.edits(&old_lines, &lines, edits, site);
+                    return;
+                }
+            }
+        }
+    }
+
+    fn edits(
+        &self,
+        old: &[&str],
+        new: &[&str],
+        edits: &mut Edits,
+        site: impl Fn(Usage, usize) -> Site,
+    ) {
+        for hunk in &self.hunks {
+            // Never zip unequal runs: that can invent relationships across insertions.
+            if hunk.lines.removed.len() != hunk.lines.added.len() {
+                continue;
+            }
+            for (&before, &after) in hunk.lines.removed.iter().zip(&hunk.lines.added) {
+                let (Some(left), Some(right)) = (old.get(before - 1), new.get(after - 1)) else {
+                    continue;
+                };
+                if let Some((family, pattern)) = call_change(left, right) {
+                    edits
+                        .entry(family)
+                        .or_default()
+                        .entry(pattern)
+                        .or_default()
+                        .push(site(Usage::Call, after));
+                }
+            }
+        }
+    }
+}
+
+/// Compare single-line calls. Unchanged arguments can differ across call
+/// sites. Insertions/removals are grouped by callee, arity and position.
+fn call_change(left: &str, right: &str) -> Option<(String, String)> {
+    fn call(text: &str) -> Option<(&str, Vec<&str>)> {
+        let (prefix, tail) = text.trim().split_once('(')?;
+        if prefix.contains(['"', '\'', '/', '#'])
+            || prefix.starts_with("--")
+            || prefix
+                .split_whitespace()
+                .any(|word| matches!(word, "fn" | "function" | "def" | "func" | "class"))
+        {
+            return None;
+        }
+        let name = prefix
+            .rsplit(|c: char| !c.is_alphanumeric() && c != '_')
+            .next()?;
+        if name.is_empty() || matches!(name, "if" | "for" | "while" | "switch" | "match") {
+            return None;
+        }
+        let (args, _) = tail.rsplit_once(')')?;
+        if args.contains(['(', ')', '[', ']', '{', '}', '"', '\'', '<', '>']) {
+            return None;
+        }
+        Some((
+            name,
+            args.split(',')
+                .map(str::trim)
+                .filter(|a| !a.is_empty())
+                .collect(),
+        ))
+    }
+    let (from, old) = call(left)?;
+    let (to, new) = call(right)?;
+    let pattern = if from == to {
+        let (short, long, verb) = match old.len().cmp(&new.len()) {
+            std::cmp::Ordering::Less => (&old, &new, "add"),
+            std::cmp::Ordering::Greater => (&new, &old, "remove"),
+            std::cmp::Ordering::Equal => return None,
+        };
+        let index = short.iter().zip(long).take_while(|(a, b)| a == b).count();
+        if short[index..] != long[index + long.len() - short.len()..] {
+            return None;
+        }
+        format!(
+            "{from} · {verb} {} at argument {}",
+            long.len() - short.len(),
+            index + 1
+        )
+    } else {
+        format!("{from} → {to}")
+    };
+    Some((from.into(), pattern))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::{FilePair, FileStatus};
+
+    #[test]
+    fn ignores_declarations_and_ambiguous_edits() {
+        assert!(call_change("fn load(x:i32) {}", "fn fetch(x:i32) {}").is_none());
+        assert!(call_change("// load(a)", "// fetch(a)").is_none());
+        assert!(call_change("load(a, b)", "load(b, a, c)").is_none());
+        assert_eq!(
+            call_change("load(a,b)", "load(a)").unwrap().1,
+            "load · remove 1 at argument 2"
+        );
+    }
+
+    #[test]
+    fn indexes_symbols_and_marks_outliers_without_hiding_any_sites() {
+        let path = RelativePath::parse("src/lib.rs").unwrap();
+        let old = "fn load(x:i32) {}\nfn call(){\n load(1);\n load(2);\n load(3);\n}\n#[test]\nfn checks(){fetch(1);}";
+        let new = old
+            .replace("fn load", "fn fetch")
+            .replace(" load(", " fetch(")
+            .replace("fetch(3)", "special(3)");
+        let prepared = PreparedReview::new(&[FilePair {
+            path: path.clone(),
+            role: FileRole::Source,
+            old_text: old.into(),
+            new_text: new.clone(),
+        }]);
+        let unified = similar::TextDiff::from_lines(old, &new)
+            .unified_diff()
+            .to_string();
+        let result = prepared.navigation(&[FileChange {
+            path,
+            status: FileStatus::Modified,
+            role: FileRole::Source,
+            patch: unified,
+            additions: 4,
+            deletions: 4,
+        }]);
+        assert!(
+            result
+                .symbols
+                .iter()
+                .any(|s| s.name == "fetch" && s.kind == Kind::Function)
+        );
+        assert!(
+            result.references["fetch"]
+                .iter()
+                .any(|s| s.kind == Usage::Test)
+        );
+        assert_eq!(result.groups.len(), 1);
+        assert_eq!(result.groups[0].matches.len(), 2);
+        assert_eq!(result.groups[0].exceptions[0].location.line, 5);
+        assert_eq!(
+            call_change("load(a)", "load(ctx, a)").unwrap().1,
+            "load · add 1 at argument 1"
+        );
+    }
+}

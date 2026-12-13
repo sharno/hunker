@@ -8,13 +8,18 @@ module Hunker.Review.Collaboration exposing
     , ReplyDraft(..)
     , ReplyRequest
     , ReplySubmission
+    , ResolutionRequest
     , ReviewDraft(..)
     , ReviewOutcome(..)
     , ReviewRequest
     , ReviewSubmission
     , Thread
+    , activity
+    , activityFailed
+    , activityLoaded
     , beginComments
     , beginReply
+    , beginResolution
     , beginReview
     , beginRevision
     , cancelInline
@@ -29,6 +34,7 @@ module Hunker.Review.Collaboration exposing
     , commitsLoaded
     , detachedThreads
     , fileState
+    , finishResolution
     , init
     , inline
     , inlineFailed
@@ -38,10 +44,13 @@ module Hunker.Review.Collaboration exposing
     , mapLanding
     , noFileState
     , openInline
+    , openThreads
     , pull
+    , refreshActivity
     , replyDraft
     , replyFailed
     , replyLoaded
+    , resolution
     , revealComment
     , reviewDraft
     , reviewFailed
@@ -55,6 +64,7 @@ module Hunker.Review.Collaboration exposing
     , submitInline
     , threadsAt
     , toggleThread
+    , unresolved
     )
 
 {-| GitHub collaboration for one pull-request review.
@@ -70,6 +80,7 @@ receives a stable value.
 
 import Dict exposing (Dict)
 import Hunker.ApiError exposing (ApiError)
+import Hunker.Domain.Activity exposing (Activity, Resolution(..))
 import Hunker.Domain.Review exposing (CommentAnchor(..), CommentSide(..), PullCommit, ReviewAction(..), ReviewComment, Revision)
 import Hunker.Remote exposing (Remote(..))
 import Hunker.Review.Landing as Landing
@@ -85,6 +96,7 @@ type Model
 type alias Details =
     { session : Session.Id
     , pull : PullRequestRef
+    , activity : Remote Session.Id ApiError Activity
     , commits : Remote Session.Id ApiError (List PullCommit)
     , revision : Remote Session.Id ApiError Revision
     , comments : Remote Session.Id ApiError ()
@@ -101,6 +113,7 @@ type FileState
 type alias FileDetails =
     { threads : FileThreads
     , collapsed : Set Int
+    , resolutions : Dict Int (Remote ResolutionRequest ApiError ())
     , replies : Dict Int ReplyDraft
     , inline : Inline
     }
@@ -190,6 +203,7 @@ init sessionId pullRequest =
     Model
         { session = sessionId
         , pull = pullRequest
+        , activity = Loading sessionId
         , commits = Loading sessionId
         , revision = NotAsked
         , comments = NotAsked
@@ -212,6 +226,7 @@ emptyFileState =
     FileState
         { threads = emptyThreads
         , collapsed = Set.empty
+        , resolutions = Dict.empty
         , replies = Dict.empty
         , inline = InlineClosed
         }
@@ -283,6 +298,31 @@ startLanding start (Model details) =
 
 
 -- COMMITS AND REVISION
+
+
+activity : Model -> Remote Session.Id ApiError Activity
+activity (Model details) =
+    details.activity
+
+
+refreshActivity : Model -> Maybe Model
+refreshActivity (Model details) =
+    case details.activity of
+        Loading _ ->
+            Nothing
+
+        _ ->
+            Just (Model { details | activity = Loading details.session })
+
+
+activityLoaded : Session.Id -> Activity -> Model -> Model
+activityLoaded requested value (Model details) =
+    Model { details | activity = settle requested (Success requested value) details.activity }
+
+
+activityFailed : Session.Id -> ApiError -> Model -> Model
+activityFailed requested error (Model details) =
+    Model { details | activity = settle requested (Failure requested error) details.activity }
 
 
 commits : Model -> Remote Session.Id ApiError (List PullCommit)
@@ -507,6 +547,98 @@ revealComment id ((Model details) as model) =
         |> List.filter (\thread -> thread.root.id == id || List.any (.id >> (==) id) thread.replies)
         |> List.head
         |> Maybe.map (\{ root } -> ( root, updateFile root.path (\file -> { file | collapsed = Set.remove root.id file.collapsed }) model ))
+
+
+unresolved : FileState -> List ReviewComment
+unresolved (FileState file) =
+    allThreads file.threads |> List.map .root |> List.filter (.resolved >> not)
+
+
+openThreads : Model -> List ReviewComment
+openThreads (Model details) =
+    details.files |> Dict.values |> List.concatMap unresolved
+
+
+type alias ResolutionRequest =
+    { session : Session.Id, path : String, rootId : Int, action : Resolution }
+
+
+resolution : Int -> FileState -> Remote ResolutionRequest ApiError ()
+resolution id (FileState file) =
+    Dict.get id file.resolutions |> Maybe.withDefault NotAsked
+
+
+beginResolution : String -> Int -> Model -> Maybe ( Model, ResolutionRequest )
+beginResolution path id model =
+    let
+        ((FileState file) as current) =
+            fileState path model
+
+        start { root } =
+            let
+                request =
+                    ResolutionRequest (session model)
+                        path
+                        id
+                        (if root.resolved then
+                            Reopen
+
+                         else
+                            Resolve
+                        )
+            in
+            ( updateFile path (\f -> { f | resolutions = Dict.insert id (Loading request) f.resolutions }) model, request )
+    in
+    case resolution id current of
+        Loading _ ->
+            Nothing
+
+        _ ->
+            allThreads file.threads |> List.filter (.root >> .id >> (==) id) |> List.head |> Maybe.map start
+
+
+finishResolution : ResolutionRequest -> Result ApiError Bool -> Model -> Model
+finishResolution request result model =
+    let
+        id =
+            request.rootId
+
+        change thread =
+            let
+                root =
+                    thread.root
+            in
+            if root.id == id then
+                { thread | root = { root | resolved = Result.withDefault root.resolved result } }
+
+            else
+                thread
+
+        finish file =
+            case result of
+                Err error ->
+                    { file | resolutions = Dict.insert id (Failure request error) file.resolutions }
+
+                Ok resolved ->
+                    { file
+                        | resolutions = Dict.remove id file.resolutions
+                        , threads = allThreads file.threads |> List.map change |> List.foldr placeThread emptyThreads
+                        , collapsed =
+                            (if resolved then
+                                Set.insert
+
+                             else
+                                Set.remove
+                            )
+                                id
+                                file.collapsed
+                    }
+    in
+    if session model == request.session && resolution id (fileState request.path model) == Loading request then
+        updateFile request.path finish model
+
+    else
+        model
 
 
 toggleThread : String -> Int -> Model -> Model

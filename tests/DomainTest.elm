@@ -3,6 +3,7 @@ module DomainTest exposing (suite)
 import Dict
 import Expect
 import Hunker.Diff as Diff exposing (DiffLine(..), Kind(..))
+import Hunker.Domain.Activity as Activity
 import Hunker.Domain.FileRole as FileRole
 import Hunker.Domain.Git as Git
 import Hunker.Domain.Landing as Landing exposing (Landing(..), MergeMethod(..), MergeState(..), Readiness(..))
@@ -63,6 +64,8 @@ suite =
                         cases =
                             [ ( "pull/7#discussion_r4902107544", "pull/7/files#discussion_r4902107544" )
                             , ( "pull/7/changes#r4902107544", "pull/7/files#discussion_r4902107544" )
+                            , ( "pull/7#issuecomment-5000001234", "pull/7/conversation#issuecomment-5000001234" )
+                            , ( "pull/7#pullrequestreview-321", "pull/7/conversation#pullrequestreview-321" )
                             , ( "pull/7#issue-928", "pull/7/description" )
                             , ( "pull/7/changes#" ++ hash, "pull/7/files#" ++ hash )
                             , ( "pull/7/commits/abc#" ++ hash ++ "L5", "pull/7/commits/abc#" ++ hash ++ "L5" )
@@ -404,12 +407,27 @@ suite =
                                 , \_ -> Expect.equal [ "Keep history typed" ] (List.map .subject commits.commits)
                                 ]
                                 ()
+            , test "decodes GitHub progress, timeline, checks and mutation responses" <|
+                \() ->
+                    Expect.all
+                        [ \_ ->
+                            expectDecodes Activity.decoder ContractFixtures.activity <|
+                                \activity ->
+                                    Expect.equal ( [ Activity.Viewed, Activity.Dismissed, Activity.Unviewed ], 4, 1 )
+                                        ( List.map Tuple.second activity.files, List.length activity.events, List.length activity.checks )
+                        , \_ -> expectDecodes Activity.viewedDecoder ContractFixtures.viewResult (Expect.equal True)
+                        , \_ -> expectDecodes Activity.resolvedDecoder ContractFixtures.threadStatus (Expect.equal True)
+                        ]
+                        ()
             , test "decodes an analysis snapshot" <|
                 \() ->
                     expectDecodes Review.analysisSnapshotDecoder ContractFixtures.analysisSnapshot <|
                         \snapshot ->
                             Expect.all
-                                [ \_ -> Expect.equal [ "moved", "run" ] (List.map .label snapshot.moves)
+                                [ \_ -> Expect.equal [ "run" ] (List.map .name snapshot.navigation.symbols)
+                                , \_ -> Expect.equal (Just 4) (Dict.get "run" snapshot.navigation.references |> Maybe.map List.length)
+                                , \_ -> Expect.equal [ 1 ] (List.map (.exceptions >> List.length) snapshot.navigation.groups)
+                                , \_ -> Expect.equal [ "moved", "run" ] (List.map .label snapshot.moves)
                                 , \_ ->
                                     case Dict.get "src/main.rs" snapshot.files |> Maybe.map .wordDiff of
                                         Just (Review.FeatureComplete changes) ->

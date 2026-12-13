@@ -15,7 +15,7 @@ use crate::{
     hunks::{HunkKind, HunkNote},
     lockfile::{self, DependencyChange},
     revision::{Backing, FilePairs, RevisionKey, RevisionSnapshot},
-    semantic::{MovedBlock, PreparedReview, SemanticResult},
+    semantic::{MovedBlock, PreparedReview, SemanticResult, navigation::Navigation},
     source_presentation::FilePresentation,
     types::{FileChange, RelativePath},
 };
@@ -145,9 +145,10 @@ impl<T: Clone> AnalysisFeature<T> {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AnalysisSnapshot {
+    pub navigation: Navigation,
     pub files: Vec<FileAnalysis>,
     pub moves: Vec<MovedBlock>,
 }
@@ -162,6 +163,7 @@ pub fn cache() -> AnalysisCache {
 /// for.
 #[derive(Default)]
 struct SyntaxResults {
+    navigation: Navigation,
     semantic: HashMap<RelativePath, SemanticResult>,
     presentations: HashMap<RelativePath, FilePresentation>,
     moves: Vec<MovedBlock>,
@@ -243,6 +245,7 @@ pub async fn build(
                 }
             })
             .collect(),
+        navigation: syntax.navigation,
         moves: syntax.moves,
     })
 }
@@ -281,6 +284,10 @@ fn syntax_results(
         Toggle::Disabled => HashMap::new(),
     };
     SyntaxResults {
+        navigation: match options.semantic {
+            Toggle::Enabled => prepared.navigation(changes),
+            Toggle::Disabled => Navigation::default(),
+        },
         semantic,
         moves,
         hunks,

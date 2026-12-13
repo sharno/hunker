@@ -77,12 +77,71 @@ row config pull =
                 , text " · Updated "
                 , Time.view pull.updatedAt
                 ]
+            , span [ class "inbox-activity" ] [ text (activitySummary pull.history) ]
             ]
         , span [ class "requests-size" ]
             [ span [] [ text ("+" ++ String.fromInt pull.additions) ]
             , span [] [ text ("−" ++ String.fromInt pull.deletions) ]
             ]
         ]
+
+
+activitySummary : Requests.Summary -> String
+activitySummary history =
+    let
+        count number partial =
+            String.fromInt number
+                ++ (if partial then
+                        "+"
+
+                    else
+                        ""
+                   )
+
+        round =
+            case history.round of
+                Requests.First ->
+                    ""
+
+                Requests.Changed ->
+                    "Re-review · New changes"
+
+                Requests.Reviewed ->
+                    "Reviewed latest"
+
+                Requests.Commits n ->
+                    "Re-review · "
+                        ++ String.fromInt n
+                        ++ (if n == 1 then
+                                " new commit"
+
+                            else
+                                " new commits"
+                           )
+
+        ci =
+            case history.ci of
+                Nothing ->
+                    ""
+
+                Just Requests.Passed ->
+                    "CI passed"
+
+                Just Requests.Failed ->
+                    "CI failed"
+
+                Just Requests.Errored ->
+                    "CI error"
+
+                Just Requests.Pending ->
+                    "CI running"
+
+                Just Requests.Expected ->
+                    "CI expected"
+    in
+    [ round, ci, count history.unresolved history.moreThreads ++ " unresolved", count history.viewed history.moreFiles ++ "/" ++ String.fromInt history.total ++ " viewed" ]
+        |> List.filter (String.isEmpty >> not)
+        |> String.join " · "
 
 
 pullLink : Pull -> Html msg

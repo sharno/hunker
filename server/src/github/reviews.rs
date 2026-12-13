@@ -13,7 +13,7 @@ use super::{GitHub, PullTarget};
 const COMMENT_PAGE_SIZE: usize = 100;
 const MAX_COMMENT_PAGES: usize = 30;
 
-const REVIEW_THREADS_QUERY: &str = "query HunkerReviewThreads($owner: String!, $repo: String!, $number: Int!, $cursor: String) { repository(owner: $owner, name: $repo) { pullRequest(number: $number) { reviewThreads(first: 100, after: $cursor) { nodes { isResolved comments(first: 1) { nodes { fullDatabaseId } } } pageInfo { hasNextPage endCursor } } } } }";
+const REVIEW_THREADS_QUERY: &str = "query HunkerReviewThreads($owner: String!, $repo: String!, $number: Int!, $cursor: String) { repository(owner: $owner, name: $repo) { pullRequest(number: $number) { reviewThreads(first: 100, after: $cursor) { nodes { id isResolved viewerCanResolve viewerCanUnresolve comments(first: 1) { nodes { fullDatabaseId } } } pageInfo { hasNextPage endCursor } } } } }";
 
 impl GitHub {
     pub async fn review_comments(&self, target: &PullTarget) -> AppResult<Vec<ReviewComment>> {
@@ -36,7 +36,7 @@ impl GitHub {
             .collect())
     }
 
-    async fn resolutions(&self, target: &PullTarget) -> AppResult<HashMap<CommentId, bool>> {
+    async fn resolutions(&self, target: &PullTarget) -> AppResult<HashMap<CommentId, Thread>> {
         let pages = stream::unfold(Some(None::<String>), |cursor| async move {
             let cursor = cursor?;
             let page = self.thread_page(target, cursor.as_deref()).await;
@@ -64,7 +64,7 @@ impl GitHub {
                     .full_database_id
                     .as_ref()?
                     .id()?;
-                Some((root, thread.is_resolved))
+                Some((root, thread))
             })
             .collect())
     }
@@ -95,6 +95,54 @@ impl GitHub {
             .repository
             .and_then(|repository| repository.pull_request)
             .map(|pull| pull.review_threads))
+    }
+
+    pub async fn set_resolution(
+        &self,
+        target: &PullTarget,
+        root: CommentId,
+        action: Resolution,
+    ) -> AppResult<ThreadStatus> {
+        #[derive(Serialize)]
+        struct Variables<'a> {
+            id: &'a str,
+        }
+        #[derive(Deserialize)]
+        struct ResultData {
+            change: Changed,
+        }
+        #[derive(Deserialize)]
+        struct Changed {
+            thread: ThreadStatus,
+        }
+        // REST comment IDs are stable across refreshes. Resolve the GraphQL
+        // node on this PR, so a stale or foreign id cannot change a thread.
+        let threads = self.resolutions(target).await?;
+        let thread = threads
+            .get(&root)
+            .ok_or_else(|| AppError::conflict("This thread is no longer on the pull request."))?;
+        if thread.is_resolved == (action == Resolution::Resolve) {
+            return Ok(ThreadStatus {
+                resolved: thread.is_resolved,
+            });
+        }
+        let (allowed, mutation) = match action {
+            Resolution::Resolve => (
+                thread.viewer_can_resolve,
+                "mutation Resolve($id: ID!){ change: resolveReviewThread(input:{threadId:$id}){ thread{ resolved:isResolved } } }",
+            ),
+            Resolution::Reopen => (
+                thread.viewer_can_unresolve,
+                "mutation Reopen($id: ID!){ change: unresolveReviewThread(input:{threadId:$id}){ thread{ resolved:isResolved } } }",
+            ),
+        };
+        if !allowed {
+            return Err(AppError::conflict(
+                "You cannot change this conversation on GitHub.",
+            ));
+        }
+        let result: ResultData = self.graphql(mutation, Variables { id: &thread.id }).await?;
+        Ok(result.change.thread)
     }
 
     pub async fn reply(
@@ -137,11 +185,35 @@ impl GitHub {
         Ok(ReviewComment::new(value, &HashMap::new()))
     }
 
+    pub(super) async fn require_head(&self, target: &PullTarget, expected: &Oid) -> AppResult<()> {
+        #[derive(Deserialize)]
+        struct PullHead {
+            head: Head,
+        }
+        #[derive(Deserialize)]
+        struct Head {
+            sha: Oid,
+        }
+        let current: PullHead = self
+            .json(&super::GitHubTarget::from(target.clone()).api_url())
+            .await?;
+        if &current.head.sha != expected {
+            return Err(AppError::conflict(
+                "This pull request has new commits. Refresh and review the new changes first.",
+            ));
+        }
+        Ok(())
+    }
+
+    // The head may advance between the check and the POST. Always send the
+    // exact reviewed commit as well, so GitHub cannot apply it to a later one.
     pub async fn submit_review(
         &self,
         target: &PullTarget,
+        head: &Oid,
         submission: &ReviewSubmission,
     ) -> AppResult<()> {
+        self.require_head(target, head).await?;
         self.post(
             &format!(
                 "https://api.github.com/repos/{}/pulls/{}/reviews",
@@ -149,6 +221,7 @@ impl GitHub {
             ),
             "application/vnd.github+json",
             &SubmitReviewPayload {
+                commit_id: head,
                 body: submission.body().map(NonEmptyText::as_str),
                 event: submission.action(),
             },
@@ -161,6 +234,17 @@ impl GitHub {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct CommentId(u64);
+
+#[derive(Serialize, Deserialize)]
+pub struct ThreadStatus {
+    pub resolved: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
+pub enum Resolution {
+    Resolve,
+    Reopen,
+}
 
 #[derive(Serialize)]
 struct ReplyPayload<'a> {
@@ -178,6 +262,7 @@ struct InlineCommentPayload<'a> {
 
 #[derive(Serialize)]
 struct SubmitReviewPayload<'a> {
+    commit_id: &'a Oid,
     #[serde(skip_serializing_if = "Option::is_none")]
     body: Option<&'a str>,
     event: ReviewAction,
@@ -314,7 +399,7 @@ impl CommentAnchor {
 }
 
 impl ReviewComment {
-    fn new(value: ReviewCommentResponse, resolutions: &HashMap<CommentId, bool>) -> Self {
+    fn new(value: ReviewCommentResponse, resolutions: &HashMap<CommentId, Thread>) -> Self {
         let root_id = value.in_reply_to_id.unwrap_or(value.id);
         let (author, avatar_url) = match value.user {
             Some(user) => (user.login, user.avatar_url),
@@ -335,7 +420,9 @@ impl ReviewComment {
                 value.original_line,
                 value.original_side,
             ),
-            resolved: resolutions.get(&root_id).copied().unwrap_or(false),
+            resolved: resolutions
+                .get(&root_id)
+                .is_some_and(|thread| thread.is_resolved),
         }
     }
 }
@@ -392,6 +479,9 @@ struct Threads {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Thread {
+    id: String,
+    viewer_can_resolve: bool,
+    viewer_can_unresolve: bool,
     is_resolved: bool,
     comments: ThreadComments,
 }
@@ -433,6 +523,26 @@ struct PageInfo {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_review_action_is_pinned() {
+        let head = Oid::parse("a".repeat(40)).unwrap();
+        for event in [
+            ReviewAction::Approve,
+            ReviewAction::Comment,
+            ReviewAction::RequestChanges,
+        ] {
+            let payload = SubmitReviewPayload {
+                commit_id: &head,
+                body: None,
+                event,
+            };
+            assert_eq!(
+                serde_json::to_value(payload).unwrap()["commit_id"],
+                head.as_str()
+            );
+        }
+    }
 
     #[test]
     fn review_actions_decode_once_as_a_closed_type() {

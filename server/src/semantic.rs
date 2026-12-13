@@ -1,3 +1,4 @@
+pub mod navigation;
 use std::{
     collections::{BTreeMap, HashMap, HashSet, VecDeque},
     sync::OnceLock,

@@ -3,6 +3,7 @@ module Hunker.Api exposing
     , InlineComment
     , checkRevision
     , cloneRepository
+    , fetchActivity
     , fetchAnalysis
     , fetchCommits
     , fetchFullFile
@@ -23,12 +24,15 @@ module Hunker.Api exposing
     , pullRepository
     , saveSettings
     , searchRepository
+    , setResolution
+    , setViewed
     , sourceControl
     , submitReview
     , switchBranch
     )
 
 import Hunker.ApiError exposing (ApiError)
+import Hunker.Domain.Activity as Activity exposing (Resolution(..))
 import Hunker.Domain.Git as Git exposing (BranchName, Oid, RepositoryId)
 import Hunker.Domain.Landing as Landing exposing (MergeAction, PullStatus)
 import Hunker.Domain.Repository as Repository exposing (PullRequestState, RepositoryRoot, SearchMode)
@@ -281,11 +285,57 @@ postReply pull commentId body =
         (Decode.field "comment" Review.commentDecoder)
 
 
-submitReview : PullRequestRef -> String -> ReviewAction -> (ReviewAction -> msg) -> (ApiError -> msg) -> Effect msg
-submitReview pull body action =
+fetchActivity : PullRequestRef -> Oid -> (Activity.Activity -> msg) -> (ApiError -> msg) -> Effect msg
+fetchActivity pull head =
+    get [ "activity" ] [ string "url" (Route.pullRequestUrl pull), string "headOid" (Git.oidToString head) ] Activity.decoder
+
+
+setViewed : PullRequestRef -> Oid -> String -> Bool -> (Bool -> msg) -> (ApiError -> msg) -> Effect msg
+setViewed pull head path viewed =
+    send Post
+        [ "reviews", "viewed" ]
+        [ ( "url", Encode.string (Route.pullRequestUrl pull) )
+        , ( "headOid", Encode.string (Git.oidToString head) )
+        , ( "path", Encode.string path )
+        , ( "action"
+          , Encode.string
+                (if viewed then
+                    "View"
+
+                 else
+                    "Unview"
+                )
+          )
+        ]
+        Activity.viewedDecoder
+
+
+setResolution : PullRequestRef -> Int -> Resolution -> (Bool -> msg) -> (ApiError -> msg) -> Effect msg
+setResolution pull root action =
+    send Post
+        [ "reviews", "resolution" ]
+        [ ( "url", Encode.string (Route.pullRequestUrl pull) )
+        , ( "rootId", Encode.int root )
+        , ( "action"
+          , Encode.string
+                (case action of
+                    Resolve ->
+                        "Resolve"
+
+                    Reopen ->
+                        "Reopen"
+                )
+          )
+        ]
+        Activity.resolvedDecoder
+
+
+submitReview : PullRequestRef -> Oid -> String -> ReviewAction -> (ReviewAction -> msg) -> (ApiError -> msg) -> Effect msg
+submitReview pull head body action =
     send Post
         [ "reviews", "submit" ]
         [ ( "url", Encode.string (Route.pullRequestUrl pull) )
+        , ( "commitId", Encode.string (Git.oidToString head) )
         , ( "body", Encode.string body )
         , ( "event", Encode.string (Review.reviewActionToString action) )
         ]

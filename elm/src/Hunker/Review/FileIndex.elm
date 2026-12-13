@@ -12,12 +12,14 @@ module Hunker.Review.FileIndex exposing
     , hunkMoves
     , hunkNote
     , moveAt
+    , navigation
     , prepared
     , withAnalysis
     )
 
 import Dict exposing (Dict)
 import Hunker.Diff as Diff
+import Hunker.Domain.Navigation as Navigation
 import Hunker.Domain.Review exposing (AnalysisFeature(..), AnalysisFile, AnalysisSnapshot, FileChange, FunctionTarget, HunkNote, MovedBlock)
 import Hunker.PreparedDiff as PreparedDiff exposing (PreparedFile)
 import Hunker.Review.MoveIndex as MoveIndex exposing (FileMoves)
@@ -32,7 +34,8 @@ on every change, so rendered order and lookup cannot drift apart.
 -}
 type FileIndex
     = FileIndex
-        { ordered : List File
+        { navigation : Navigation.Index
+        , ordered : List File
         , byPath : Dict String File
         }
 
@@ -49,7 +52,7 @@ type File
 
 fromChanges : List FileChange -> FileIndex
 fromChanges orderedChanges =
-    fromFiles
+    fromFiles Navigation.empty
         (List.map
             (\fileChange ->
                 File
@@ -64,17 +67,23 @@ fromChanges orderedChanges =
         )
 
 
-fromFiles : List File -> FileIndex
-fromFiles ordered =
+fromFiles : Navigation.Index -> List File -> FileIndex
+fromFiles nav ordered =
     FileIndex
-        { ordered = ordered
+        { navigation = nav
+        , ordered = ordered
         , byPath = Dict.fromList (List.map (\file -> ( (change file).path, file )) ordered)
         }
 
 
-mapFiles : (File -> File) -> FileIndex -> FileIndex
-mapFiles transform (FileIndex index) =
-    fromFiles (List.map transform index.ordered)
+navigation : FileIndex -> Navigation.Index
+navigation (FileIndex index) =
+    index.navigation
+
+
+mapFiles : Navigation.Index -> (File -> File) -> FileIndex -> FileIndex
+mapFiles nav transform (FileIndex index) =
+    fromFiles nav (List.map transform index.ordered)
 
 
 files : FileIndex -> List File
@@ -186,7 +195,7 @@ functions (File file) =
 
 clearAnalysis : FileIndex -> FileIndex
 clearAnalysis =
-    mapFiles
+    mapFiles Navigation.empty
         (\(File file) ->
             File
                 { file
@@ -205,7 +214,7 @@ withAnalysis snapshot =
         moves =
             MoveIndex.fromList snapshot.moves
     in
-    mapFiles
+    mapFiles snapshot.navigation
         (\(File file) ->
             let
                 path =

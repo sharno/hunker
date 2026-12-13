@@ -4,8 +4,10 @@ module Hunker.Review.DiffView exposing
     , FullFileRequest
     , Model
     , SearchMode(..)
+    , beginViewed
     , changeFilter
     , closeOptions
+    , dismissed
     , fileFailed
     , fileFullFile
     , fileIsReviewed
@@ -15,15 +17,21 @@ module Hunker.Review.DiffView exposing
     , fileVisibility
     , filter
     , filterText
+    , finishViewed
     , hunkVisibility
     , init
     , isFolderCollapsed
     , matches
+    , matchesLine
     , optionsOpen
+    , refreshProgress
     , requestPath
+    , restoreProgress
     , revealFile
     , revealHunk
     , revealSource
+    , saveErrors
+    , saving
     , searchMode
     , selectSearchMode
     , setFileVisibility
@@ -37,6 +45,7 @@ module Hunker.Review.DiffView exposing
 
 import Dict exposing (Dict)
 import Hunker.ApiError exposing (ApiError)
+import Hunker.Domain.Activity exposing (Viewed(..))
 import Hunker.Domain.Review exposing (FullFile)
 import Hunker.Domain.Settings exposing (Visibility(..))
 import Hunker.PreparedDiff exposing (PreparedFile)
@@ -82,7 +91,7 @@ type FileState
         { fullFile : Remote FullFileRequest ApiError FullFile
         , override : Override
         , hunks : Dict String Visibility
-        , reviewed : Bool
+        , progress : Progress
         , collapsedSourceFolds : Set String
         }
 
@@ -124,7 +133,7 @@ emptyFileState =
         { fullFile = NotAsked
         , override = Automatic
         , hunks = Dict.empty
-        , reviewed = False
+        , progress = Reading Unviewed
         , collapsedSourceFolds = Set.empty
         }
 
@@ -173,6 +182,22 @@ compile mode text =
                 Regex.fromString text
                     |> Maybe.map PatternFilter
                     |> Maybe.withDefault InvalidPattern
+
+
+matchesLine : Filter -> String -> Bool
+matchesLine compiled line =
+    case compiled of
+        NoFilter ->
+            False
+
+        InvalidPattern ->
+            False
+
+        TextFilter query ->
+            String.contains query (String.toLower line)
+
+        PatternFilter expression ->
+            Regex.contains expression line
 
 
 matches : Filter -> PreparedFile -> Bool
@@ -345,30 +370,198 @@ hunkVisibility default hunkId (FileState state) =
     Dict.get hunkId state.hunks |> Maybe.withDefault default
 
 
-{-| Marking a file reviewed also collapses it; unmarking opens it again.
--}
-toggleReviewed : String -> Model -> Model
-toggleReviewed path =
-    updateFile path
-        (\(FileState state) ->
-            FileState
-                { state
-                    | reviewed = not state.reviewed
-                    , override =
-                        Forced
-                            (if state.reviewed then
-                                Expanded
+type Progress
+    = Reading Viewed
+    | Saved Viewed
+    | Saving Viewed
+    | SaveFailed Viewed ApiError
 
-                             else
-                                Collapsed
-                            )
-                }
-        )
+
+{-| Only a read started after a successful write can replace that write.
+Keep showing the last known value until the new snapshot arrives.
+-}
+refreshProgress : Model -> Model
+refreshProgress (Model details) =
+    let
+        prepare _ ((FileState file) as original) =
+            case file.progress of
+                Saved viewed ->
+                    FileState { file | progress = Reading viewed }
+
+                Reading _ ->
+                    original
+
+                Saving _ ->
+                    original
+
+                SaveFailed _ _ ->
+                    original
+    in
+    Model { details | files = Dict.map prepare details.files }
+
+
+restoreProgress : List ( String, Viewed ) -> Model -> Model
+restoreProgress files model =
+    let
+        restore ( path, viewed ) current =
+            let
+                (FileState file) =
+                    fileState path current
+            in
+            case ( file.progress, viewed ) of
+                ( Reading Unviewed, Unviewed ) ->
+                    current
+
+                ( Reading _, _ ) ->
+                    updateFile path (\_ -> FileState { file | progress = Saved viewed }) current
+
+                _ ->
+                    current
+    in
+    List.foldl restore model files
+
+
+saving : FileState -> Bool
+saving (FileState file) =
+    case file.progress of
+        Saving _ ->
+            True
+
+        _ ->
+            False
+
+
+dismissed : FileState -> Bool
+dismissed (FileState file) =
+    case file.progress of
+        Reading Dismissed ->
+            True
+
+        Saved Dismissed ->
+            True
+
+        SaveFailed Dismissed _ ->
+            True
+
+        _ ->
+            False
+
+
+saveErrors : Model -> List ( String, ApiError )
+saveErrors (Model details) =
+    Dict.toList details.files
+        |> List.filterMap
+            (\( path, FileState file ) ->
+                case file.progress of
+                    SaveFailed _ error ->
+                        Just ( path, error )
+
+                    _ ->
+                        Nothing
+            )
+
+
+beginViewed : String -> Model -> Maybe ( Model, Bool )
+beginViewed path model =
+    let
+        (FileState file) =
+            fileState path model
+
+        start previous =
+            let
+                viewed =
+                    previous /= Viewed
+
+                next =
+                    FileState
+                        { file
+                            | progress = Saving previous
+                            , override =
+                                Forced
+                                    (if viewed then
+                                        Collapsed
+
+                                     else
+                                        Expanded
+                                    )
+                        }
+            in
+            Just ( updateFile path (always next) model, viewed )
+    in
+    case file.progress of
+        Reading previous ->
+            start previous
+
+        Saved previous ->
+            start previous
+
+        Saving _ ->
+            Nothing
+
+        SaveFailed previous _ ->
+            start previous
+
+
+finishViewed : Session.Id -> String -> Result ApiError Bool -> Model -> Model
+finishViewed requested path result ((Model details) as model) =
+    let
+        (FileState file) =
+            fileState path model
+
+        finish updated =
+            updateFile path (always (FileState updated)) model
+    in
+    case file.progress of
+        Saving previous ->
+            if requested /= details.session then
+                model
+
+            else
+                case result of
+                    Ok viewed ->
+                        finish
+                            { file
+                                | progress =
+                                    Saved
+                                        (if viewed then
+                                            Viewed
+
+                                         else
+                                            Unviewed
+                                        )
+                            }
+
+                    Err error ->
+                        finish { file | progress = SaveFailed previous error, override = Forced Expanded }
+
+        _ ->
+            model
+
+
+toggleReviewed : String -> Model -> Model
+toggleReviewed path ((Model details) as model) =
+    case beginViewed path model of
+        Just ( next, viewed ) ->
+            finishViewed details.session path (Ok viewed) next
+
+        Nothing ->
+            model
 
 
 fileIsReviewed : FileState -> Bool
-fileIsReviewed (FileState state) =
-    state.reviewed
+fileIsReviewed (FileState file) =
+    case file.progress of
+        Reading viewed ->
+            viewed == Viewed
+
+        Saved viewed ->
+            viewed == Viewed
+
+        Saving previous ->
+            previous /= Viewed
+
+        SaveFailed previous _ ->
+            previous == Viewed
 
 
 toggleSourceFold : String -> String -> Model -> Model

@@ -13,8 +13,9 @@ use crate::{
     github::{
         GitHubTarget, InlineComment, MergeAction, PullStatus, PullTarget, ReviewComment,
         ReviewRequests, ReviewSubmission,
+        activity::{Activity, ViewAction, ViewResult},
         review_requests::RequestScope,
-        reviews::{CommentId, ReviewAction},
+        reviews::{CommentId, Resolution, ReviewAction, ThreadStatus},
     },
     revision::{Backing, RevisionKey, RevisionSnapshot},
     source_presentation::FilePresentation,
@@ -29,6 +30,9 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/api/file", get(get_file))
         .route("/api/analysis", get(get_analysis))
         .route("/api/reviews", get(get_reviews))
+        .route("/api/activity", get(get_activity))
+        .route("/api/reviews/viewed", post(set_viewed))
+        .route("/api/reviews/resolution", post(set_resolution))
         .route("/api/review-requests", get(get_review_requests))
         .route("/api/reviews/comment", post(post_comment))
         .route("/api/reviews/reply", post(post_reply))
@@ -80,6 +84,52 @@ impl AppState {
 #[derive(Deserialize)]
 struct UrlQuery {
     url: GitHubTarget,
+}
+
+async fn get_activity(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<RevisionQuery>,
+) -> AppResult<Json<Activity>> {
+    state
+        .github
+        .activity(&query.url, query.head_oid)
+        .await
+        .map(Json)
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ViewBody {
+    url: PullTarget,
+    head_oid: Oid,
+    path: RelativePath,
+    action: ViewAction,
+}
+async fn set_viewed(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<ViewBody>,
+) -> AppResult<Json<ViewResult>> {
+    state
+        .github
+        .set_viewed(&body.url, &body.head_oid, &body.path, body.action)
+        .await
+        .map(Json)
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ResolutionBody {
+    url: PullTarget,
+    root_id: CommentId,
+    action: Resolution,
+}
+async fn set_resolution(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<ResolutionBody>,
+) -> AppResult<Json<ThreadStatus>> {
+    state
+        .github
+        .set_resolution(&body.url, body.root_id, body.action)
+        .await
+        .map(Json)
 }
 
 #[derive(Deserialize)]
@@ -383,8 +433,10 @@ async fn post_reply(
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct SubmitBody {
     url: PullTarget,
+    commit_id: Oid,
     body: String,
     event: ReviewAction,
 }
@@ -394,7 +446,10 @@ async fn post_review(
     Json(body): Json<SubmitBody>,
 ) -> AppResult<Json<SubmitReviewResponse>> {
     let submission = ReviewSubmission::new(body.event, &body.body)?;
-    state.github.submit_review(&body.url, &submission).await?;
+    state
+        .github
+        .submit_review(&body.url, &body.commit_id, &submission)
+        .await?;
     Ok(Json(SubmitReviewResponse {
         event: submission.action(),
     }))

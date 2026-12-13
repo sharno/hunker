@@ -45,6 +45,7 @@ import Hunker.Decode exposing (andMap)
 import Hunker.Diff as Diff
 import Hunker.Domain.FileRole as FileRole exposing (FileRole)
 import Hunker.Domain.Git as Git exposing (Oid)
+import Hunker.Domain.Navigation as Navigation
 import Hunker.Domain.Source as Source exposing (FilePresentation)
 import Json.Decode as Decode exposing (Decoder)
 import Time
@@ -212,6 +213,7 @@ type AnalysisFeature value
 type alias AnalysisSnapshot =
     { files : Dict String AnalysisFile
     , moves : List MovedBlock
+    , navigation : Navigation.Index
     }
 
 
@@ -462,13 +464,14 @@ movedBlockDecoder =
 
 analysisSnapshotDecoder : Decoder AnalysisSnapshot
 analysisSnapshotDecoder =
-    Decode.map2 AnalysisSnapshot
+    Decode.map3 AnalysisSnapshot
         (Decode.field "files"
             (Decode.list analysisFileDecoder
                 |> Decode.map (List.map (\file -> ( file.path, file )) >> Dict.fromList)
             )
         )
         (Decode.field "moves" (Decode.list movedBlockDecoder))
+        (Decode.field "navigation" Navigation.decoder)
 
 
 analysisFileDecoder : Decoder AnalysisFile

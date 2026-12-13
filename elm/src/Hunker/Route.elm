@@ -92,6 +92,8 @@ type ReviewSubject
 
 type PullView
     = PullFiles (Maybe String)
+    | PullConversation (Maybe String)
+    | PullSince Oid Oid (Maybe String)
     | PullDescription
     | PullCommits
     | PullCommitFiles String (Maybe String)
@@ -177,6 +179,9 @@ parseSegments segments options =
                         ( _, Just (Target.Comment _) ) ->
                             Nothing
 
+                        ( PullRequest _ (PullConversation _), _ ) ->
+                            Nothing
+
                         ( PullRequest _ PullDescription, _ ) ->
                             Nothing
 
@@ -244,7 +249,10 @@ parsePull : List String -> QueryOptions -> Maybe PullView
 parsePull rest options =
     case rest of
         [] ->
-            if options.description then
+            if options.conversation /= Nothing then
+                Just (PullConversation options.conversation)
+
+            else if options.description then
                 Just PullDescription
 
             else
@@ -259,6 +267,12 @@ parsePull rest options =
 
         "files" :: ((_ :: _) as path) ->
             Just (PullFiles (Just (String.join "/" path)))
+
+        [ "conversation" ] ->
+            Just (PullConversation options.conversation)
+
+        [ "since", from, head ] ->
+            Maybe.map2 (\base tip -> PullSince base tip options.file) (Git.oidFromString from) (Git.oidFromString head)
 
         [ "description" ] ->
             Just PullDescription
@@ -367,6 +381,12 @@ reviewPath location =
                 PullFiles (Just path) ->
                     pull ++ "/files/" ++ encodePath path
 
+                PullConversation anchor ->
+                    pull ++ "/conversation" ++ (Maybe.map ((++) "#") anchor |> Maybe.withDefault "")
+
+                PullSince from head file ->
+                    withFile file (pull ++ "/since/" ++ Git.oidToString from ++ "/" ++ Git.oidToString head)
+
                 PullDescription ->
                     pull ++ "/description"
 
@@ -397,6 +417,9 @@ diffUrl location =
             "https://github.com/" ++ Git.repositoryToString location.repository
     in
     case location.subject of
+        PullRequest _ (PullSince from head _) ->
+            repository ++ "/compare/" ++ Git.oidToString from ++ "..." ++ Git.oidToString head
+
         PullRequest _ (PullCommitFiles sha _) ->
             repository ++ "/commit/" ++ sha
 
@@ -457,6 +480,12 @@ deselect location =
                 PullRequest number (PullFiles _) ->
                     PullRequest number (PullFiles Nothing)
 
+                PullRequest number (PullConversation _) ->
+                    PullRequest number (PullConversation Nothing)
+
+                PullRequest number (PullSince from head _) ->
+                    PullRequest number (PullSince from head Nothing)
+
                 PullRequest number PullDescription ->
                     PullRequest number PullDescription
 
@@ -483,6 +512,12 @@ pullRequest location =
     case location.subject of
         PullRequest number (PullFiles _) ->
             Just { repository = location.repository, number = number }
+
+        PullRequest number (PullConversation _) ->
+            Just { repository = location.repository, number = number }
+
+        PullRequest _ (PullSince _ _ _) ->
+            Nothing
 
         PullRequest number PullDescription ->
             Just { repository = location.repository, number = number }
@@ -529,6 +564,12 @@ selectedPath location =
         PullRequest _ (PullFiles path) ->
             path
 
+        PullRequest _ (PullConversation _) ->
+            Nothing
+
+        PullRequest _ (PullSince _ _ path) ->
+            path
+
         PullRequest _ PullDescription ->
             Nothing
 
@@ -559,6 +600,12 @@ selectFile path location =
             case location.subject of
                 PullRequest number (PullFiles _) ->
                     PullRequest number (PullFiles selected)
+
+                PullRequest number (PullConversation _) ->
+                    PullRequest number (PullFiles selected)
+
+                PullRequest number (PullSince from head _) ->
+                    PullRequest number (PullSince from head selected)
 
                 PullRequest number PullDescription ->
                     PullRequest number (PullFiles selected)
@@ -609,6 +656,7 @@ type alias QueryOptions =
     , pullState : PullRequestState
     , requestScope : Requests.Scope
     , target : Maybe Target
+    , conversation : Maybe String
     , description : Bool
     , file : Maybe String
     , line : Maybe Target.BlobRange
@@ -663,6 +711,16 @@ queryOptions query fragment =
     , file = find "file"
     , line = Maybe.andThen Target.parseBlob fragment
     , target = Maybe.andThen Target.parse fragment
+    , conversation =
+        fragment
+            |> Maybe.andThen
+                (\anchor ->
+                    if List.any (\prefix -> String.startsWith prefix anchor && String.toInt (String.dropLeft (String.length prefix) anchor) /= Nothing) [ "issuecomment-", "pullrequestreview-" ] then
+                        Just anchor
+
+                    else
+                        Nothing
+                )
     , description = Maybe.map (String.startsWith "issue-") fragment == Just True
     }
 

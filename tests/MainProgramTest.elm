@@ -754,6 +754,7 @@ rolesAnalysisJson =
                         )
                     ]
               )
+            , ( "navigation", Encode.object [ ( "symbols", Encode.list identity [] ), ( "references", Encode.object [] ), ( "groups", Encode.list identity [] ) ] )
             , ( "moves", Encode.list identity [] )
             ]
 
@@ -1067,7 +1068,7 @@ analysisRequest =
 
 analysisJson : String
 analysisJson =
-    """{"files":[],"moves":[]}"""
+    """{"files":[],"moves":[],"navigation":{"symbols":[],"references":{},"groups":[]}}"""
 
 
 resolvedCommentsJson : String

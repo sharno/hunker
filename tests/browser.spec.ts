@@ -152,6 +152,18 @@ function savedSettings(payload: unknown): unknown {
 }
 
 test.beforeEach(async ({ page }) => {
+  await page.route("**/api/activity?**", (route) =>
+    fulfillJson(route, {
+      headOid,
+      lastReview: null,
+      files: [],
+      events: [],
+      checks: [],
+    }),
+  );
+  await page.route("**/api/reviews/viewed", (route) =>
+    fulfillJson(route, { viewed: true }),
+  );
   await page.route("**/api/settings", (route) =>
     fulfillJson(
       route,
@@ -389,8 +401,7 @@ test("keeps syntax on inline changes when diff colors are off", async ({
   );
   expect(coloredBackground).not.toBe("rgba(0, 0, 0, 0)");
 
-  await page.getByRole("button", { name: "Diff options", exact: true }).click();
-  await page.getByText("Diff colors", { exact: true }).click();
+  await page.getByRole("checkbox", { name: "Diff colors" }).click();
   await expect
     .poll(() =>
       additionCell.evaluate((cell) => getComputedStyle(cell).backgroundColor),
@@ -531,9 +542,7 @@ test("scrolls a selected full-diff file below the sticky toolbar without refetch
   ).toBeVisible();
 
   const toolbar = page.locator(".compact-review-toolbar");
-  await page.getByRole("button", { name: "Diff options", exact: true }).click();
   await page.getByLabel("Diff scope").selectOption("full");
-  await page.getByRole("button", { name: "Diff options", exact: true }).click();
   await expect(page.locator(".review-diffs.full-diff .diff-panel")).toHaveCount(
     2,
   );
@@ -591,6 +600,13 @@ test("keeps review controls reachable and metadata inside narrow viewports", asy
     name: "Diff options",
     exact: true,
   });
+  await expect(options).toBeHidden();
+  await expect(page.getByLabel("Diff layout")).toBeVisible();
+  await expect(
+    page.getByRole("checkbox", { name: "Collapse test hunks" }),
+  ).toBeVisible();
+  await expectNoHorizontalOverflow(page);
+  await page.setViewportSize({ width: 820, height: 720 });
   await expect(options).toBeVisible();
   await options.click();
   await expect(
@@ -599,7 +615,9 @@ test("keeps review controls reachable and metadata inside narrow viewports", asy
   await expect(
     page.getByText("Collapse test hunks", { exact: true }),
   ).toBeVisible();
-  await expect(page.getByText("Diff colors", { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("checkbox", { name: "Diff colors" }),
+  ).toBeVisible();
   await page.getByRole("button", { name: "Close diff options" }).click({
     position: { x: 4, y: 4 },
   });
@@ -640,6 +658,7 @@ test("shows approval progress and success through real Fetch transport", async (
   );
   expect((await submitted).postDataJSON()).toEqual({
     url: reviewUrl,
+    commitId: headOid,
     body: "",
     event: "APPROVE",
   });
@@ -667,6 +686,13 @@ test("opens review requests from the app bar and keeps long PRs readable on mobi
     updatedAt: 1793197825000,
     additions: 12,
     deletions: 3,
+    round: { _tag: "Commits", count: 2 },
+    ci: "SUCCESS",
+    unresolved: 3,
+    moreThreads: false,
+    viewed: 1,
+    total: 4,
+    moreFiles: false,
   };
   await page.route("**/api/review-requests", (route) =>
     fulfillJson(route, {
@@ -918,6 +944,7 @@ test("folds a large review in one request with only test folding enabled", async
           ],
         },
       })),
+      navigation: { symbols: [], references: {}, groups: [] },
       moves: [],
     }),
   );
@@ -1116,6 +1143,7 @@ test("follows GitHub ranges, linked replies and history through folded files", a
           },
         },
       ],
+      navigation: { symbols: [], references: {}, groups: [] },
       moves: [],
     }),
   );
@@ -1188,6 +1216,7 @@ test("links both ends of a moved function and compares the edits", async ({
   await page.route("**/api/analysis?**", (route) =>
     fulfillJson(route, {
       files: [],
+      navigation: { symbols: [], references: {}, groups: [] },
       moves: [
         {
           fromPath,
@@ -1396,16 +1425,18 @@ test("drives a review from the keyboard without stealing typed keys", async ({
   await expect(help).toBeHidden();
 
   // `n` lands each hunk just below the sticky toolbar in the full diff.
-  await page.getByRole("button", { name: "Diff options", exact: true }).click();
   await page.getByLabel("Diff scope").selectOption("full");
-  await page.getByRole("button", { name: "Diff options", exact: true }).click();
   await page.evaluate(() => {
     document.body.style.minHeight = "3000px";
   });
   await page.keyboard.press("k");
   await expect(page).toHaveURL("/example/hunker/pull/42/files/src/long.ts");
   await page.keyboard.press("n");
-  await page.keyboard.press("n");
+  await page.keyboard.press("ArrowRight");
+  await expect(page).toHaveURL("/example/hunker/pull/42/files/src/other.ts");
+  await page.keyboard.press("ArrowLeft");
+  await expect(page).toHaveURL("/example/hunker/pull/42/files/src/long.ts");
+  await page.keyboard.press("ArrowRight");
   await expect(page).toHaveURL("/example/hunker/pull/42/files/src/other.ts");
   const toolbar = page.locator(".compact-review-toolbar");
   await expect
@@ -1418,6 +1449,171 @@ test("drives a review from the keyboard without stealing typed keys", async ({
       return Math.abs(hunk.y - (stickyToolbar.y + stickyToolbar.height));
     })
     .toBeLessThan(20);
+});
+
+test("restores file progress, opens a linked conversation and compares the last reviewed revision", async ({
+  page,
+}) => {
+  const lastReview = reviewResponse.revision.baseOid;
+  const activity = {
+    headOid,
+    lastReview,
+    files: [
+      { path: "src/long.ts", viewerViewedState: "DISMISSED" },
+      { path: "src/other.ts", viewerViewedState: "VIEWED" },
+    ],
+    events: [
+      {
+        _tag: "Comment",
+        author: "agent",
+        at: 1786363200000,
+        body: "See **details**",
+        url: reviewUrl + "#issuecomment-920",
+      },
+    ],
+    checks: [{ name: "Build", state: "SUCCESS", url: null }],
+  };
+  await page.route("**/api/activity?**", (route) =>
+    fulfillJson(route, activity),
+  );
+  await page.route("**/api/diff?**", (route) =>
+    fulfillJson(route, reviewResponse),
+  );
+  await mockReviewAnalysis(page);
+  await page.goto("/example/hunker/pull/42#issuecomment-920");
+  await expect(
+    page.locator("#issuecomment-920.is-linked strong").last(),
+  ).toHaveText("details");
+  await page.getByText("Checks (1)").click();
+  await expect(page.locator(".pr-check")).toContainText("Build");
+  await page.keyboard.press("f");
+  await expect(
+    page.getByText("Changed since review", { exact: true }),
+  ).toBeVisible();
+  await expect(page.locator(".review-metric").first()).toContainText("1/2");
+  const saved = page.waitForRequest("**/api/reviews/viewed");
+  await page.keyboard.press("v");
+  expect((await saved).postDataJSON()).toEqual({
+    url: reviewUrl,
+    headOid,
+    path: "src/long.ts",
+    action: "View",
+  });
+  await expect(page.locator(".review-metric").first()).toContainText("2/2");
+  const comparison = page.waitForRequest("**/api/diff?**");
+  await page
+    .getByRole("button", { name: "Changes since your last review" })
+    .click();
+  expect(new URL((await comparison).url()).searchParams.get("url")).toBe(
+    "https://github.com/example/hunker/compare/" + lastReview + "..." + headOid,
+  );
+  await expect(
+    page.getByRole("heading", { name: "Changes since your last review" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Submit review" }),
+  ).toHaveCount(0);
+  await page.getByRole("button", { name: "All files", exact: true }).click();
+  await expect(page).toHaveURL("/example/hunker/pull/42/files/src/long.ts");
+});
+
+test("navigates unresolved conversations, resolves once and reopens in place", async ({
+  page,
+}) => {
+  await page.route("**/api/diff?**", (route) =>
+    fulfillJson(route, reviewResponse),
+  );
+  await mockReviewAnalysis(page);
+  await page.route("**/api/reviews?**", (route) =>
+    fulfillJson(route, { comments: [reviewComment(91, "Open question")] }),
+  );
+  const gate = deferred();
+  let resolved = false;
+  await page.route("**/api/reviews/resolution", async (route) => {
+    await gate.promise;
+    resolved = !resolved;
+    await fulfillJson(route, { resolved });
+  });
+  await page.goto("/example/hunker/pull/42/files/src/other.ts");
+  await page.getByRole("button", { name: "Threads (1)", exact: true }).click();
+  await expect(page.locator(".nav-jump")).toContainText("Open question");
+  await page.keyboard.press(".");
+  await expect(page).toHaveURL(
+    "/example/hunker/pull/42/files/src/long.ts#discussion_r91",
+  );
+  const posted = page.waitForRequest("**/api/reviews/resolution");
+  await page.getByRole("button", { name: "Resolve conversation" }).click();
+  await expect(page.getByRole("button", { name: "Resolving…" })).toBeDisabled();
+  expect((await posted).postDataJSON()).toEqual({
+    url: reviewUrl,
+    rootId: 91,
+    action: "Resolve",
+  });
+  gate.resolve();
+  await expect(page.getByText("No unresolved conversations.")).toBeVisible();
+  const reopened = page.waitForRequest("**/api/reviews/resolution");
+  await page.getByRole("button", { name: "Reopen", exact: true }).click();
+  expect((await reopened).postDataJSON()).toMatchObject({
+    rootId: 91,
+    action: "Reopen",
+  });
+  await expect(page.locator(".review-thread-body")).toContainText(
+    "Open question",
+  );
+  await expect(page.locator(".nav-jump")).toHaveCount(1);
+});
+
+test("jumps to changed symbols, references, edit exceptions and matching lines", async ({
+  page,
+}) => {
+  await page.route("**/api/diff?**", (route) =>
+    fulfillJson(route, reviewResponse),
+  );
+  await mockReviewSupport(page);
+  const first = { path: "src/long.ts", side: "New", line: 1 };
+  const second = { path: "src/other.ts", side: "New", line: 1 };
+  const call = { location: first, kind: "Call", preview: "load()" };
+  const exception = { location: second, kind: "Test", preview: "fetch()" };
+  await page.route("**/api/analysis?**", (route) =>
+    fulfillJson(route, {
+      files: [],
+      moves: [],
+      navigation: {
+        symbols: [
+          { location: first, kind: "Function", label: "load", name: "load" },
+          { location: second, kind: "Function", label: "fetch", name: "fetch" },
+        ],
+        references: { load: [call, exception] },
+        groups: [
+          {
+            pattern: "read → load",
+            matches: [call, call],
+            exceptions: [exception],
+          },
+        ],
+      },
+    }),
+  );
+  await page.goto("/example/hunker/pull/42/files/src/other.ts");
+  await expect(page.getByRole("button", { name: "Edits (1)" })).toBeVisible();
+  await page.keyboard.press("s");
+  const search = page.getByLabel("Find a changed symbol");
+  await expect(search).toBeFocused();
+  await search.fill("load");
+  await expect(page.locator(".nav-symbol")).toHaveCount(1);
+  await page.getByRole("button", { name: "References to load" }).click();
+  await page.getByRole("button", { name: /Test · fetch/ }).click();
+  await expect(page).toHaveURL(new RegExp(diffAnchor(second.path) + "R1$"));
+  await page.keyboard.press("{");
+  await expect(page).toHaveURL(new RegExp(diffAnchor(first.path) + "R1$"));
+  await page.getByRole("button", { name: "Edits (1)" }).click();
+  await expect(page.locator(".nav-group .nav-jump").first()).toContainText(
+    "fetch",
+  );
+  await page.getByLabel("Search this change").fill("other = true");
+  await page.getByLabel("Search this change").blur();
+  await page.keyboard.press("'");
+  await expect(page).toHaveURL(new RegExp(diffAnchor(second.path) + "R1$"));
 });
 
 test("submits an inline comment with Ctrl+Enter", async ({ page }) => {
@@ -1566,6 +1762,7 @@ function fulfillReviewAnalysis(route: Route) {
   });
   return fulfillJson(route, {
     files: [file("src/long.ts"), file("src/other.ts")],
+    navigation: { symbols: [], references: {}, groups: [] },
     moves: [],
   });
 }

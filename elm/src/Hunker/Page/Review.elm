@@ -19,9 +19,11 @@ import Html.Lazy as Lazy
 import Hunker.Api as Api
 import Hunker.ApiError as ApiError exposing (ApiError)
 import Hunker.Diff as Diff
+import Hunker.Domain.Activity as Activity
 import Hunker.Domain.FileRole as FileRole
 import Hunker.Domain.Git as Git
 import Hunker.Domain.Landing exposing (MergeAction, MergeMethod, PullStatus)
+import Hunker.Domain.Navigation as Navigation
 import Hunker.Domain.Review exposing (AnalysisSnapshot, CommentAnchor(..), CommentSide(..), FileChange, FullFile, HeadFreshness(..), PullCommit, ReviewAction, ReviewComment, ReviewDocument, ReviewSource(..), Revision(..))
 import Hunker.Domain.Settings as Settings exposing (Change, Feature(..), ReviewScope(..), Settings, ViewMode(..), Visibility(..), Whitespace(..))
 import Hunker.Effect as Effect exposing (Effect)
@@ -35,10 +37,12 @@ import Hunker.Review.FileIndex as FileIndex
 import Hunker.Review.Landing as Landing
 import Hunker.Review.Session as Session
 import Hunker.Review.View.Collaboration as CollaborationView
+import Hunker.Review.View.Conversation as Conversation
 import Hunker.Review.View.Description as Description
 import Hunker.Review.View.DiffPanel as DiffPanelView
 import Hunker.Review.View.FileTree as FileTreeView
 import Hunker.Review.View.Landing as LandingView
+import Hunker.Review.View.Navigator as Navigator
 import Hunker.Review.View.Toolbar as ToolbarView
 import Hunker.Route as Route exposing (PullView(..), ReviewLocation, ReviewSubject(..))
 import Hunker.Target as Target exposing (Target(..))
@@ -80,6 +84,7 @@ type alias ReadyReview =
     , kind : ReviewKind
     , diff : DiffView.Model
     , reload : Reload
+    , sidebar : Navigator.Mode
     , hunkCursor : Maybe HunkPosition
     }
 
@@ -149,8 +154,15 @@ type ReadyMsg
     | SetFileVisibility String Visibility
     | SetHunkVisibility String String Visibility
     | ToggledSourceFold String String
+    | SelectedSidebar Navigator.Mode
+    | SelectedThread ReviewComment
+    | LoadedActivity Session.Id Activity.Activity
+    | ActivityFailed Session.Id ApiError
+    | ViewedResult Session.Id String (Result ApiError Bool)
+    | ToggledResolution String Int
+    | ResolutionResult Collaboration.ResolutionRequest (Result ApiError Bool)
     | ToggledReviewed String
-    | SelectedHunk String String
+    | SelectedHunk HunkPosition
     | SelectedLine String Diff.Side Int
     | ScrolledToLocation
     | FocusSettled
@@ -336,7 +348,17 @@ land requested ready model =
                     select path Nothing (DiffPanelView.fileAnchor path) ready
 
                 Nothing ->
-                    finish requested ready Effect.none
+                    finish requested ready (conversationScroll requested)
+
+
+conversationScroll : ReviewLocation -> Effect Msg
+conversationScroll requested =
+    case requested.subject of
+        PullRequest _ (PullConversation (Just anchor)) ->
+            scroll anchor
+
+        _ ->
+            Effect.none
 
 
 destination : String -> Maybe Target -> String
@@ -718,25 +740,115 @@ updateReady settings msg ready model =
         ToggledSourceFold path fold ->
             mapDiff (DiffView.toggleSourceFold path fold)
 
+        SelectedSidebar mode ->
+            let
+                focus =
+                    case ( mode, ready.sidebar ) of
+                        ( Navigator.Symbols _, Navigator.Symbols _ ) ->
+                            Effect.none
+
+                        ( Navigator.Symbols _, _ ) ->
+                            Effect.Focus Navigator.symbolFilterId (ReadyMsg FocusSettled)
+
+                        _ ->
+                            Effect.none
+            in
+            ( { model | review = ReviewReady { ready | sidebar = mode } }
+            , focus
+            , if settings.sidebar == Collapsed then
+                [ Settings.SetSidebar Expanded ]
+
+              else
+                []
+            )
+
+        SelectedThread root ->
+            let
+                selected =
+                    Route.selectFile root.path model.location
+
+                next =
+                    { selected | target = Just (Comment root.id) }
+            in
+            if next == model.location then
+                withoutChanges (land next ready model)
+
+            else
+                push next
+
+        LoadedActivity requested data ->
+            case ready.kind of
+                PullReview collaboration ->
+                    if requested == ready.session && data.head == Session.headOid requested && Collaboration.activity collaboration == Loading requested then
+                        withEffect ( { ready | kind = PullReview (Collaboration.activityLoaded requested data collaboration), diff = DiffView.restoreProgress data.files ready.diff }, conversationScroll model.location )
+
+                    else
+                        unchanged model
+
+                ChangeReview ->
+                    unchanged model
+
+        ActivityFailed requested error ->
+            mapPull (Collaboration.activityFailed requested error)
+
+        ViewedResult requested path result ->
+            mapDiff (DiffView.finishViewed requested path result)
+
+        ToggledResolution path id ->
+            startPull
+                (Collaboration.beginResolution path id
+                    >> Maybe.map
+                        (\( next, request ) ->
+                            ( next
+                            , Api.setResolution (Collaboration.pull next)
+                                request.rootId
+                                request.action
+                                (ReadyMsg << ResolutionResult request << Ok)
+                                (ReadyMsg << ResolutionResult request << Err)
+                            )
+                        )
+                )
+
+        ResolutionResult request result ->
+            mapPull (Collaboration.finishResolution request result)
+
         ToggledReviewed path ->
             let
-                diff =
-                    DiffView.toggleReviewed path ready.diff
+                mark diff viewed save =
+                    let
+                        advance =
+                            case ( viewed, nextUnreviewed path diff ready ) of
+                                ( True, Just next ) ->
+                                    Effect.PushUrl (Route.toPath (Route.Review (Route.selectFile next model.location)))
 
-                marked =
-                    { model | review = ReviewReady { ready | diff = diff } }
+                                _ ->
+                                    Effect.none
+                    in
+                    withEffect ( { ready | diff = diff }, Effect.batch [ save, advance ] )
             in
-            -- Marking a file reviewed moves on to the next one to read, so a
-            -- review is one keypress or click per file.
-            case ( DiffView.fileIsReviewed (DiffView.fileState path diff), nextUnreviewed path diff ready ) of
-                ( True, Just next ) ->
-                    ( marked, Effect.PushUrl (Route.toPath (Route.Review (Route.selectFile next model.location))), [] )
+            case ready.kind of
+                ChangeReview ->
+                    let
+                        diff =
+                            DiffView.toggleReviewed path ready.diff
+                    in
+                    mark diff (DiffView.fileIsReviewed (DiffView.fileState path diff)) Effect.none
 
-                ( True, Nothing ) ->
-                    ( marked, Effect.none, [] )
+                PullReview collaboration ->
+                    case DiffView.beginViewed path ready.diff of
+                        Nothing ->
+                            unchanged model
 
-                ( False, _ ) ->
-                    ( marked, Effect.none, [] )
+                        Just ( next, viewed ) ->
+                            mark next
+                                viewed
+                                (Api.setViewed (Collaboration.pull collaboration)
+                                    (Session.headOid ready.session)
+                                    path
+                                    viewed
+                                    (ReadyMsg << ViewedResult ready.session path << Ok)
+                                    (ReadyMsg << ViewedResult ready.session path << Err)
+                                )
 
         SelectedLine path side number ->
             case FileIndex.get path (Analysis.files ready.analysis) of
@@ -761,12 +873,15 @@ updateReady settings msg ready model =
                 Nothing ->
                     unchanged model
 
-        SelectedHunk path anchor ->
+        SelectedHunk position ->
             let
                 nextLocation =
-                    Route.selectFile path model.location
+                    Route.selectFile position.path model.location
+
+                anchor =
+                    DiffPanelView.hunkAnchor position.path position.hunk
             in
-            ( { model | location = nextLocation, review = ReviewReady { ready | diff = DiffView.revealFile path ready.diff } }
+            ( { model | location = nextLocation, review = ReviewReady { ready | diff = DiffView.revealHunk position.path position.hunk ready.diff, hunkCursor = Just position } }
             , Effect.batch
                 [ if nextLocation == model.location then
                     Effect.none
@@ -855,6 +970,7 @@ updateReady settings msg ready model =
                         (Tuple.mapSecond
                             (\submission ->
                                 Api.submitReview submission.pull
+                                    (Session.headOid ready.session)
                                     submission.body
                                     submission.action
                                     (ReadyMsg << ReviewSubmitted submission.request)
@@ -900,7 +1016,21 @@ updateReady settings msg ready model =
             mapPull (Collaboration.mapLanding (Landing.landingFailed request error))
 
         ReviewSubmitted request accepted ->
-            mapPull (Collaboration.reviewLoaded request accepted)
+            case ready.kind of
+                PullReview collaboration ->
+                    case Collaboration.reviewDraft collaboration of
+                        Collaboration.SubmittingReview active _ ->
+                            if active == request then
+                                withoutChanges (reloadActivity ready (Collaboration.reviewLoaded request accepted collaboration) model)
+
+                            else
+                                unchanged model
+
+                        Collaboration.DraftingReview _ _ ->
+                            unchanged model
+
+                ChangeReview ->
+                    unchanged model
 
         ReviewSubmitFailed request error ->
             mapPull (Collaboration.reviewFailed request error)
@@ -960,12 +1090,71 @@ runShortcut settings command ready model =
                 |> Maybe.map (SelectedFile >> again)
                 |> Maybe.withDefault (unchanged model)
 
+        stepLine direction locations =
+            let
+                current =
+                    case ( Route.selectedPath model.location, model.location.target ) of
+                        ( Just path, Just (Selection _ lines) ) ->
+                            Just (Navigation.Location path lines.first.side lines.first.number)
+
+                        _ ->
+                            Nothing
+            in
+            neighbour direction current locations |> Maybe.map (\point -> again (SelectedLine point.path point.side point.line)) |> Maybe.withDefault (unchanged model)
+
+        stepFunction direction =
+            (FileIndex.navigation (Analysis.files ready.analysis)).symbols
+                |> List.filter (.kind >> (==) Navigation.Function)
+                |> List.map .location
+                |> stepLine direction
+
+        stepMatch direction =
+            let
+                matching file =
+                    (FileIndex.prepared file).hunks
+                        |> List.concatMap .lines
+                        |> List.filter (Diff.lineText >> DiffView.matchesLine (DiffView.filter ready.diff))
+                        |> List.map (Diff.lineAnchor >> (\( side, n ) -> Navigation.Location (FileIndex.change file).path side n))
+            in
+            navigableFiles ready |> List.concatMap matching |> stepLine direction
+
+        stepThread direction =
+            case ready.kind of
+                PullReview collaboration ->
+                    let
+                        roots =
+                            Collaboration.openThreads collaboration
+
+                        current =
+                            case model.location.target of
+                                Just (Comment id) ->
+                                    roots |> List.filter (.id >> (==) id) |> List.head
+
+                                _ ->
+                                    Nothing
+                    in
+                    neighbour direction current roots |> Maybe.map (SelectedThread >> again) |> Maybe.withDefault (unchanged model)
+
+                ChangeReview ->
+                    unchanged model
+
+        stepUnreviewed direction =
+            let
+                paths =
+                    navigableFiles ready |> List.map (FileIndex.change >> .path)
+
+                current =
+                    Route.selectedPath model.location
+
+                eligible path =
+                    Just path == current || not (DiffView.fileIsReviewed (DiffView.fileState path ready.diff))
+            in
+            neighbour direction current (List.filter eligible paths) |> Maybe.map (SelectedFile >> again) |> Maybe.withDefault (unchanged model)
+
         stepHunk direction =
             case nextHunk settings direction model.location ready of
                 Just position ->
-                    update settings
-                        (ReadyMsg (SelectedHunk position.path (DiffPanelView.hunkAnchor position.path position.hunk)))
-                        { model | review = ReviewReady { ready | hunkCursor = Just position } }
+                    again (SelectedHunk position)
 
                 Nothing ->
                     unchanged model
@@ -982,6 +1171,36 @@ runShortcut settings command ready model =
                     unchanged model
     in
     case command of
+        Keyboard.ShowSymbols ->
+            again (SelectedSidebar (Navigator.Symbols ""))
+
+        Keyboard.ShowConversation ->
+            again (SelectedPullView (PullConversation Nothing))
+
+        Keyboard.NextThread ->
+            stepThread Forward
+
+        Keyboard.PreviousThread ->
+            stepThread Backward
+
+        Keyboard.NextFunction ->
+            stepFunction Forward
+
+        Keyboard.PreviousFunction ->
+            stepFunction Backward
+
+        Keyboard.NextMatch ->
+            stepMatch Forward
+
+        Keyboard.PreviousMatch ->
+            stepMatch Backward
+
+        Keyboard.NextUnreviewed ->
+            stepUnreviewed Forward
+
+        Keyboard.PreviousUnreviewed ->
+            stepUnreviewed Backward
+
         Keyboard.NextFile ->
             selectNeighbour Forward
 
@@ -1069,11 +1288,35 @@ opposite visibility =
 
 {-| Whether a file's panel is open: the reviewer's choice, else its role's.
 -}
+defaultVisibility : Settings -> ReadyReview -> FileChange -> Visibility
+defaultVisibility settings ready file =
+    let
+        state =
+            DiffView.fileState file.path ready.diff
+
+        discussion =
+            case ready.kind of
+                PullReview collaboration ->
+                    not (List.isEmpty (Collaboration.unresolved (Collaboration.fileState file.path collaboration)))
+
+                ChangeReview ->
+                    False
+    in
+    if discussion || DiffView.dismissed state then
+        Expanded
+
+    else if DiffView.fileIsReviewed state then
+        Collapsed
+
+    else
+        Settings.roleVisibility settings file.role
+
+
 panelVisibility : Settings -> ReadyReview -> String -> Visibility
 panelVisibility settings ready path =
     case FileIndex.get path (Analysis.files ready.analysis) of
         Just file ->
-            DiffView.fileVisibility (Settings.roleVisibility settings (FileIndex.change file).role) (DiffView.fileState path ready.diff)
+            DiffView.fileVisibility (defaultVisibility settings ready (FileIndex.change file)) (DiffView.fileState path ready.diff)
 
         Nothing ->
             Collapsed
@@ -1091,7 +1334,7 @@ navigableFiles ready =
 {-| The path after (or before) `current`; the first one when nothing or a
 filtered-out file is selected.
 -}
-neighbour : Direction -> Maybe String -> List String -> Maybe String
+neighbour : Direction -> Maybe a -> List a -> Maybe a
 neighbour direction current paths =
     let
         ordered =
@@ -1251,6 +1494,7 @@ startReady settings document model =
                         ChangeReview
             , diff = revealSelection canonical (DiffView.init session)
             , reload = Settled
+            , sidebar = Navigator.Files
             , hunkCursor = Nothing
             }
 
@@ -1281,6 +1525,7 @@ startReady settings document model =
 
           else
             Effect.ReplaceUrl (Route.toPath (Route.Review canonical))
+        , activityEffect checked
         , commitsEffect checked
         , analysisEffect
         , commentsEffect
@@ -1313,7 +1558,16 @@ because drafts and inline anchors belong to the old revision.
 finishReload : Settings -> ReviewDocument -> ReadyReview -> Model -> ( Model, Effect Msg )
 finishReload settings document ready model =
     if document.revision.headOid == Session.headOid ready.session then
-        ( { model | review = ReviewReady { ready | document = document, reload = Settled } }, Effect.none )
+        let
+            refreshed =
+                { ready | document = document, reload = Settled }
+        in
+        case ready.kind of
+            PullReview collaboration ->
+                reloadActivity refreshed collaboration model
+
+            ChangeReview ->
+                ( { model | review = ReviewReady refreshed }, Effect.none )
 
     else
         startReady settings document model
@@ -1328,6 +1582,12 @@ canonicalLocation files current =
             List.any (.path >> (==) path) files
     in
     case current.subject of
+        PullRequest _ (PullSince _ _ _) ->
+            selectFirst exists files current
+
+        PullRequest _ (PullConversation _) ->
+            current
+
         PullRequest _ PullDescription ->
             current
 
@@ -1358,6 +1618,33 @@ selectFirst exists files current =
 
         ( _, [] ) ->
             current
+
+
+reloadActivity : ReadyReview -> Collaboration.Model -> Model -> ( Model, Effect Msg )
+reloadActivity ready collaboration model =
+    case Collaboration.refreshActivity collaboration of
+        Just loading ->
+            let
+                next =
+                    { ready | kind = PullReview loading, diff = DiffView.refreshProgress ready.diff }
+            in
+            ( { model | review = ReviewReady next }, activityEffect next )
+
+        Nothing ->
+            ( { model | review = ReviewReady { ready | kind = PullReview collaboration } }, Effect.none )
+
+
+activityEffect : ReadyReview -> Effect Msg
+activityEffect ready =
+    case ready.kind of
+        PullReview collaboration ->
+            Api.fetchActivity (Collaboration.pull collaboration)
+                (Session.headOid ready.session)
+                (ReadyMsg << LoadedActivity ready.session)
+                (ReadyMsg << ActivityFailed ready.session)
+
+        ChangeReview ->
+            Effect.none
 
 
 commitsEffect : ReadyReview -> Effect Msg
@@ -1518,6 +1805,38 @@ readyView settings reviewLocation ready =
         [ reviewHeader settings reviewLocation ready
         , reviewToolbar settings reviewLocation ready
         , case reviewLocation.subject of
+            PullRequest _ (PullConversation anchor) ->
+                div []
+                    [ Description.view ready.document.author ready.document.description
+                    , case ready.kind of
+                        PullReview collaboration ->
+                            Conversation.view (\oid -> ReadyMsg (SelectedPullView (PullCommitFiles (Git.oidToString oid) Nothing))) anchor (Collaboration.activity collaboration)
+
+                        ChangeReview ->
+                            text ""
+                    ]
+
+            PullRequest _ (PullSince from _ _) ->
+                div [ class "commit-diff-view" ]
+                    [ div [ class "commit-detail" ]
+                        [ button [ type_ "button", onClick (ReadyMsg (SelectedPullView (PullFiles Nothing))) ] [ text "All files" ]
+                        , h1 []
+                            [ text
+                                (if ready.document.revision.baseOid == from then
+                                    "Changes since your last review"
+
+                                 else
+                                    "History diverged. Showing changes since the common ancestor."
+                                )
+                            ]
+                        ]
+                    , if List.isEmpty ready.document.files then
+                        pageState "No changes since your last review."
+
+                      else
+                        workspace ready
+                    ]
+
             PullRequest _ PullDescription ->
                 Description.view ready.document.author ready.document.description
 
@@ -1586,7 +1905,30 @@ reviewHeader settings reviewLocation ready =
                     text ""
             ]
         , div [ class "review-summary" ]
-            [ metric (progress toRead) "reviewed" "is-progress"
+            [ case ready.kind of
+                PullReview collaboration ->
+                    case Collaboration.activity collaboration of
+                        Success _ data ->
+                            case data.lastReview of
+                                Nothing ->
+                                    text ""
+
+                                Just oid ->
+                                    if oid == data.head then
+                                        span [ class "inbox-activity" ] [ text "Reviewed latest" ]
+
+                                    else
+                                        button [ type_ "button", onClick (ReadyMsg (SelectedPullView (PullSince oid data.head Nothing))) ] [ text "Changes since your last review" ]
+
+                        Failure _ error ->
+                            span [ class "form-error", attribute "role" "alert" ] [ text (ApiError.message error) ]
+
+                        _ ->
+                            text ""
+
+                ChangeReview ->
+                    text ""
+            , metric (progress toRead) "reviewed" "is-progress"
             , if List.isEmpty lowSignal then
                 text ""
 
@@ -1663,6 +2005,12 @@ changeSummary reviewLocation document =
         PullRequest _ (PullFiles _) ->
             merge
 
+        PullRequest _ (PullConversation _) ->
+            merge
+
+        PullRequest _ (PullSince from head _) ->
+            [ text "Comparing ", code [] [ text (Git.shortOid from) ], text " to ", code [] [ text (Git.shortOid head) ] ]
+
         PullRequest _ PullDescription ->
             merge
 
@@ -1685,7 +2033,8 @@ the toolbar.
 reviewStatus : ReadyReview -> Html Msg
 reviewStatus ready =
     div []
-        [ case Analysis.status ready.analysis of
+        [ div [] (List.map (\( path, error ) -> div [ class "review-comments-error", attribute "role" "alert" ] [ text (path ++ " · " ++ ApiError.message error) ]) (DiffView.saveErrors ready.diff))
+        , case Analysis.status ready.analysis of
             Analysis.AnalysisInFlight ->
                 text ""
 
@@ -1849,7 +2198,21 @@ reviewWorkspace settings reviewLocation ready =
               else
                 div [ class "file-sidebar-content" ]
                     [ header [] [ strong [] [ text "Changed files" ], span [ class "count-badge" ] [ text (String.fromInt (List.length ready.document.files)) ] ]
-                    , div [ class "file-sidebar-tree" ] [ Html.map ReadyMsg (reviewFileTree reviewLocation ready) ]
+                    , Html.map ReadyMsg
+                        (Navigator.view
+                            { select = SelectedSidebar, jump = \location_ -> SelectedLine location_.path location_.side location_.line, comment = SelectedThread }
+                            ready.sidebar
+                            (Analysis.status ready.analysis)
+                            (FileIndex.navigation (Analysis.files ready.analysis))
+                            (case ready.kind of
+                                PullReview collaboration ->
+                                    Just (Collaboration.openThreads collaboration)
+
+                                ChangeReview ->
+                                    Nothing
+                            )
+                            (reviewFileTree reviewLocation ready)
+                        )
                     ]
             ]
         , Keyed.node "section"
@@ -1903,7 +2266,7 @@ renderFileDiff settings reviewLocation ready file =
         )
         (DiffPanelView.layout settings.viewMode (isPullReview ready))
         (DiffPanelView.lineOptions settings.whitespace settings.syntaxHighlighting)
-        (Settings.roleVisibility settings (FileIndex.change file).role)
+        (defaultVisibility settings ready (FileIndex.change file))
         (Route.blobUrl reviewLocation.repository ready.document.revision.headOid path)
         file
         (DiffView.fileState path ready.diff)
@@ -2015,6 +2378,7 @@ commitRow commit =
 collaborationActions : CollaborationView.Actions ReadyMsg
 collaborationActions =
     { toggleThread = ToggledThread
+    , toggleResolution = ToggledResolution
     , changeReply = ChangedReply
     , submitReply = SubmittedReply
     , changeInlineBody = ChangedInlineBody

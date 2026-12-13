@@ -1,4 +1,4 @@
-module Hunker.Domain.ReviewRequests exposing (Filter, Inbox, Pull, Reviewer(..), Scope(..), Team, decoder, filter, reference, scopeFromString, scopeQuery, teamLabel)
+module Hunker.Domain.ReviewRequests exposing (Ci(..), Filter, Inbox, Pull, Reviewer(..), Round(..), Scope(..), Summary, Team, decoder, filter, reference, scopeFromString, scopeQuery, teamLabel)
 
 import Hunker.Decode exposing (andMap)
 import Hunker.Domain.Git as Git exposing (RepositoryId)
@@ -76,6 +76,7 @@ type alias Pull =
     , updatedAt : Time.Posix
     , additions : Int
     , deletions : Int
+    , history : Summary
     }
 
 
@@ -119,6 +120,43 @@ pullDecoder =
         |> andMap (Decode.field "updatedAt" Hunker.Decode.posix)
         |> andMap (Decode.field "additions" Decode.int)
         |> andMap (Decode.field "deletions" Decode.int)
+        |> andMap historyDecoder
+
+
+type Round
+    = First
+    | Reviewed
+    | Changed
+    | Commits Int
+
+
+type Ci
+    = Passed
+    | Failed
+    | Pending
+    | Expected
+    | Errored
+
+
+type alias Summary =
+    { round : Round, ci : Maybe Ci, unresolved : Int, moreThreads : Bool, viewed : Int, total : Int, moreFiles : Bool }
+
+
+historyDecoder : Decoder Summary
+historyDecoder =
+    Decode.map7 Summary
+        (Decode.field "round"
+            (Hunker.Decode.tagged "_tag"
+                "review round"
+                [ ( "First", Decode.succeed First ), ( "Reviewed", Decode.succeed Reviewed ), ( "Changed", Decode.succeed Changed ), ( "Commits", Decode.map Commits (Decode.field "count" Decode.int) ) ]
+            )
+        )
+        (Decode.field "ci" (Decode.nullable (Hunker.Decode.enum "check result" [ ( "SUCCESS", Passed ), ( "FAILURE", Failed ), ( "PENDING", Pending ), ( "EXPECTED", Expected ), ( "ERROR", Errored ) ])))
+        (Decode.field "unresolved" Decode.int)
+        (Decode.field "moreThreads" Decode.bool)
+        (Decode.field "viewed" Decode.int)
+        (Decode.field "total" Decode.int)
+        (Decode.field "moreFiles" Decode.bool)
 
 
 repositoryDecoder : Decoder RepositoryId

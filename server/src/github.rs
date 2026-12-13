@@ -8,6 +8,7 @@ use crate::{
     types::{CommitId, RepositorySlug},
 };
 
+pub mod activity;
 mod landing;
 mod repository;
 pub(crate) mod review_requests;

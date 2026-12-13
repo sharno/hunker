@@ -286,6 +286,12 @@ keyboardPage page =
                 Route.PullRequest _ Route.PullDescription ->
                     Keyboard.PullOverview
 
+                Route.PullRequest _ (Route.PullConversation _) ->
+                    Keyboard.PullOverview
+
+                Route.PullRequest _ (Route.PullSince _ _ _) ->
+                    Keyboard.ReviewPage
+
                 Route.PullRequest _ Route.PullCommits ->
                     Keyboard.PullOverview
 

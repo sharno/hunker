@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use super::{GitHub, PullNumber};
 use crate::{
     error::{AppError, AppResult},
-    types::{RepositorySlug, Timestamp},
+    types::{Oid, RepositorySlug, Timestamp},
 };
 
 const QUERY: &str = r"
@@ -20,6 +20,12 @@ query HunkerReviewRequests($filter: String!, $after: String) {
       ... on PullRequest {
         repository { nameWithOwner }
         number title isDraft updatedAt additions deletions
+        headRefOid
+        latestReviews(last:100) { nodes { viewerDidAuthor submittedAt commit { oid } } }
+        reviewThreads(first:100) { totalCount nodes { isResolved } }
+        files(first:100) { totalCount nodes { viewerViewedState } }
+        commits(last:100) { nodes { commit { oid } } }
+        latest: commits(last:1) { nodes { commit { statusCheckRollup { state } } } }
         author { login }
         reviewers: reviewRequests(first: 100) {
           nodes {
@@ -148,6 +154,145 @@ fn reviewers<'de, D: serde::Deserializer<'de>>(input: D) -> Result<BTreeSet<Revi
         .collect())
 }
 
+#[derive(Deserialize)]
+struct Nodes<T> {
+    nodes: Vec<T>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Counted<T> {
+    total_count: usize,
+    nodes: Vec<T>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Review {
+    viewer_did_author: bool,
+    submitted_at: Option<Timestamp>,
+    commit: Option<CommitId>,
+}
+#[derive(Deserialize)]
+struct CommitId {
+    oid: Oid,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Thread {
+    is_resolved: bool,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct File {
+    viewer_viewed_state: super::activity::ViewState,
+}
+#[derive(Deserialize)]
+struct Entry<T> {
+    commit: T,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CheckStatus {
+    status_check_rollup: Option<Rollup>,
+}
+#[derive(Deserialize)]
+struct Rollup {
+    state: Ci,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "UPPERCASE")]
+pub enum Ci {
+    Success,
+    Failure,
+    Error,
+    Pending,
+    Expected,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct History {
+    head_ref_oid: Oid,
+    latest_reviews: Option<Nodes<Review>>,
+    review_threads: Counted<Thread>,
+    files: Option<Counted<File>>,
+    commits: Nodes<Entry<CommitId>>,
+    latest: Nodes<Entry<CheckStatus>>,
+}
+#[derive(Serialize)]
+#[serde(tag = "_tag", content = "count")]
+pub enum Round {
+    First,
+    Reviewed,
+    Changed,
+    Commits(usize),
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(from = "History", rename_all = "camelCase")]
+pub struct Summary {
+    pub round: Round,
+    pub ci: Option<Ci>,
+    pub unresolved: usize,
+    pub more_threads: bool,
+    pub viewed: usize,
+    pub total: usize,
+    pub more_files: bool,
+}
+
+impl From<History> for Summary {
+    fn from(value: History) -> Self {
+        let previous = value
+            .latest_reviews
+            .into_iter()
+            .flat_map(|reviews| reviews.nodes)
+            .filter(|r| r.viewer_did_author && r.submitted_at.is_some())
+            .find_map(|r| r.commit);
+        let commits = value.commits.nodes;
+        let round = match previous {
+            None => Round::First,
+            Some(last) if last.oid == value.head_ref_oid => Round::Reviewed,
+            Some(last) => commits
+                .iter()
+                .rev()
+                .position(|entry| entry.commit.oid == last.oid)
+                .map_or(Round::Changed, Round::Commits),
+        };
+        let ci = value
+            .latest
+            .nodes
+            .into_iter()
+            .next()
+            .and_then(|entry| entry.commit.status_check_rollup)
+            .map(|rollup| rollup.state);
+        let threads = value.review_threads;
+        let (viewed, total, more_files) = value.files.map_or((0, 0, true), |files| {
+            (
+                files
+                    .nodes
+                    .iter()
+                    .filter(|file| file.viewer_viewed_state == super::activity::ViewState::Viewed)
+                    .count(),
+                files.total_count,
+                files.nodes.len() < files.total_count,
+            )
+        });
+        Self {
+            round,
+            ci,
+            unresolved: threads
+                .nodes
+                .iter()
+                .filter(|thread| !thread.is_resolved)
+                .count(),
+            more_threads: threads.nodes.len() < threads.total_count,
+            viewed,
+            total,
+            more_files,
+        }
+    }
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RequestedPull {
@@ -161,6 +306,8 @@ pub struct RequestedPull {
     pub updated_at: Timestamp,
     pub additions: u32,
     pub deletions: u32,
+    #[serde(flatten)]
+    pub history: Summary,
 }
 
 #[derive(Serialize)]
@@ -267,7 +414,13 @@ mod tests {
         let result: SearchResult = serde_json::from_str(
             r#"{
             "search":{"issueCount":1,"pageInfo":{"hasNextPage":false,"endCursor":"last"},
-                "nodes":[{"repository":{"nameWithOwner":"acme/demo"},"number":5,"title":"Fix",
+                "nodes":[{"headRefOid":"2222222222222222222222222222222222222222",
+                "latestReviews":{"nodes":[{"viewerDidAuthor":true,"submittedAt":"2026-10-28T14:30:25Z","commit":{"oid":"1111111111111111111111111111111111111111"}}]},
+                "reviewThreads":{"totalCount":1,"nodes":[{"isResolved":false}]},
+                "files":{"totalCount":1,"nodes":[{"viewerViewedState":"VIEWED"}]},
+                "commits":{"nodes":[{"commit":{"oid":"1111111111111111111111111111111111111111"}},{"commit":{"oid":"2222222222222222222222222222222222222222"}}]},
+                "latest":{"nodes":[{"commit":{"statusCheckRollup":{"state":"SUCCESS"}}}]},
+                "repository":{"nameWithOwner":"acme/demo"},"number":5,"title":"Fix",
                 "reviewers":{"nodes":[
                     {"requestedReviewer":{"__typename":"User","isViewer":false}},
                     {"requestedReviewer":{"__typename":"Team","combinedSlug":"acme/ui"}},
@@ -286,6 +439,16 @@ mod tests {
         };
         assert_eq!(pull.repository.name_with_owner.to_string(), "acme/demo");
         assert_eq!(pull.number.as_u32(), 5);
+        assert!(matches!(pull.history.round, Round::Commits(1)));
+        assert!(matches!(pull.history.ci, Some(Ci::Success)));
+        assert_eq!(
+            (
+                pull.history.unresolved,
+                pull.history.viewed,
+                pull.history.total
+            ),
+            (1, 1, 1)
+        );
         assert!(pull.is_draft);
         assert!(pull.author.is_none());
         assert_eq!(

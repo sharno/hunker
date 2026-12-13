@@ -28,8 +28,17 @@ press `g r` to see GitHub's open review requests across repositories. Choose
 Each row shows **You** for a direct request and a badge for each requested team.
 Click a team badge to filter the list, then click it again to clear the filter.
 You can also filter by repository, PR number, title, or author. Select a row to
-open its diff. The **Description** tab shows the author's Markdown alongside
-Files and Commits.
+open its diff. Each row includes CI, unresolved conversations, viewed files and
+new commits since your last review. A + after a count marks a partial result on
+large PRs.
+
+Use **Conversation** for the description, general comments, reviews, commits and
+checks. Links to individual comments and reviews open the relevant event.
+**Changes since your last review** opens a read-only comparison between the
+reviewed commit and the head you opened. If history diverged, Hunker labels the
+common ancestor used by the comparison. Return to **All files** to post a
+review. Hunker checks the head before submitting and pins each submission to the
+commit you reviewed.
 
 Homebrew works on macOS and Linux. Git must be on `PATH`.
 
@@ -80,18 +89,27 @@ It assumes the default port, 5173; edit the URL if you run Hunker elsewhere.
 - Hunk headers name changed functions. Use **Functions** to jump to a change.
 - Move links connect both ends, including methods moved between owners.
   **Compare edits** shows the changes inside a moved declaration.
-- **Diff options** and **Settings** let you fold Rust tests, imports,
-  formatting, unchanged moves and generated files independently. Edited moves
-  stay expanded. Whole test files have their own setting.
+- **Symbols** searches changed declarations across the PR. **Refs** lists
+  possible definitions, callers and tests in changed files, including lines
+  outside the patch. Matches use identifier names and can include unrelated
+  symbols with the same name.
+- **Edits** groups repeated single-line call renames and argument additions or
+  removals. Divergent edits appear first. The original diff stays intact.
+- The review toolbar (the **Diff options** menu on narrow screens) and
+  **Settings** let you fold Rust tests, imports, formatting, unchanged moves and
+  generated files independently. Edited moves stay expanded. Whole test files
+  have their own setting.
 - Full-file expansion pinned to the reviewed revision
 - The PR's commits, each viewable as its own diff
 - A file tree, change search, and per-file "Mark reviewed" that opens the next
-  unreviewed file
+  unreviewed file. PR progress syncs with GitHub. Changed files that lost their
+  viewed status are flagged for re-review.
 
 ![A review thread on a diff line, with a reply box](docs/screenshots/conversation.png)
 
-- GitHub review threads on their diff lines; reply, comment, approve, or request
-  changes from Hunker
+- Use **Threads** to jump to unresolved conversations. Hunks with open
+  discussions stay expanded by default. Reply, resolve, reopen, comment, approve
+  or request changes from Hunker.
 - Merge, squash, or rebase a PR, add it to the merge queue, or turn on
   auto-merge, as `gh pr merge` does. Every merge is pinned to the head you
   reviewed, so GitHub refuses it if the branch moved.
@@ -106,19 +124,24 @@ It assumes the default port, 5173; edit the URL if you run Hunker elsewhere.
 
 Press `?` anywhere for the full list.
 
-| Keys                     | Action                                                  |
-| ------------------------ | ------------------------------------------------------- |
-| `j` / `k`                | Next / previous file                                    |
-| `n` / `p`                | Next / previous hunk                                    |
-| `v`                      | Mark the file reviewed and open the next unreviewed one |
-| `x` / `e`                | Collapse the file / show the full file                  |
-| `u` / `w` / `i`          | Split or unified / whitespace / GitHub comments         |
-| `t`                      | Filter changed files                                    |
-| `d` / `c` / `f`          | PR description / commits / changed files                |
-| `/`                      | Open a GitHub URL                                       |
-| `g c` / `g p`            | Repository code / pull requests                         |
-| `g r`                    | Review requests across repositories                     |
-| `⌘ Enter` / `Ctrl Enter` | Submit a comment                                        |
+| Keys                      | Action                                                  |
+| ------------------------- | ------------------------------------------------------- |
+| `j` / `k`                 | Next / previous file                                    |
+| Right / Left or `n` / `p` | Next / previous hunk                                    |
+| `]` / `[`                 | Next / previous unreviewed file                         |
+| `.` / `,`                 | Next / previous unresolved thread                       |
+| `}` / `{`                 | Next / previous changed function                        |
+| `'` / `;`                 | Next / previous matching diff line                      |
+| `s` / `o`                 | Find a symbol / open Conversation                       |
+| `v`                       | Mark the file reviewed and open the next unreviewed one |
+| `x` / `e`                 | Collapse the file / show the full file                  |
+| `u` / `w` / `i`           | Split or unified / whitespace / GitHub comments         |
+| `t`                       | Filter changed files                                    |
+| `d` / `c` / `f`           | PR description / commits / changed files                |
+| `/`                       | Open a GitHub URL                                       |
+| `g c` / `g p`             | Repository code / pull requests                         |
+| `g r`                     | Review requests across repositories                     |
+| `⌘ Enter` / `Ctrl Enter`  | Submit a comment                                        |
 
 URLs mirror GitHub's (`/:owner/:repo/pull/:number/files`, `/commit/:sha`,
 `/compare/:range`, `/blob/:ref/:path`), so links are safe to share and reload.

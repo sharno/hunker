@@ -3,9 +3,11 @@ module ReviewSessionTest exposing (suite)
 import Dict
 import Expect exposing (Expectation)
 import Hunker.ApiError as ApiError
+import Hunker.Domain.Activity as Activity
 import Hunker.Domain.FileRole as FileRole
 import Hunker.Domain.Git as Git
 import Hunker.Domain.Landing exposing (Landing(..), MergeAction(..), MergeMethod(..), MergeState(..), PullStatus, Readiness(..))
+import Hunker.Domain.Navigation as Navigation
 import Hunker.Domain.Review exposing (CommentAnchor(..), CommentSide(..), FileChange, FileStatus(..), ReviewAction(..), ReviewComment)
 import Hunker.Domain.Settings exposing (AnalysisOptions, Feature(..), InlineDiffMode(..), Visibility(..), Whitespace(..))
 import Hunker.Domain.Source as Source
@@ -25,7 +27,69 @@ import Time
 suite : Test
 suite =
     describe "review session isolation"
-        [ test "an old reply cannot mutate the next review" <|
+        [ test "viewed writes ignore late loads and other sessions, reject duplicates and roll back on failure" <|
+            \() ->
+                withSessions <|
+                    \first second ->
+                        let
+                            path =
+                                firstComment.path
+
+                            initial =
+                                DiffView.init first |> DiffView.restoreProgress [ ( path, Activity.Dismissed ) ]
+                        in
+                        expectJust "begin viewed" (DiffView.beginViewed path initial) <|
+                            \( saving, viewed ) ->
+                                let
+                                    error =
+                                        ApiError.transport "failed to save"
+
+                                    failed =
+                                        DiffView.finishViewed first path (Err error) saving
+                                in
+                                Expect.all
+                                    [ \_ -> Expect.equal True viewed
+                                    , \_ -> Expect.equal Nothing (DiffView.beginViewed path saving)
+                                    , \_ -> Expect.equal saving (DiffView.restoreProgress [ ( path, Activity.Unviewed ) ] saving)
+                                    , \_ -> Expect.equal saving (DiffView.finishViewed second path (Ok True) saving)
+                                    , \_ -> Expect.equal True (DiffView.dismissed (DiffView.fileState path failed))
+                                    , \_ -> Expect.equal [ ( path, error ) ] (DiffView.saveErrors failed)
+                                    ]
+                                    ()
+        , test "only the active request resolves a thread and reopening reveals its replies" <|
+            \() ->
+                withSessions <|
+                    \first second ->
+                        let
+                            loaded session =
+                                loadedCollaboration session [ firstComment, reply 12 11 firstComment.path ]
+
+                            toggle =
+                                Collaboration.beginResolution firstComment.path firstComment.id
+                        in
+                        expectJust "resolve" (toggle (loaded first)) <|
+                            \( sending, request ) ->
+                                let
+                                    done =
+                                        Collaboration.finishResolution request (Ok True) sending
+                                in
+                                expectJust "reopen" (toggle done) <|
+                                    \( opening, reopen ) ->
+                                        let
+                                            restored =
+                                                Collaboration.finishResolution reopen (Ok False) opening
+                                        in
+                                        Expect.all
+                                            [ \_ -> Expect.equal Nothing (toggle sending)
+                                            , \_ -> Expect.equal (loaded second) (Collaboration.finishResolution request (Ok True) (loaded second))
+                                            , \_ -> Expect.equal [] (Collaboration.openThreads done)
+                                            , \_ -> Expect.equal Activity.Reopen reopen.action
+                                            , \_ -> Expect.equal opening (Collaboration.finishResolution request (Ok True) opening)
+                                            , \_ -> Expect.equal [ firstComment ] (Collaboration.openThreads restored)
+                                            , \_ -> Expect.equal False (Collaboration.isThreadCollapsed 11 (Collaboration.fileState firstComment.path restored))
+                                            ]
+                                            ()
+        , test "an old reply cannot mutate the next review" <|
             \() ->
                 withSessions <|
                     \firstSession secondSession ->
@@ -185,7 +249,7 @@ suite =
                             \staleIdentity ->
                                 let
                                     state =
-                                        Analysis.complete staleIdentity { files = Dict.empty, moves = [] } inFlight
+                                        Analysis.complete staleIdentity { files = Dict.empty, navigation = Navigation.empty, moves = [] } inFlight
                                 in
                                 Expect.all
                                     [ \_ -> Expect.equal Analysis.AnalysisInFlight (Analysis.status state)
@@ -236,7 +300,7 @@ suite =
 
                             analyzed =
                                 FileIndex.fromChanges [ { changedFile | path = "src/first.elm" }, { changedFile | path = "src/second.elm" } ]
-                                    |> FileIndex.withAnalysis { files = Dict.empty, moves = [ move ] }
+                                    |> FileIndex.withAnalysis { files = Dict.empty, navigation = Navigation.empty, moves = [ move ] }
 
                             labelAt path endpoint line =
                                 FileIndex.get path analyzed

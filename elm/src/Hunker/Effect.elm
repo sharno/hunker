@@ -256,10 +256,13 @@ scrollIntoView id =
         -- styles.css at the narrow and wide breakpoints.
         stickyOffset element =
             if element.viewport.width <= 760 then
-                56
+                92
+
+            else if element.viewport.width < 1040 then
+                120
 
             else
-                120
+                156
 
         -- Lazily rendered chunks near the target take their real height
         -- only once a scroll brings them into view, which moves the target.
@@ -283,7 +286,10 @@ scrollIntoView id =
                                     |> Maybe.map (\y -> abs (element.viewport.y - y) >= 1)
                                     |> Maybe.withDefault False
                         in
-                        if attempts == 0 || displaced || abs (target - element.viewport.y) < 1 then
+                        -- Always place the first frame. An earlier key press may
+                        -- already have queued a scroll for the following frame,
+                        -- even when this target is currently aligned.
+                        if attempts == 0 || displaced || (placed /= Nothing && abs (target - element.viewport.y) < 1) then
                             Task.succeed ()
 
                         else

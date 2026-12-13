@@ -1,5 +1,13 @@
 # Hunker agent guidance
 
+## Product goals
+
+- Minimize clicks for common review actions. Keep diff options visible and
+  directly usable in the toolbar whenever space permits. Use a compact menu only
+  on narrow screens. Offer keyboard shortcuts alongside the controls.
+- Match GitHub's design and navigation while keeping frequent actions within
+  easy reach. Test both desktop access and narrow layouts.
+
 ## Architecture
 
 - The browser application is Elm 0.19.2 under `elm/src`; Rust/Axum owns the
@@ -120,8 +128,8 @@
   dispatcher and the `?` dialog both read it. Keys act only outside text fields
   and without Cmd, Ctrl, or Alt. Main owns the `g` chord and the dialog; pages
   run a command through the same messages their controls send, so a shortcut
-  never has its own transition. `n`/`p` step from a hunk cursor that counts only
-  while its file is selected; it never follows scrolling.
+  never has its own transition. Right/Left and `n`/`p` step from a hunk cursor
+  that counts only while its file is selected; it never follows scrolling.
 - Comment fields submit on Cmd/Ctrl+Enter through `Keyboard.onSubmitShortcut`.
 - Always match GitHub's design. For UI changes, compare the corresponding GitHub
   view in the browser and match its layout, spacing, typography, and control
@@ -144,11 +152,17 @@
   Selecting a file opens it. Nothing is marked reviewed automatically, and
   review progress counts collapsed-by-role files apart from the rest.
 - Only hunks tagged as tests, imports, formatting or exact moves start
-  collapsed. Code notes carry navigation targets and stay expanded. Both sides
-  key hunks by their header starts through `Hunker.Diff.hunkId`.
+  collapsed. Keep files and hunks with unresolved discussions expanded by
+  default, and honor explicit reviewer overrides. Code notes carry navigation
+  targets and stay expanded. Both sides key hunks by their header starts through
+  `Hunker.Diff.hunkId`.
 - Use a shrinkable `minmax(0, 1fr)` code track, `min-width: 0`,
   `white-space: break-spaces`, and `overflow-wrap: anywhere` for diff code.
   Verify split columns with a real-browser layout test.
+- Pin all review submissions to the reviewed head and reject stale submissions.
+  GitHub activity and viewed-file progress are viewer-specific. Keep them out of
+  immutable diff snapshots. Semantic reference and repeated-edit hints must
+  never hide a change.
 - Bind GitHub inline comments to the loaded head OID, path, side, and a real
   patch line. Full-file synthetic context is not a valid GitHub anchor.
 - `Hunker.Review.Landing` owns a pull request's merge status and the one landing

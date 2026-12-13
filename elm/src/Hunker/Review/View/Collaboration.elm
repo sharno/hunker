@@ -12,6 +12,7 @@ import Html.Events exposing (onClick, onInput, onSubmit)
 import Hunker.ApiError as ApiError exposing (ApiError)
 import Hunker.Domain.Review as Review exposing (CommentSide, ReviewAction(..), ReviewComment)
 import Hunker.Keyboard as Keyboard
+import Hunker.Remote exposing (Remote(..))
 import Hunker.Review.Collaboration as Collaboration exposing (Inline(..), ReplyDraft(..), ReviewDraft(..), ReviewOutcome(..), Thread)
 import Hunker.Target as Target
 import Hunker.View.GitHubMarkdown as GitHubMarkdown
@@ -21,6 +22,7 @@ import Hunker.View.Time as TimeView
 
 type alias Actions msg =
     { toggleThread : String -> Int -> msg
+    , toggleResolution : String -> Int -> msg
     , changeReply : String -> Int -> String -> msg
     , submitReply : String -> Int -> msg
     , changeInlineBody : String -> String -> msg
@@ -208,6 +210,28 @@ threadView selection actions collaboration path thread =
     article [ id (Target.commentAnchor root.id), classList [ ( "github-review-thread", True ), ( "is-resolved", root.resolved ), ( "is-linked", selection == Just (Target.Comment root.id) ) ] ]
         [ header [ class "review-thread-header" ]
             [ commentMeta root
+            , case Collaboration.resolution root.id collaboration of
+                Loading _ ->
+                    button [ type_ "button", disabled True ]
+                        [ text
+                            (if root.resolved then
+                                "Reopening…"
+
+                             else
+                                "Resolving…"
+                            )
+                        ]
+
+                _ ->
+                    button [ type_ "button", class "thread-action", onClick (actions.toggleResolution path root.id) ]
+                        [ text
+                            (if root.resolved then
+                                "Reopen"
+
+                             else
+                                "Resolve conversation"
+                            )
+                        ]
             , button
                 [ type_ "button"
                 , attribute "aria-label"
@@ -246,6 +270,12 @@ threadView selection actions collaboration path thread =
                 , Icon.disclosure collapsed
                 ]
             ]
+        , case Collaboration.resolution root.id collaboration of
+            Failure _ error ->
+                div [ class "form-error", attribute "role" "alert" ] [ text (ApiError.message error) ]
+
+            _ ->
+                text ""
         , if collapsed then
             text ""
 

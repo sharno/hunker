@@ -173,9 +173,17 @@ view actions selection layout_ lineOptions_ defaultVisibility githubFileUrl file
                 [ functionPicker config file.path
                 , fullFileButton config.actions file.path fullFile
                 , a [ href config.githubFileUrl, attribute "title" "Open on GitHub", attribute "aria-label" "Open on GitHub" ] [ Icon.view Icon.LinkExternal ]
-                , button [ type_ "button", onClick (config.actions.toggleReviewed file.path) ]
+                , if DiffView.dismissed config.diff then
+                    span [ class "changed-review" ] [ text "Changed since review" ]
+
+                  else
+                    text ""
+                , button [ type_ "button", disabled (DiffView.saving config.diff), onClick (config.actions.toggleReviewed file.path) ]
                     [ text
-                        (if reviewed then
+                        (if DiffView.saving config.diff then
+                            "Saving…"
+
+                         else if reviewed then
                             "Reviewed"
 
                          else
@@ -563,11 +571,33 @@ hunkView config file hunk =
                                 ""
                            )
 
+        discussion =
+            Collaboration.unresolved config.collaboration
+                |> List.any
+                    (\root ->
+                        case root.anchor of
+                            Review.OnLine LeftSide n ->
+                                Target.touches (Target.single Diff.OldSide n) hunk
+
+                            Review.OnLine RightSide n ->
+                                Target.touches (Target.single Diff.NewSide n) hunk
+
+                            Review.OutdatedLine _ _ ->
+                                False
+
+                            Review.OnFile ->
+                                False
+                    )
+
         visibility =
             DiffView.hunkVisibility
                 (case fold of
                     Just _ ->
-                        Collapsed
+                        if discussion then
+                            Expanded
+
+                        else
+                            Collapsed
 
                     Nothing ->
                         Expanded
@@ -579,7 +609,7 @@ hunkView config file hunk =
             visibility == Collapsed
 
         rows =
-            Diff.splitRows (ignoresWhitespace config.lineOptions && fold /= Just FormattingHunk && not (linked config hunk)) hunk
+            Diff.splitRows (ignoresWhitespace config.lineOptions && not discussion && fold /= Just FormattingHunk && not (linked config hunk)) hunk
 
         selected =
             { config | highlighted = Target.highlight config.target rows }
@@ -869,7 +899,7 @@ fullFileDiff : Config msg -> FileChange -> FullFile -> Html msg
 fullFileDiff config file full =
     let
         rows =
-            Diff.fullFileRows (ignoresWhitespace config.lineOptions && config.target == Nothing) (preparedHunks config) full.oldText full.newText
+            Diff.fullFileRows (ignoresWhitespace config.lineOptions && config.target == Nothing && List.isEmpty (Collaboration.unresolved config.collaboration)) (preparedHunks config) full.oldText full.newText
 
         -- Unchanged lines outside a patch have URLs but no GitHub review
         -- position. Index valid anchors once, never scan hunks per cell.

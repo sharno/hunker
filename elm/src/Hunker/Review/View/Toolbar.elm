@@ -43,6 +43,7 @@ view config =
                 (case config.pullTabs of
                     Just pull ->
                         [ segment (pull.current == PullDescription) (pull.select PullDescription) "Description"
+                        , segment (isConversation pull.current) (pull.select (PullConversation Nothing)) "Conversation"
                         , segment (showsFiles pull.current) (pull.select (PullFiles Nothing)) "Files"
                         , segment (pull.current == PullCommits) (pull.select PullCommits) "Commits"
                         ]
@@ -63,6 +64,16 @@ view config =
             diffToolbar config tabs
 
 
+isConversation : PullView -> Bool
+isConversation current =
+    case current of
+        PullConversation _ ->
+            True
+
+        _ ->
+            False
+
+
 showsFiles : PullView -> Bool
 showsFiles current =
     case current of
@@ -71,6 +82,12 @@ showsFiles current =
 
         PullCommitFiles _ _ ->
             True
+
+        PullSince _ _ _ ->
+            True
+
+        PullConversation _ ->
+            False
 
         PullDescription ->
             False
@@ -146,8 +163,8 @@ diffToolbar config tabs =
 
 optionField : Config msg -> String -> Settings.Select a -> Html msg
 optionField config name control =
-    label [ class "diff-option-field" ]
-        [ text name
+    label [ class "diff-option-field", attribute "title" name ]
+        [ span [] [ text name ]
         , select [ attribute "aria-label" name, SettingsView.onSelect control config.changeSetting ]
             (SettingsView.options control .short config.settings)
         ]
@@ -165,9 +182,50 @@ toggle config control =
             Settings.toggleIsOn control config.settings
     in
     label [ class "filter-toggle", attribute "title" (Settings.toggleLabel control).hint ]
-        [ input [ type_ "checkbox", checked on, onCheck (Settings.toggleChange control >> config.changeSetting) ] []
-        , text (Settings.toggleLabel control).title
+        [ input [ type_ "checkbox", attribute "aria-label" (Settings.toggleLabel control).title, checked on, onCheck (Settings.toggleChange control >> config.changeSetting) ] []
+        , span [ class "option-long" ] [ text (Settings.toggleLabel control).title ]
+        , span [ class "option-short" ] [ text (shortToggle control) ]
         ]
+
+
+shortToggle : Toggle -> String
+shortToggle control =
+    case control of
+        WhitespaceToggle ->
+            "Ignore whitespace"
+
+        SemanticToggle ->
+            "Semantic"
+
+        SyntaxToggle ->
+            "Syntax"
+
+        DiffColorsToggle ->
+            "Diff colors"
+
+        ReviewsToggle ->
+            "Reviews"
+
+        TestHunksToggle ->
+            "Tests"
+
+        ImportHunksToggle ->
+            "Imports"
+
+        FormattingToggle ->
+            "Formatting"
+
+        MovesToggle ->
+            "Moves"
+
+        RoleToggle role ->
+            FileRole.plural role
+
+        SidebarToggle ->
+            "Sidebar"
+
+        TopBarToggle ->
+            "Top bar"
 
 
 segment : Bool -> msg -> String -> Html msg

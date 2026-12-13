@@ -18,7 +18,9 @@ use crate::{
         CommentAnchor, CommentSide, Landing, MergeMethod, MergeState, PullNumber, PullRequestState,
         PullRequestStatus, PullStage, PullStatus, PullsPage, Readiness, RepositoryPullRequest,
         RepositoryPullsPage, ReviewComment, ReviewRequests, Stack, StackEntry,
-        review_requests::{Account, Repository, RequestedPull, Reviewer},
+        activity::{Activity, Check, Detail, Event, ViewResult, ViewState, ViewedFile},
+        review_requests::{Account, Ci, Repository, RequestedPull, Reviewer, Round, Summary},
+        reviews::ThreadStatus,
     },
     hunks::{FunctionTarget, HunkKind, HunkNote},
     local::{
@@ -92,6 +94,56 @@ const FIXTURES: &[Fixture] = &[
     }),
     ("repositoryCommits", || json(&repository_commits())),
     ("repositoryPulls", || json(&repository_pulls())),
+    ("threadStatus", || json(&ThreadStatus { resolved: true })),
+    ("viewResult", || json(&ViewResult { viewed: true })),
+    ("activity", || {
+        let event = |detail| Event {
+            author: "agent".into(),
+            at: timestamp("2026-08-10T12:00:00Z"),
+            detail,
+        };
+        json(&Activity {
+            head_oid: oid('2'),
+            last_review: Some(oid('1')),
+            files: vec![
+                ViewedFile {
+                    path: path("a.rs"),
+                    viewer_viewed_state: ViewState::Viewed,
+                },
+                ViewedFile {
+                    path: path("b.rs"),
+                    viewer_viewed_state: ViewState::Dismissed,
+                },
+                ViewedFile {
+                    path: path("c.rs"),
+                    viewer_viewed_state: ViewState::Unviewed,
+                },
+            ],
+            events: vec![
+                event(Detail::Action {
+                    label: "requested a review",
+                }),
+                event(Detail::Comment {
+                    body: "Please check".into(),
+                    url: "https://github.com/acme/demo/pull/42#issuecomment-5".into(),
+                }),
+                event(Detail::Commit {
+                    title: "Fix".into(),
+                    oid: oid('1'),
+                }),
+                event(Detail::Review {
+                    body: "Looks good".into(),
+                    url: "https://github.com/acme/demo/pull/42#pullrequestreview-7".into(),
+                    state: "APPROVED".into(),
+                }),
+            ],
+            checks: vec![Check {
+                name: "Tests".into(),
+                state: "SUCCESS".into(),
+                url: None,
+            }],
+        })
+    }),
     ("reviewComments", || json(&review_comments())),
     ("reviewDocument", || json(&review_document())),
     ("reviewRequests", || json(&review_requests())),
@@ -206,6 +258,15 @@ fn review_requests() -> ReviewRequests {
             repository: Repository {
                 name_with_owner: RepositorySlug::parse("example/hunker")
                     .expect("valid fixture repository"),
+            },
+            history: Summary {
+                round: Round::Commits(2),
+                ci: Some(Ci::Success),
+                unresolved: 1,
+                more_threads: false,
+                viewed: 3,
+                total: 5,
+                more_files: false,
             },
             number: PullNumber::parse("42").expect("valid fixture PR number"),
             title: "Improve the greeting".to_owned(),
@@ -391,7 +452,41 @@ fn repository_commits() -> RepositoryCommits {
 }
 
 fn analysis_snapshot() -> AnalysisSnapshot {
+    use crate::semantic::navigation::{Group, Kind, Location, Navigation, Site, Symbol, Usage};
+    let location = Location {
+        path: path("src/main.rs"),
+        side: Side::New,
+        line: 36,
+    };
+    let site = |kind| Site {
+        kind,
+        location: location.clone(),
+        preview: "run()".into(),
+    };
     AnalysisSnapshot {
+        navigation: Navigation {
+            symbols: vec![Symbol {
+                name: "run".into(),
+                label: "run".into(),
+                kind: Kind::Function,
+                location: location.clone(),
+            }],
+            references: [(
+                "run".into(),
+                vec![
+                    site(Usage::Call),
+                    site(Usage::Test),
+                    site(Usage::Definition),
+                    site(Usage::Reference),
+                ],
+            )]
+            .into(),
+            groups: vec![Group {
+                pattern: "old → run".into(),
+                matches: vec![site(Usage::Call), site(Usage::Call)],
+                exceptions: vec![site(Usage::Reference)],
+            }],
+        },
         files: vec![
             FileAnalysis {
                 path: path("src/main.rs"),

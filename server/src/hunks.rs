@@ -46,6 +46,10 @@ static RUST_TEST_ATTRIBUTE: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 impl Regions {
+    pub(crate) fn is_test(&self, line: usize) -> bool {
+        self.tests.covers(line)
+    }
+
     pub fn read(language: Language, tree: &tree_sitter::Tree, source: &str) -> Self {
         let root = tree.root_node();
         let whole_file = (1, source.lines().count().max(1));
@@ -220,7 +224,7 @@ pub struct PatchHunk {
     pub lines: ChangedLines,
 }
 
-fn patch_hunks(patch: &str) -> Vec<PatchHunk> {
+pub(crate) fn patch_hunks(patch: &str) -> Vec<PatchHunk> {
     struct Cursor {
         old: usize,
         new: usize,

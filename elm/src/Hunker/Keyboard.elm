@@ -54,6 +54,16 @@ type GlobalCommand
 type ReviewCommand
     = NextFile
     | PreviousFile
+    | ShowSymbols
+    | ShowConversation
+    | NextUnreviewed
+    | PreviousUnreviewed
+    | NextThread
+    | PreviousThread
+    | NextFunction
+    | PreviousFunction
+    | NextMatch
+    | PreviousMatch
     | NextHunk
     | PreviousHunk
     | MarkViewed
@@ -130,6 +140,15 @@ reviewBindings : List Binding
 reviewBindings =
     [ { keys = Key "j", command = Review NextFile, description = "Next file" }
     , { keys = Key "k", command = Review PreviousFile, description = "Previous file" }
+    , { keys = Key "ArrowRight", command = Review NextHunk, description = "Next hunk" }
+    , { keys = Key "ArrowLeft", command = Review PreviousHunk, description = "Previous hunk" }
+    , { keys = Key "s", command = Review ShowSymbols, description = "Find a changed symbol" }
+    , { keys = Key "]", command = Review NextUnreviewed, description = "Next unreviewed file" }
+    , { keys = Key "[", command = Review PreviousUnreviewed, description = "Previous unreviewed file" }
+    , { keys = Key "}", command = Review NextFunction, description = "Next changed function" }
+    , { keys = Key "{", command = Review PreviousFunction, description = "Previous changed function" }
+    , { keys = Key "'", command = Review NextMatch, description = "Next search result" }
+    , { keys = Key ";", command = Review PreviousMatch, description = "Previous search result" }
     , { keys = Key "n", command = Review NextHunk, description = "Next hunk" }
     , { keys = Key "p", command = Review PreviousHunk, description = "Previous hunk" }
     , { keys = Key "v", command = Review MarkViewed, description = "Mark file reviewed and open the next one" }
@@ -145,7 +164,10 @@ reviewBindings =
 
 pullBindings : List Binding
 pullBindings =
-    [ { keys = Key "c", command = Review ShowCommits, description = "Show the commits" }
+    [ { keys = Key "o", command = Review ShowConversation, description = "Show the conversation" }
+    , { keys = Key ".", command = Review NextThread, description = "Next unresolved thread" }
+    , { keys = Key ",", command = Review PreviousThread, description = "Previous unresolved thread" }
+    , { keys = Key "c", command = Review ShowCommits, description = "Show the commits" }
     , { keys = Key "d", command = Review ShowDescription, description = "Show the pull request description" }
     , { keys = Key "f", command = Review ShowFiles, description = "Show the changed files" }
     ]
