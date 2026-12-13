@@ -6,13 +6,14 @@ module Hunker.Review.View.Collaboration exposing
     , reviewComposer
     )
 
-import Html exposing (Html, article, button, div, form, h2, header, span, strong, text, textarea)
-import Html.Attributes exposing (attribute, class, classList, disabled, id, placeholder, title, type_, value)
+import Html exposing (Html, a, article, button, div, form, h2, header, span, strong, text, textarea)
+import Html.Attributes exposing (attribute, class, classList, disabled, href, id, placeholder, title, type_, value)
 import Html.Events exposing (onClick, onInput, onSubmit)
 import Hunker.ApiError as ApiError exposing (ApiError)
 import Hunker.Domain.Review as Review exposing (CommentSide, ReviewAction(..), ReviewComment)
 import Hunker.Keyboard as Keyboard
 import Hunker.Review.Collaboration as Collaboration exposing (Inline(..), ReplyDraft(..), ReviewDraft(..), ReviewOutcome(..), Thread)
+import Hunker.Target as Target
 import Hunker.View.GitHubMarkdown as GitHubMarkdown
 import Hunker.View.Icon as Icon
 import Hunker.View.Time as TimeView
@@ -30,24 +31,24 @@ type alias Actions msg =
     }
 
 
-lineThreads : Actions msg -> Collaboration.FileState -> String -> CommentSide -> Int -> Html msg
-lineThreads actions collaboration path side lineNumber =
+lineThreads : Maybe Target.Target -> Actions msg -> Collaboration.FileState -> String -> CommentSide -> Int -> Html msg
+lineThreads selection actions collaboration path side lineNumber =
     case Collaboration.threadsAt side lineNumber collaboration of
         [] ->
             text ""
 
         threads ->
-            div [ class "inline-review-threads" ] (List.map (threadView actions collaboration path) threads)
+            div [ class "inline-review-threads" ] (List.map (threadView selection actions collaboration path) threads)
 
 
-detachedThreads : Actions msg -> Collaboration.FileState -> String -> Html msg
-detachedThreads actions collaboration path =
+detachedThreads : Maybe Target.Target -> Actions msg -> Collaboration.FileState -> String -> Html msg
+detachedThreads selection actions collaboration path =
     case Collaboration.detachedThreads collaboration of
         [] ->
             text ""
 
         threads ->
-            div [ class "detached-review-threads" ] (List.map (threadView actions collaboration path) threads)
+            div [ class "detached-review-threads" ] (List.map (threadView selection actions collaboration path) threads)
 
 
 inlineComposer : Actions msg -> Collaboration.FileState -> String -> String -> Html msg
@@ -195,8 +196,8 @@ reviewSuccessMessage action =
             "Changes requested on GitHub."
 
 
-threadView : Actions msg -> Collaboration.FileState -> String -> Thread -> Html msg
-threadView actions collaboration path thread =
+threadView : Maybe Target.Target -> Actions msg -> Collaboration.FileState -> String -> Thread -> Html msg
+threadView selection actions collaboration path thread =
     let
         root =
             thread.root
@@ -204,35 +205,46 @@ threadView actions collaboration path thread =
         collapsed =
             Collaboration.isThreadCollapsed root.id collaboration
     in
-    article [ classList [ ( "github-review-thread", True ), ( "is-resolved", root.resolved ) ] ]
-        [ button
-            [ type_ "button"
-            , class "review-thread-header"
-            , attribute "aria-expanded"
-                (if collapsed then
-                    "false"
-
-                 else
-                    "true"
-                )
-            , onClick (actions.toggleThread path root.id)
-            ]
+    article [ id (Target.commentAnchor root.id), classList [ ( "github-review-thread", True ), ( "is-resolved", root.resolved ), ( "is-linked", selection == Just (Target.Comment root.id) ) ] ]
+        [ header [ class "review-thread-header" ]
             [ commentMeta root
-            , if root.resolved then
-                span [ class "resolved-tag" ] [ text "Resolved" ]
+            , button
+                [ type_ "button"
+                , attribute "aria-label"
+                    ((if collapsed then
+                        "Expand"
 
-              else
-                text ""
-            , case root.anchor of
-                Review.OutdatedLine side line ->
-                    span [ class "resolved-tag" ] [ text ("Outdated · " ++ Review.commentSideToString side ++ " " ++ String.fromInt line) ]
+                      else
+                        "Collapse"
+                     )
+                        ++ " thread by "
+                        ++ root.author
+                    )
+                , attribute "aria-expanded"
+                    (if collapsed then
+                        "false"
 
-                Review.OnLine _ _ ->
+                     else
+                        "true"
+                    )
+                , onClick (actions.toggleThread path root.id)
+                ]
+                [ if root.resolved then
+                    span [ class "resolved-tag" ] [ text "Resolved" ]
+
+                  else
                     text ""
+                , case root.anchor of
+                    Review.OutdatedLine side line ->
+                        span [ class "resolved-tag" ] [ text ("Outdated · " ++ Review.commentSideToString side ++ " " ++ String.fromInt line) ]
 
-                Review.OnFile ->
-                    text ""
-            , Icon.disclosure collapsed
+                    Review.OnLine _ _ ->
+                        text ""
+
+                    Review.OnFile ->
+                        text ""
+                , Icon.disclosure collapsed
+                ]
             ]
         , if collapsed then
             text ""
@@ -240,7 +252,7 @@ threadView actions collaboration path thread =
           else
             div [ class "review-thread-body" ]
                 (GitHubMarkdown.view root.body
-                    :: List.map commentBody thread.replies
+                    :: List.map (commentBody selection) thread.replies
                     ++ [ replyComposer actions collaboration path root.id ]
                 )
         ]
@@ -256,13 +268,13 @@ commentMeta comment =
             Nothing ->
                 text ""
         , strong [] [ text comment.author ]
-        , TimeView.compact comment.createdAt
+        , a [ href ("#" ++ Target.commentAnchor comment.id), title "Link to this comment" ] [ TimeView.compact comment.createdAt ]
         ]
 
 
-commentBody : ReviewComment -> Html msg
-commentBody comment =
-    div [ class "github-review-reply" ]
+commentBody : Maybe Target.Target -> ReviewComment -> Html msg
+commentBody selection comment =
+    div [ classList [ ( "github-review-reply", True ), ( "is-linked", selection == Just (Target.Comment comment.id) ) ], id (Target.commentAnchor comment.id) ]
         [ header [] [ commentMeta comment ]
         , GitHubMarkdown.view comment.body
         ]

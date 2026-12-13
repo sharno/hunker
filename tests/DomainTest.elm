@@ -39,7 +39,7 @@ suite =
                             Git.repositoryId "example" "hunker"
 
                         description =
-                            { repository = repository, subject = Route.PullRequest 42 PullDescription }
+                            { repository = repository, target = Nothing, subject = Route.PullRequest 42 PullDescription }
 
                         files =
                             Route.selectFile "src/main.rs" description
@@ -51,12 +51,35 @@ suite =
                         , \_ -> Expect.equal Nothing (Route.selectedPath description)
                         ]
                         ()
+            , test "preserves GitHub review targets through paste and canonical paths" <|
+                \() ->
+                    let
+                        hash =
+                            "diff-" ++ String.repeat 64 "a"
+
+                        canonical url =
+                            Route.fromGithubString ("https://github.com/acme/demo/" ++ url) |> Result.map Route.toPath
+
+                        cases =
+                            [ ( "pull/7#discussion_r4902107544", "pull/7/files#discussion_r4902107544" )
+                            , ( "pull/7/changes#r4902107544", "pull/7/files#discussion_r4902107544" )
+                            , ( "pull/7#issue-928", "pull/7/description" )
+                            , ( "pull/7/changes#" ++ hash, "pull/7/files#" ++ hash )
+                            , ( "pull/7/commits/abc#" ++ hash ++ "L5", "pull/7/commits/abc#" ++ hash ++ "L5" )
+                            , ( "commit/abc#" ++ hash ++ "L5-R10", "commit/abc#" ++ hash ++ "L5-R10" )
+                            , ( "compare/main...feature/foo#" ++ hash ++ "R8-R9", "compare/main...feature%2Ffoo#" ++ hash ++ "R8-R9" )
+                            , ( "pull/7#r-5", "pull/7/files" )
+                            , ( "pull/7#diff-invalidR20", "pull/7/files" )
+                            ]
+                    in
+                    Expect.equal (List.map (Tuple.second >> (++) "/acme/demo/" >> Ok) cases) (List.map (Tuple.first >> canonical) cases)
             , test "round trips a selected PR file" <|
                 \() ->
                     routeFrom "http://localhost:8787/oven-sh/bun/pull/36745/files/src/cli.ts"
                         |> Expect.equal
                             (Review
                                 { repository = Git.repositoryId "oven-sh" "bun"
+                                , target = Nothing
                                 , subject = Route.PullRequest 36745 (PullFiles (Just "src/cli.ts"))
                                 }
                             )
@@ -66,6 +89,7 @@ suite =
                         |> Expect.equal
                             (Review
                                 { repository = Git.repositoryId "oven-sh" "bun"
+                                , target = Nothing
                                 , subject = Route.PullRequest 36745 (PullFiles Nothing)
                                 }
                             )
@@ -89,11 +113,11 @@ suite =
                         route =
                             Repository
                                 { repository = Git.repositoryId "acme" "demo"
-                                , view = FilesView { ref = Just "main", file = Just { path = "src/a.rs", line = Just 42 }, search = Search "needle" LiteralSearch }
+                                , view = FilesView { ref = Just "main", file = Just { path = "src/a.rs", line = Just { first = 42, last = 50 } }, search = Search "needle" LiteralSearch }
                                 }
                     in
                     Expect.all
-                        [ \_ -> Expect.equal "/acme/demo/blob/main/src/a.rs?q=needle#L42" (Route.toPath route)
+                        [ \_ -> Expect.equal "/acme/demo/blob/main/src/a.rs?q=needle#L42-L50" (Route.toPath route)
                         , \_ -> Expect.equal route (routeFrom ("http://localhost:8787" ++ Route.toPath route))
                         , \_ -> Expect.equal (Ok route) (Route.fromGithubString "https://github.com/acme/demo/blob/main/src/a.rs?q=needle#L42-L50")
                         ]
@@ -102,7 +126,7 @@ suite =
                 \() ->
                     let
                         route =
-                            Review { repository = Git.repositoryId "mohamed-rdr" "hunker", subject = Route.Commit "6b0dfa8" (Just "elm/src/Hunker/Page/Review.elm") }
+                            Review { repository = Git.repositoryId "mohamed-rdr" "hunker", target = Nothing, subject = Route.Commit "6b0dfa8" (Just "elm/src/Hunker/Page/Review.elm") }
 
                         path =
                             Route.toPath route
@@ -117,7 +141,7 @@ suite =
                     let
                         location =
                             Route.selectFile "src/a.rs"
-                                { repository = Git.repositoryId "acme" "demo", subject = Route.PullRequest 7 (PullCommitFiles "abc1234" Nothing) }
+                                { repository = Git.repositoryId "acme" "demo", target = Nothing, subject = Route.PullRequest 7 (PullCommitFiles "abc1234" Nothing) }
                     in
                     Expect.all
                         [ \_ -> Expect.equal (Route.PullRequest 7 (PullCommitFiles "abc1234" (Just "src/a.rs"))) location.subject
@@ -128,7 +152,7 @@ suite =
                 \() ->
                     let
                         pull view =
-                            Review { repository = Git.repositoryId "acme" "demo", subject = Route.PullRequest 7 view }
+                            Review { repository = Git.repositoryId "acme" "demo", target = Nothing, subject = Route.PullRequest 7 view }
                     in
                     Expect.all
                         [ \_ -> Expect.equal True (Route.sameScreen (pull (PullFiles (Just "a.rs"))) (pull (PullFiles (Just "b.rs"))))
@@ -141,7 +165,7 @@ suite =
                 \() ->
                     let
                         route =
-                            Review { repository = Git.repositoryId "mohamed-rdr" "hunker", subject = Route.Compare "main...feature/elm" (Just "server/src/main.rs") }
+                            Review { repository = Git.repositoryId "mohamed-rdr" "hunker", target = Nothing, subject = Route.Compare "main...feature/elm" (Just "server/src/main.rs") }
                     in
                     Expect.equal route (routeFrom ("http://localhost:8787" ++ Route.toPath route))
             , test "accepts only repository and review locations from pasted URLs" <|
@@ -385,7 +409,7 @@ suite =
                     expectDecodes Review.analysisSnapshotDecoder ContractFixtures.analysisSnapshot <|
                         \snapshot ->
                             Expect.all
-                                [ \_ -> Expect.equal [ "moved" ] (List.map .label snapshot.moves)
+                                [ \_ -> Expect.equal [ "moved", "run" ] (List.map .label snapshot.moves)
                                 , \_ ->
                                     case Dict.get "src/main.rs" snapshot.files |> Maybe.map .wordDiff of
                                         Just (Review.FeatureComplete changes) ->
@@ -399,6 +423,8 @@ suite =
                                             Expect.equal
                                                 [ ( 1, Review.ImportHunk { added = 2, removed = 1 } )
                                                 , ( 20, Review.TestHunk )
+                                                , ( 30, Review.FormattingHunk )
+                                                , ( 35, Review.CodeHunk )
                                                 , ( 40, Review.MovedHunk "src/a.rs" )
                                                 ]
                                                 (List.map (\note -> ( note.oldStart, note.kind )) notes)
@@ -489,6 +515,7 @@ semanticMove =
     , preview = "function calculate()"
     , kind = "function_declaration"
     , label = "calculate"
+    , matched = Review.ExactMove
     }
 
 

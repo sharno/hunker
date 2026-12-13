@@ -17,6 +17,7 @@ module Hunker.Domain.Settings exposing
     , decoder
     , documentDecoder
     , encode
+    , foldingToggles
     , inlineDiffModeToString
     , inlineSelect
     , layoutSelect
@@ -74,6 +75,9 @@ type alias Settings =
     , whitespace : Whitespace
     , semantic : Feature
     , collapseTestHunks : Feature
+    , collapseImportHunks : Feature
+    , collapseFormatting : Feature
+    , collapseMoves : Feature
     , inlineDiffMode : InlineDiffMode
     , syntaxHighlighting : Feature
     , diffColors : Feature
@@ -101,6 +105,9 @@ type Change
     | SetWhitespace Whitespace
     | SetSemantic Feature
     | SetCollapseTestHunks Feature
+    | SetCollapseImportHunks Feature
+    | SetCollapseFormatting Feature
+    | SetCollapseMoves Feature
     | SetInlineDiffMode InlineDiffMode
     | SetSyntaxHighlighting Feature
     | SetDiffColors Feature
@@ -133,6 +140,15 @@ apply change settings =
 
         SetCollapseTestHunks value ->
             { settings | collapseTestHunks = value }
+
+        SetCollapseImportHunks value ->
+            { settings | collapseImportHunks = value }
+
+        SetCollapseFormatting value ->
+            { settings | collapseFormatting = value }
+
+        SetCollapseMoves value ->
+            { settings | collapseMoves = value }
 
         SetInlineDiffMode value ->
             { settings | inlineDiffMode = value }
@@ -174,6 +190,9 @@ type alias AnalysisOptions =
     { whitespace : Whitespace
     , semantic : Feature
     , testHunks : Feature
+    , importHunks : Feature
+    , formatting : Feature
+    , moveHunks : Feature
     , syntax : Feature
     , inlineDiff : InlineDiffMode
     }
@@ -184,6 +203,9 @@ analysisOptions settings =
     { whitespace = settings.whitespace
     , semantic = settings.semantic
     , testHunks = settings.collapseTestHunks
+    , importHunks = settings.collapseImportHunks
+    , formatting = settings.collapseFormatting
+    , moveHunks = settings.collapseMoves
     , syntax = settings.syntaxHighlighting
     , inlineDiff = settings.inlineDiffMode
     }
@@ -191,7 +213,7 @@ analysisOptions settings =
 
 requestsAnalysis : AnalysisOptions -> Bool
 requestsAnalysis options =
-    options.semantic == Enabled || options.testHunks == Enabled || options.syntax == Enabled || options.inlineDiff /= InlineOff
+    List.member Enabled [ options.semantic, options.testHunks, options.importHunks, options.formatting, options.moveHunks, options.syntax ] || options.inlineDiff /= InlineOff
 
 
 
@@ -204,12 +226,20 @@ type Toggle
     = WhitespaceToggle
     | SemanticToggle
     | TestHunksToggle
+    | ImportHunksToggle
+    | FormattingToggle
+    | MovesToggle
     | SyntaxToggle
     | DiffColorsToggle
     | SidebarToggle
     | ReviewsToggle
     | TopBarToggle
     | RoleToggle FileRole
+
+
+foldingToggles : List Toggle
+foldingToggles =
+    [ TestHunksToggle, ImportHunksToggle, FormattingToggle, MovesToggle ]
 
 
 {-| Whether panels of `role` start expanded or collapsed in a review.
@@ -241,6 +271,15 @@ toggleIsOn control settings =
 
         TestHunksToggle ->
             settings.collapseTestHunks == Enabled
+
+        ImportHunksToggle ->
+            settings.collapseImportHunks == Enabled
+
+        FormattingToggle ->
+            settings.collapseFormatting == Enabled
+
+        MovesToggle ->
+            settings.collapseMoves == Enabled
 
         SyntaxToggle ->
             settings.syntaxHighlighting == Enabled
@@ -294,6 +333,15 @@ toggleChange control on =
         TestHunksToggle ->
             SetCollapseTestHunks feature
 
+        ImportHunksToggle ->
+            SetCollapseImportHunks feature
+
+        FormattingToggle ->
+            SetCollapseFormatting feature
+
+        MovesToggle ->
+            SetCollapseMoves feature
+
         SyntaxToggle ->
             SetSyntaxHighlighting feature
 
@@ -313,36 +361,44 @@ toggleChange control on =
             SetRoleVisibility role collapsed
 
 
-toggleLabel : Toggle -> { title : String, short : String, hint : String }
+toggleLabel : Toggle -> { title : String, hint : String }
 toggleLabel control =
     case control of
         WhitespaceToggle ->
-            { title = "Ignore whitespace", short = "Ignore whitespace", hint = "Hide whitespace-only replacements." }
+            { title = "Ignore whitespace", hint = "Hide whitespace-only replacements." }
 
         SemanticToggle ->
-            { title = "Semantic analysis", short = "Semantic", hint = "Summarize declarations and dependencies. Fold imports and exact moves." }
+            { title = "Semantic analysis", hint = "Navigate changed functions, compare moved code and review dependencies." }
 
         TestHunksToggle ->
-            { title = "Collapse test hunks", short = "Collapse test hunks", hint = "Fold changes confined to Rust test code, even when semantic analysis is off." }
+            { title = "Collapse test hunks", hint = "Fold changes confined to Rust test code, even when semantic analysis is off." }
+
+        ImportHunksToggle ->
+            { title = "Collapse imports", hint = "Fold hunks that only change imports or module declarations." }
+
+        FormattingToggle ->
+            { title = "Collapse formatting", hint = "Fold whitespace changes when syntax tokens are unchanged." }
+
+        MovesToggle ->
+            { title = "Collapse unchanged moves", hint = "Fold code moved without edits." }
 
         SyntaxToggle ->
-            { title = "Syntax highlighting", short = "Syntax", hint = "Color supported source languages in repository and diff views." }
+            { title = "Syntax highlighting", hint = "Color supported source languages in repository and diff views." }
 
         DiffColorsToggle ->
-            { title = "Diff colors", short = "Diff colors", hint = "Use addition, deletion, and inline-change backgrounds in diff views." }
+            { title = "Diff colors", hint = "Use addition, deletion, and inline-change backgrounds in diff views." }
 
         SidebarToggle ->
-            { title = "Collapse review sidebar", short = "Collapse sidebar", hint = "Start reviews with maximum horizontal space." }
+            { title = "Collapse review sidebar", hint = "Start reviews with maximum horizontal space." }
 
         ReviewsToggle ->
-            { title = "Show GitHub reviews", short = "GitHub reviews", hint = "Load and render inline review conversations." }
+            { title = "Show GitHub reviews", hint = "Load and render inline review conversations." }
 
         TopBarToggle ->
-            { title = "Hide top bar", short = "Hide top bar", hint = "Start with the main navigation hidden; use the floating control to restore it." }
+            { title = "Hide top bar", hint = "Start with the main navigation hidden; use the floating control to restore it." }
 
         RoleToggle role ->
             { title = "Collapse " ++ FileRole.plural role
-            , short = FileRole.plural role
             , hint = "Start " ++ FileRole.plural role ++ " collapsed in reviews."
             }
 
@@ -490,6 +546,9 @@ decoder =
         |> andMap (flag "ignoreWhitespace" IgnoreWhitespace ShowWhitespace)
         |> andMap (flag "semantic" Enabled Disabled)
         |> andMap (flag "collapseTestHunks" Enabled Disabled)
+        |> andMap (flag "collapseImportHunks" Enabled Disabled)
+        |> andMap (flag "collapseFormatting" Enabled Disabled)
+        |> andMap (flag "collapseMoves" Enabled Disabled)
         |> andMap (Decode.field "inlineDiffMode" (Hunker.Decode.enum "inline diff mode" (keyed inlineChoices)))
         |> andMap (flag "syntaxHighlighting" Enabled Disabled)
         |> andMap (flag "diffColors" Enabled Disabled)
@@ -509,6 +568,9 @@ encode settings =
         , ( "ignoreWhitespace", Encode.bool (settings.whitespace == IgnoreWhitespace) )
         , ( "semantic", Encode.bool (settings.semantic == Enabled) )
         , ( "collapseTestHunks", Encode.bool (settings.collapseTestHunks == Enabled) )
+        , ( "collapseImportHunks", Encode.bool (settings.collapseImportHunks == Enabled) )
+        , ( "collapseFormatting", Encode.bool (settings.collapseFormatting == Enabled) )
+        , ( "collapseMoves", Encode.bool (settings.collapseMoves == Enabled) )
         , ( "inlineDiffMode", Encode.string (inlineDiffModeToString settings.inlineDiffMode) )
         , ( "syntaxHighlighting", Encode.bool (settings.syntaxHighlighting == Enabled) )
         , ( "diffColors", Encode.bool (settings.diffColors == Enabled) )

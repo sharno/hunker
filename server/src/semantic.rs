@@ -8,19 +8,23 @@ use ast_grep_core::{AstGrep, Doc, Node};
 use ast_grep_language::SupportLang;
 use regex::Regex;
 use serde::Serialize;
+use similar::TextDiff;
 
 use crate::{
     file_role::FileRole,
-    hunks::{self, FileSides, HunkNote, Regions},
+    hunks::{self, FileSides, FunctionTarget, HunkKind, HunkNote, PatchHunk, Regions},
     language::{self, LanguageSpec, UnitKinds},
     source_presentation::{self, FilePresentation, FoldSeed, SourcePresentationResult},
-    types::{FileChange, FilePair, FileStatus, RelativePath, Side, SourceRange},
+    types::{FileChange, FilePair, RelativePath, Side, SourceRange},
 };
 
 #[derive(Debug, Clone)]
 struct AstUnit {
     kind: String,
     label: String,
+    owner: String,
+    bytes: std::ops::Range<usize>,
+    callable: bool,
     range: SourceRange,
     exact_fingerprint: String,
     label_fingerprint: String,
@@ -29,6 +33,16 @@ struct AstUnit {
     byte_len: usize,
     order: usize,
     primary: bool,
+}
+
+impl AstUnit {
+    fn qualified(&self) -> String {
+        if self.owner.is_empty() {
+            self.label.clone()
+        } else {
+            format!("{}::{}", self.owner, self.label)
+        }
+    }
 }
 
 /// Whether Tree-sitter recovered from syntax errors while parsing.
@@ -50,6 +64,65 @@ struct Parsed {
 }
 
 impl Parsed {
+    fn functions(&self, side: Side, lines: &[usize]) -> Vec<FunctionTarget> {
+        let Some((&first, rest)) = lines.split_first() else {
+            return Vec::new();
+        };
+        let last = rest.last().copied().unwrap_or(first);
+        self.units
+            .iter()
+            .take_while(|unit| unit.range.start_line <= last)
+            .filter(|unit| unit.callable && unit.range.end_line >= first)
+            .filter_map(|unit| {
+                let index = lines.partition_point(|line| *line < unit.range.start_line);
+                let line = *lines.get(index)?;
+                (line <= unit.range.end_line).then(|| FunctionTarget {
+                    label: unit.qualified(),
+                    side,
+                    line,
+                })
+            })
+            .collect()
+    }
+
+    /// Include context so a token crossing unchanged lines cannot look like
+    /// whitespace. Keep literal and comment contents, and significant newlines.
+    fn format_tokens(&self, start: usize, count: usize) -> Vec<(usize, u16, &str)> {
+        let mut tokens = Vec::new();
+        let mut cursor = self.tree.walk();
+        let rows = start.saturating_sub(1)..start.saturating_sub(1) + count;
+        loop {
+            let node = cursor.node();
+            let row = node.start_position().row;
+            if row >= rows.end {
+                break;
+            }
+            if node.end_position().row >= rows.start {
+                let atomic = node.kind().contains("string")
+                    || node.kind().contains("comment")
+                    || matches!(
+                        node.kind(),
+                        "template_string" | "token_tree" | "regex" | "heredoc_template"
+                    );
+                if !atomic && cursor.goto_first_child() {
+                    continue;
+                }
+                let position = if self.language.language == language::Language::Rust {
+                    0
+                } else {
+                    row.saturating_sub(rows.start)
+                };
+                tokens.push((position, node.kind_id(), &self.source[node.byte_range()]));
+            }
+            while !cursor.goto_next_sibling() {
+                if !cursor.goto_parent() {
+                    return tokens;
+                }
+            }
+        }
+        tokens
+    }
+
     fn presentation(&self) -> SourcePresentationResult {
         source_presentation::build(
             self.language,
@@ -72,7 +145,6 @@ enum PreparedFile {
     },
     Supported {
         path: RelativePath,
-        status: FileStatus,
         role: FileRole,
         before: Box<Parsed>,
         after: Box<Parsed>,
@@ -87,7 +159,6 @@ impl PreparedFile {
             },
             Some(language) => Self::Supported {
                 path: file.path.clone(),
-                status: file.status.clone(),
                 role: file.role,
                 before: Box::new(parse_units(language, &file.old_text)),
                 after: Box::new(parse_units(language, &file.new_text)),
@@ -163,14 +234,43 @@ impl PreparedReview {
                 } => {
                     let change = by_path.get(path)?;
                     let sides = FileSides {
-                        old_path: change.path_on(Side::Old),
+                        // Both endpoints navigate to the same panel for a renamed file.
+                        old_path: change.path_on(Side::Old).map(|_| path),
                         new_path: change.path_on(Side::New),
                         old: &before.regions,
                         new: &after.regions,
                     };
-                    let notes = hunks::notes(&change.patch, &sides, moves)
+                    if before.state == TreeState::Incomplete || after.state == TreeState::Incomplete
+                    {
+                        return None;
+                    }
+                    let notes = hunks::classify(&change.patch, &sides, moves)
                         .into_iter()
-                        .filter(|note| include(&note.kind))
+                        .filter_map(|(hunk, kind)| {
+                            let header = hunk.header;
+                            let functions = if include(&HunkKind::Code) {
+                                changed_functions(before, after, &hunk)
+                            } else {
+                                Vec::new()
+                            };
+                            let kind = if edited_move_touches(&hunk, &sides, moves) {
+                                HunkKind::Code
+                            } else if include(&HunkKind::Formatting)
+                                && is_formatting(before, after, &hunk)
+                            {
+                                HunkKind::Formatting
+                            } else if include(&kind) {
+                                kind
+                            } else {
+                                HunkKind::Code
+                            };
+                            (kind != HunkKind::Code || !functions.is_empty()).then_some(HunkNote {
+                                old_start: header.old_start,
+                                new_start: header.new_start,
+                                kind,
+                                functions,
+                            })
+                        })
                         .collect();
                     Some((path.clone(), notes))
                 }
@@ -192,6 +292,44 @@ impl PreparedReview {
             .find(|file| file.path() == path)
             .map(PreparedFile::presentation)
     }
+}
+
+fn changed_functions(before: &Parsed, after: &Parsed, hunk: &PatchHunk) -> Vec<FunctionTarget> {
+    let new = after.functions(Side::New, &hunk.lines.added);
+    let names = new
+        .iter()
+        .map(|target| &target.label)
+        .collect::<HashSet<_>>();
+    let old = before.functions(Side::Old, &hunk.lines.removed);
+    let deleted = old
+        .into_iter()
+        .filter(|target| !names.contains(&target.label));
+    new.iter().cloned().chain(deleted).collect()
+}
+
+fn edited_move_touches(hunk: &PatchHunk, sides: &FileSides<'_>, moves: &[MovedBlock]) -> bool {
+    let touches = |lines: &[usize], start, count| {
+        lines
+            .iter()
+            .any(|line| (start..start + count).contains(line))
+    };
+    moves.iter().any(|block| {
+        matches!(block.matched, MoveMatch::Changed { .. })
+            && ((Some(&block.from_path) == sides.old_path
+                && touches(&hunk.lines.removed, block.from_line, block.from_line_count))
+                || (Some(&block.to_path) == sides.new_path
+                    && touches(&hunk.lines.added, block.to_line, block.to_line_count)))
+    })
+}
+
+fn is_formatting(before: &Parsed, after: &Parsed, hunk: &PatchHunk) -> bool {
+    let header = hunk.header;
+    // Python indentation can change scope even with identical leaf tokens.
+    before.language.language != language::Language::Python
+        && header.old_count > 0
+        && header.new_count > 0
+        && before.format_tokens(header.old_start, header.old_count)
+            == after.format_tokens(header.new_start, header.new_count)
 }
 
 type SgNode<'a> = Node<'a, StrDoc<SupportLang>>;
@@ -315,11 +453,12 @@ fn collect_units(root: &SgNode<'_>, kinds: &UnitKinds) -> Vec<AstUnit> {
     fn visit<'a>(
         node: &SgNode<'a>,
         annotations: &[SgNode<'a>],
-        inside_container: bool,
+        owner: &str,
         kinds: &UnitKinds,
         units: &mut Vec<AstUnit>,
     ) {
         let kind = node.kind().into_owned();
+        let inside_container = !owner.is_empty();
         if kinds.is_unit(&kind, inside_container) {
             let tokens = |shape: bool| {
                 annotations
@@ -332,8 +471,32 @@ fn collect_units(root: &SgNode<'_>, kinds: &UnitKinds) -> Vec<AstUnit> {
                     .join("|")
             };
             let label = node_label(node);
+            let callable = match kind.as_str() {
+                "function_item"
+                | "function_definition"
+                | "function_declaration"
+                | "generator_function_declaration"
+                | "method_definition"
+                | "method_signature"
+                | "function_signature_item" => true,
+                "decorated_definition" => {
+                    node.children().any(|n| n.kind() == "function_definition")
+                }
+                "lexical_declaration" | "variable_declaration" => node
+                    .children()
+                    .filter(|n| n.kind() == "variable_declarator")
+                    .any(|n| {
+                        n.children().any(|v| {
+                            matches!(v.kind().as_ref(), "arrow_function" | "function_expression")
+                        })
+                    }),
+                _ => false,
+            };
             units.push(AstUnit {
                 kind: kind.clone(),
+                callable,
+                owner: owner.to_owned(),
+                bytes: annotations.first().unwrap_or(node).range().start..node.range().end,
                 label_fingerprint: format!("{kind}|{label}"),
                 label,
                 range: source_range(annotations.first().unwrap_or(node), node),
@@ -352,7 +515,15 @@ fn collect_units(root: &SgNode<'_>, kinds: &UnitKinds) -> Vec<AstUnit> {
                 return;
             }
         }
-        let inside = inside_container || kinds.is_container(&kind);
+        let container = kinds.is_container(&kind).then(|| {
+            let name = node_label(node);
+            if owner.is_empty() {
+                name
+            } else {
+                format!("{owner}::{name}")
+            }
+        });
+        let inside = container.as_deref().unwrap_or(owner);
         // Comments may sit between an annotation and its item (`#[test]`
         // then `/// docs`); any other node ends the pending annotations.
         node.children().fold(Vec::new(), |mut pending, child| {
@@ -369,7 +540,7 @@ fn collect_units(root: &SgNode<'_>, kinds: &UnitKinds) -> Vec<AstUnit> {
         });
     }
     let mut units = Vec::new();
-    visit(root, &[], false, kinds, &mut units);
+    visit(root, &[], "", kinds, &mut units);
     units
 }
 
@@ -544,6 +715,7 @@ fn analyze_prepared_file(file: &PreparedFile) -> SemanticResult {
 #[derive(Debug, Clone, Copy)]
 struct LocatedUnit<'a> {
     unit: &'a AstUnit,
+    source: &'a str,
     path: &'a RelativePath,
     file_index: usize,
 }
@@ -555,7 +727,6 @@ fn located_units(files: &[PreparedFile], side: Side) -> Vec<LocatedUnit<'_>> {
         .filter_map(|(file_index, file)| match file {
             PreparedFile::Supported {
                 path,
-                status,
                 role,
                 before,
                 after,
@@ -568,18 +739,17 @@ fn located_units(files: &[PreparedFile], side: Side) -> Vec<LocatedUnit<'_>> {
                     Side::Old => before,
                     Side::New => after,
                 };
-                let located_path = match (side, status) {
-                    (Side::Old, FileStatus::Renamed { previous_path }) => previous_path,
-                    (Side::Old, FileStatus::Modified | FileStatus::Added | FileStatus::Deleted)
-                    | (Side::New, _) => path,
-                };
-                (parsed.state == TreeState::Complete).then_some((file_index, located_path, parsed))
+                (before.state == TreeState::Complete && after.state == TreeState::Complete)
+                    .then_some((file_index, path, parsed))
             }
             PreparedFile::Supported { .. } | PreparedFile::Unsupported { .. } => None,
         })
         .flat_map(|(file_index, path, parsed)| {
             parsed.units.iter().map(move |unit| LocatedUnit {
                 unit,
+                // Folds hide whole lines. Include adjacent modifiers, trailing
+                // comments and any other code sharing the boundary lines.
+                source: declaration_lines(&parsed.source, &unit.bytes),
                 path,
                 file_index,
             })
@@ -587,67 +757,99 @@ fn located_units(files: &[PreparedFile], side: Side) -> Vec<LocatedUnit<'_>> {
         .collect()
 }
 
+fn declaration_lines<'a>(source: &'a str, bytes: &std::ops::Range<usize>) -> &'a str {
+    let start = source[..bytes.start].rfind('\n').map_or(0, |i| i + 1);
+    let end = source[bytes.end..]
+        .find('\n')
+        .map_or(source.len(), |i| bytes.end + i);
+    source[start..end].trim()
+}
+
 #[cfg(test)]
 pub fn analyze_review(files: &[FilePair]) -> Vec<MovedBlock> {
     PreparedReview::new(files).moves()
 }
 
-/// Exact moves are found first; the remaining units are then matched by
-/// shape to find blocks that moved and were edited.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
+/// Only byte-identical declarations are safe to fold. A match by name or
+/// shape is a navigation hint and always carries the reviewable edits.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "match", rename_all = "lowercase")]
 pub enum MoveMatch {
     Exact,
-    Changed,
-}
-
-impl MoveMatch {
-    fn key(self, unit: &AstUnit) -> &str {
-        match self {
-            Self::Exact => &unit.exact_fingerprint,
-            Self::Changed => &unit.shape_fingerprint,
-        }
-    }
+    Changed { patch: String },
 }
 
 fn analyze_prepared_review(files: &[PreparedFile]) -> Vec<MovedBlock> {
     let exact = pair_unique(
         &located_units(files, Side::Old),
         &located_units(files, Side::New),
-        |located| MoveMatch::Exact.key(located.unit),
+        |located| located.source,
     );
-    let changed = pair_unique(&exact.old_rest, &exact.new_rest, |located| {
-        MoveMatch::Changed.key(located.unit)
+    let named = pair_unique(&exact.old_rest, &exact.new_rest, |item| {
+        &item.unit.label_fingerprint
     });
-    let exact_moves = moves_from(MoveMatch::Exact, exact.pairs, Vec::new());
-    moves_from(MoveMatch::Changed, changed.pairs, exact_moves)
-}
-
-/// Turns matched pairs into moves, largest blocks first, so a nested unit
-/// that moved with its parent is reported once through the parent.
-fn moves_from(
-    kind: MoveMatch,
-    mut pairs: Vec<(LocatedUnit<'_>, LocatedUnit<'_>)>,
-    found: Vec<MovedBlock>,
-) -> Vec<MovedBlock> {
-    pairs.sort_by_key(|(old, _)| std::cmp::Reverse(old.unit.byte_len));
-    let stable = match kind {
-        MoveMatch::Exact => stable_in_file(&pairs),
-        MoveMatch::Changed => HashSet::new(),
+    let shaped = pair_unique(&named.old_rest, &named.new_rest, |item| {
+        &item.unit.shape_fingerprint
+    });
+    let stable = stable_in_file(&exact.pairs);
+    let relocated = |old: LocatedUnit<'_>, new: LocatedUnit<'_>| {
+        old.file_index != new.file_index || old.unit.owner != new.unit.owner
     };
-    pairs
-        .into_iter()
+    let unchanged = exact
+        .pairs
+        .iter()
+        .copied()
         .enumerate()
-        .filter(|(index, (old, new))| {
-            old.file_index != new.file_index
-                || (kind == MoveMatch::Exact && !stable.contains(index))
-        })
-        .fold(found, |mut moves, (_, (old, new))| {
-            if !moves.iter().any(|movement| movement.contains(old, new)) {
-                moves.push(MovedBlock::new(kind, old, new));
+        .filter(|(index, (old, new))| relocated(*old, *new) || !stable.contains(index))
+        .map(|(_, pair)| pair);
+    // An edited method may move between two impl blocks without changing
+    // ordinal position. Within one owner, require crossing a stable sibling.
+    let edited = named
+        .pairs
+        .into_iter()
+        .chain(shaped.pairs)
+        .filter(|(old, new)| {
+            relocated(*old, *new)
+                || exact.pairs.iter().enumerate().any(|(index, (a, b))| {
+                    stable.contains(&index)
+                        && a.file_index == old.file_index
+                        && a.unit.owner == old.unit.owner
+                        && b.unit.owner == new.unit.owner
+                        && (a.unit.order < old.unit.order) != (b.unit.order < new.unit.order)
+                })
+        });
+    let mut candidates = unchanged.chain(edited).collect::<Vec<_>>();
+    candidates.sort_by_key(|(old, _)| std::cmp::Reverse(old.unit.byte_len));
+    candidates
+        .into_iter()
+        .filter(|(old, new)| old.unit.kind == new.unit.kind)
+        .fold(Vec::<MovedBlock>::new(), |mut moves, (old, new)| {
+            if !moves.iter().any(|movement| movement.contains(old, new))
+                && let Some(matched) = compare_move(old, new)
+            {
+                moves.push(MovedBlock::new(matched, old, new));
             }
             moves
         })
+}
+
+fn compare_move(old: LocatedUnit<'_>, new: LocatedUnit<'_>) -> Option<MoveMatch> {
+    if old.source == new.source {
+        return Some(MoveMatch::Exact);
+    }
+    // Avoid diffing unrelated declarations that happen to share a common
+    // name, or spending quadratic work on a rewritten generated-size unit.
+    if old.source.len().max(new.source.len()) > 64 * 1024
+        || TextDiff::from_words(old.source, new.source).ratio() < 0.6
+    {
+        return None;
+    }
+    let patch = TextDiff::from_lines(old.source, new.source)
+        .unified_diff()
+        .context_radius(2)
+        .missing_newline_hint(false)
+        .to_string();
+    Some(MoveMatch::Changed { patch })
 }
 
 /// Indexes of same-file pairs that keep their relative order: the longest
@@ -765,7 +967,7 @@ pub struct MovedBlock {
     pub preview: String,
     pub kind: String,
     pub label: String,
-    #[serde(rename = "match")]
+    #[serde(flatten)]
     pub matched: MoveMatch,
 }
 
@@ -780,9 +982,10 @@ impl MovedBlock {
             to_line_count: new.unit.range.line_count(),
             preview: old.unit.preview.clone(),
             kind: old.unit.kind.clone(),
-            label: match matched {
-                MoveMatch::Exact => old.unit.label.clone(),
-                MoveMatch::Changed => format!("{} → {}", old.unit.label, new.unit.label),
+            label: if old.unit.qualified() == new.unit.qualified() {
+                old.unit.qualified()
+            } else {
+                format!("{} → {}", old.unit.qualified(), new.unit.qualified())
             },
             matched,
         }
@@ -801,10 +1004,10 @@ impl MovedBlock {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::FileStatus;
     fn pair(path: &str, old: &str, new: &str) -> FilePair {
         FilePair {
             path: RelativePath::parse(path).unwrap(),
-            status: FileStatus::Modified,
             role: FileRole::Source,
             old_text: old.to_owned(),
             new_text: new.to_owned(),
@@ -831,6 +1034,133 @@ mod tests {
         assert_eq!(moves.len(), 1);
         assert_eq!(moves[0].to_path.as_str(), "src/b.rs");
         assert_eq!(moves[0].matched, MoveMatch::Exact);
+    }
+
+    #[test]
+    fn compares_method_edits_across_owners_and_keeps_both_hunks_open() {
+        let old = "impl Original {\n    fn uses_cache(&self) -> bool { self.cached }\n}\nimpl Next {\n}\n";
+        let new = "impl Original {\n}\nimpl Next {\n    fn uses_cache(&self) -> bool { self.query.cached }\n}\n";
+        let file = pair("src/query.rs", old, new);
+        let change = FileChange {
+            path: file.path.clone(),
+            status: FileStatus::Modified,
+            role: file.role,
+            additions: 1,
+            deletions: 1,
+            patch: "@@ -2 +1,0 @@\n-    fn uses_cache(&self) -> bool { self.cached }\n@@ -4,0 +4 @@\n+    fn uses_cache(&self) -> bool { self.query.cached }".into(),
+        };
+        let prepared = PreparedReview::new(&[file]);
+        let moves = prepared.moves();
+        let [method] = moves.as_slice() else {
+            panic!("expected one method move: {moves:?}")
+        };
+        assert_eq!(method.label, "Original::uses_cache → Next::uses_cache");
+        let MoveMatch::Changed { patch } = &method.matched else {
+            panic!("expected edits")
+        };
+        assert!(patch.contains("-fn uses_cache(&self) -> bool { self.cached }"));
+        assert!(patch.contains("+fn uses_cache(&self) -> bool { self.query.cached }"));
+        let notes = prepared.hunk_notes(std::slice::from_ref(&change), &moves, |_| true);
+        let targets = notes[&change.path]
+            .iter()
+            .flat_map(|note| {
+                assert_eq!(note.kind, HunkKind::Code);
+                note.functions
+                    .iter()
+                    .map(|f| (f.label.as_str(), f.side, f.line))
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            targets,
+            [
+                ("Original::uses_cache", Side::Old, 2),
+                ("Next::uses_cache", Side::New, 4)
+            ]
+        );
+    }
+
+    #[test]
+    fn skips_ambiguous_copies_and_in_place_edits() {
+        let source = "fn shared() { log(123); }";
+        assert!(
+            analyze_review(&[
+                pair("a.rs", source, ""),
+                pair("b.rs", source, ""),
+                pair("c.rs", "", source),
+            ])
+            .is_empty()
+        );
+        assert!(analyze_review(&[pair("a.rs", source, "fn shared() { log(456); }")]).is_empty());
+    }
+
+    #[test]
+    fn changed_trailing_comments_are_not_exact_moves() {
+        let moves = analyze_review(&[
+            pair("a.rs", "fn shared() { log(123); } // first", ""),
+            pair("b.rs", "", "fn shared() { log(123); } // second"),
+        ]);
+        assert!(matches!(
+            moves.as_slice(),
+            [MovedBlock {
+                matched: MoveMatch::Changed { .. },
+                ..
+            }]
+        ));
+    }
+
+    #[test]
+    fn formatting_preserves_literal_contents_comments_and_significant_whitespace() {
+        let cases = [
+            ("a.rs", "fn f(){call();}", "fn f() { call(); }", true),
+            (
+                "a.rs",
+                "fn f(){call(\"a b\");}",
+                "fn f(){call(\"a  b\");}",
+                false,
+            ),
+            ("a.rs", "fn f() {} // old", "fn f() {} // new", false),
+            ("a.rs", "fn f() {", "fn f( ) {", false),
+            (
+                "a.py",
+                "if x:\n    run()\nstop()",
+                "if x:\n    run()\n    stop()",
+                false,
+            ),
+            (
+                "a.ts",
+                "function f(){return x;\n}",
+                "function f(){return\nx;}",
+                false,
+            ),
+        ];
+        for (path, old, new, expected) in cases {
+            let file = pair(path, old, new);
+            let patch = format!(
+                "@@ -1,{} +1,{} @@\n-{}\n+{}",
+                old.lines().count(),
+                new.lines().count(),
+                old.replace('\n', "\n-"),
+                new.replace('\n', "\n+")
+            );
+            let change = FileChange {
+                path: file.path.clone(),
+                status: FileStatus::Modified,
+                role: file.role,
+                additions: new.lines().count(),
+                deletions: old.lines().count(),
+                patch,
+            };
+            let notes = PreparedReview::new(&[file])
+                .hunk_notes(&[change], &[], |kind| kind == &HunkKind::Formatting);
+            assert_eq!(
+                notes
+                    .values()
+                    .flatten()
+                    .any(|note| note.kind == HunkKind::Formatting),
+                expected,
+                "{path} {old}"
+            );
+        }
     }
 
     #[test]

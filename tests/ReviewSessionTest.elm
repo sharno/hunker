@@ -231,6 +231,7 @@ suite =
                                 , preview = "view model"
                                 , kind = "function_declaration"
                                 , label = "view"
+                                , matched = Hunker.Domain.Review.ExactMove
                                 }
 
                             analyzed =
@@ -323,7 +324,7 @@ loadedCollaboration session comments =
 
 analysisOptions : AnalysisOptions
 analysisOptions =
-    { whitespace = IgnoreWhitespace, semantic = Enabled, testHunks = Enabled, syntax = Enabled, inlineDiff = Token }
+    { whitespace = IgnoreWhitespace, semantic = Enabled, testHunks = Enabled, importHunks = Enabled, formatting = Enabled, moveHunks = Enabled, syntax = Enabled, inlineDiff = Token }
 
 
 {-| Runs a test with two sessions on different pull requests and heads.
@@ -381,6 +382,7 @@ reply id rootId path =
 changedFile : FileChange
 changedFile =
     { path = "src/shared.elm"
+    , diffAnchor = "diff-test"
     , status = FileModified
     , additions = 1
     , deletions = 1

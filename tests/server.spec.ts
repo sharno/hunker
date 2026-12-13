@@ -65,6 +65,20 @@ test("opens a content search hit at its line below the sticky bars", async ({
   expect(top).toBeGreaterThanOrEqual((await stickyBottom(page)) - 1);
 });
 
+test("preserves GitHub blob ranges through line clicks and Back", async ({
+  page,
+}) => {
+  await page.goto("/acme/widgets/blob/main/src/long.rs#L50-L52");
+  const selected = page.locator(".source-line.is-target");
+  await expect(selected).toHaveCount(3);
+  await expect(selected.first()).toBeInViewport();
+  await selected.last().getByRole("link").click();
+  await expect(selected).toHaveCount(1);
+  await expect(page).toHaveURL(/#L52$/);
+  await page.goBack();
+  await expect(selected).toHaveCount(3);
+});
+
 test("fetches origin in the background and fast-forwards with Pull", async ({
   page,
 }) => {

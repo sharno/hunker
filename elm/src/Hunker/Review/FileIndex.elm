@@ -7,7 +7,9 @@ module Hunker.Review.FileIndex exposing
     , clearAnalysis
     , files
     , fromChanges
+    , functions
     , get
+    , hunkMoves
     , hunkNote
     , moveAt
     , prepared
@@ -16,10 +18,10 @@ module Hunker.Review.FileIndex exposing
 
 import Dict exposing (Dict)
 import Hunker.Diff as Diff
-import Hunker.Domain.Review exposing (AnalysisFeature(..), AnalysisFile, AnalysisSnapshot, FileChange, HunkNote, MovedBlock)
+import Hunker.Domain.Review exposing (AnalysisFeature(..), AnalysisFile, AnalysisSnapshot, FileChange, FunctionTarget, HunkNote, MovedBlock)
 import Hunker.PreparedDiff as PreparedDiff exposing (PreparedFile)
 import Hunker.Review.MoveIndex as MoveIndex exposing (FileMoves)
-import Hunker.SemanticMove exposing (Endpoint)
+import Hunker.SemanticMove exposing (Endpoint(..))
 
 
 {-| The ordered files in a review and their prepared patches are one value.
@@ -40,6 +42,7 @@ type File
         { prepared : PreparedFile
         , analysis : Maybe AnalysisFile
         , moves : FileMoves
+        , links : Dict String (List ( Endpoint, MovedBlock ))
         , hunkNotes : Dict String HunkNote
         }
 
@@ -53,6 +56,7 @@ fromChanges orderedChanges =
                     { prepared = PreparedDiff.prepare fileChange
                     , analysis = Nothing
                     , moves = MoveIndex.emptyFile
+                    , links = Dict.empty
                     , hunkNotes = Dict.empty
                     }
             )
@@ -110,11 +114,74 @@ moveAt endpoint line (File file) =
     MoveIndex.get endpoint line file.moves
 
 
-{-| Why the server marked a hunk foldable, if it did.
+{-| Emit one comparison per endpoint, even when a move spans many lines.
+-}
+hunkMoves : String -> File -> List ( Endpoint, MovedBlock )
+hunkMoves hunkId (File file) =
+    Dict.get hunkId file.links |> Maybe.withDefault []
+
+
+indexLinks : FileMoves -> List Diff.Hunk -> Dict String (List ( Endpoint, MovedBlock ))
+indexLinks moves hunks =
+    let
+        link line =
+            let
+                ( side, number ) =
+                    Diff.lineAnchor line
+
+                endpoint =
+                    case side of
+                        Diff.OldSide ->
+                            Source
+
+                        Diff.NewSide ->
+                            Destination
+            in
+            case MoveIndex.get endpoint number moves of
+                Just moved ->
+                    if (endpoint == Source && moved.fromLine == number) || (endpoint == Destination && moved.toLine == number) then
+                        Just ( endpoint, moved )
+
+                    else
+                        Nothing
+
+                Nothing ->
+                    Nothing
+    in
+    List.filterMap
+        (\hunk ->
+            case List.filterMap link hunk.lines of
+                [] ->
+                    Nothing
+
+                links ->
+                    Just ( hunk.id, links )
+        )
+        hunks
+        |> Dict.fromList
+
+
+{-| Hunk metadata prepared by the server.
 -}
 hunkNote : String -> File -> Maybe HunkNote
 hunkNote hunkId (File file) =
     Dict.get hunkId file.hunkNotes
+
+
+functions : File -> List FunctionTarget
+functions (File file) =
+    case Maybe.map .hunks file.analysis of
+        Just (FeatureComplete notes) ->
+            List.concatMap .functions notes
+
+        Just FeatureDisabled ->
+            []
+
+        Just (FeatureSkipped _) ->
+            []
+
+        Nothing ->
+            []
 
 
 clearAnalysis : FileIndex -> FileIndex
@@ -126,6 +193,7 @@ clearAnalysis =
                     | prepared = PreparedDiff.clearWordRanges file.prepared
                     , analysis = Nothing
                     , moves = MoveIndex.emptyFile
+                    , links = Dict.empty
                     , hunkNotes = Dict.empty
                 }
         )
@@ -145,6 +213,9 @@ withAnalysis snapshot =
 
                 analyzed =
                     Dict.get path snapshot.files
+
+                fileMoves =
+                    MoveIndex.file path moves
             in
             File
                 { file
@@ -162,7 +233,8 @@ withAnalysis snapshot =
                             Nothing ->
                                 file.prepared
                     , analysis = analyzed
-                    , moves = MoveIndex.file path moves
+                    , moves = fileMoves
+                    , links = indexLinks fileMoves file.prepared.hunks
                     , hunkNotes =
                         case Maybe.map .hunks analyzed of
                             Just (FeatureComplete notes) ->

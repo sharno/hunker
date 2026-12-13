@@ -106,8 +106,9 @@
   fixture checkout with a local bare `origin` built by `tests/e2e/fixture.ts`,
   so catalog, tree, search, fetch, pull, and branch flows run end to end without
   the network. Grow that fixture rather than mocking the server there.
-- URLs encode location (repository, tab, PR, commit, selected file), never
-  display preferences. Save review preferences through `/api/settings`.
+- URLs encode location (repository, tab, PR, commit, file, line range or
+  comment), never display preferences. Save review preferences through
+  `/api/settings`.
 - A canonical URL change does not move the browser viewport. When a location
   selects an already-rendered full-diff file or semantic target, issue an
   explicit scroll effect after the route transition and account for sticky
@@ -142,9 +143,9 @@
   hunk-id dictionary), so an untouched file keeps the shared empty state.
   Selecting a file opens it. Nothing is marked reviewed automatically, and
   review progress counts collapsed-by-role files apart from the rest.
-- Hunks the analysis marks foldable (`HunkNote`: tests, imports, exact moves)
-  start collapsed with a label. Both sides key hunks by their header starts
-  through `Hunker.Diff.hunkId`.
+- Only hunks tagged as tests, imports, formatting or exact moves start
+  collapsed. Code notes carry navigation targets and stay expanded. Both sides
+  key hunks by their header starts through `Hunker.Diff.hunkId`.
 - Use a shrinkable `minmax(0, 1fr)` code track, `min-width: 0`,
   `white-space: break-spaces`, and `overflow-wrap: anywhere` for diff code.
   Verify split columns with a real-browser layout test.
@@ -290,12 +291,13 @@
   rule, and auto-merge with one pure table; Elm renders it and never re-derives
   mergeability. A stack is open same-repository pull requests chained by branch
   (each base is the previous head), walked per status read.
-- Test hunk folding has its own switch. Import and exact move folding and
-  lockfile dependency changes follow the semantic analysis switch. Test and
-  import regions come from the retained Tree-sitter forest (`hunks::Regions`),
-  moved hunks only from exact moves, and dependency changes from both file-pair
-  sides through the `lockfile.rs` format table. Generated, lockfile, and
-  vendored files take no part in move detection.
+- Tests, imports, formatting and exact moves each have an independent folding
+  switch. Semantic analysis controls function navigation and dependency changes.
+  Edited moves keep both hunks open. Test and import regions come from the
+  retained Tree-sitter forest (`hunks::Regions`), moved hunks only from exact
+  moves, and dependency changes from both file-pair sides through the
+  `lockfile.rs` format table. Generated, lockfile, and vendored files take no
+  part in move detection.
 - Review comments carry a `CommentAnchor` (`Current`, `Outdated`, `File`); only
   `Current` threads render on a diff line.
 - Instants are `Timestamp`, parsed from RFC 3339 at the Git or GitHub boundary

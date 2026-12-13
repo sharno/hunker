@@ -42,6 +42,7 @@ module Hunker.Review.Collaboration exposing
     , replyDraft
     , replyFailed
     , replyLoaded
+    , revealComment
     , reviewDraft
     , reviewFailed
     , reviewLoaded
@@ -494,6 +495,18 @@ threadsAt side line (FileState file) =
 detachedThreads : FileState -> List Thread
 detachedThreads (FileState file) =
     file.threads.detached
+
+
+{-| Replies inherit the root's placement, even if the original line is outdated.
+-}
+revealComment : Int -> Model -> Maybe ( ReviewComment, Model )
+revealComment id ((Model details) as model) =
+    details.files
+        |> Dict.values
+        |> List.concatMap (\(FileState file) -> allThreads file.threads)
+        |> List.filter (\thread -> thread.root.id == id || List.any (.id >> (==) id) thread.replies)
+        |> List.head
+        |> Maybe.map (\{ root } -> ( root, updateFile root.path (\file -> { file | collapsed = Set.remove root.id file.collapsed }) model ))
 
 
 toggleThread : String -> Int -> Model -> Model

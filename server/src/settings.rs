@@ -172,6 +172,12 @@ pub struct DiffSettings {
     #[serde(default)]
     pub collapse_test_hunks: DefaultOn,
     #[serde(default)]
+    pub collapse_import_hunks: DefaultOn,
+    #[serde(default)]
+    pub collapse_formatting: DefaultOn,
+    #[serde(default)]
+    pub collapse_moves: DefaultOn,
+    #[serde(default)]
     pub diff_colors: DefaultOn,
     #[serde(default)]
     pub collapsed_roles: CollapsedRoles,
@@ -259,6 +265,9 @@ pub(crate) fn defaults(repositories_root: String, cache_root: String) -> HunkerS
             semantic: true,
             syntax_highlighting: true,
             collapse_test_hunks: DefaultOn::default(),
+            collapse_import_hunks: DefaultOn::default(),
+            collapse_formatting: DefaultOn::default(),
+            collapse_moves: DefaultOn::default(),
             diff_colors: DefaultOn::default(),
             collapsed_roles: CollapsedRoles::default(),
         },
@@ -292,6 +301,9 @@ mod tests {
                 "ignoreWhitespace": true,
                 "semantic": true,
                 "collapseTestHunks": true,
+                "collapseImportHunks": true,
+                "collapseFormatting": true,
+                "collapseMoves": true,
                 "inlineDiffMode": "token",
                 "syntaxHighlighting": true,
                 "diffColors": true,
@@ -321,6 +333,9 @@ mod tests {
 
         assert!(decoded.diff.diff_colors.0);
         assert!(decoded.diff.collapse_test_hunks.0);
+        assert!(decoded.diff.collapse_import_hunks.0);
+        assert!(decoded.diff.collapse_formatting.0);
+        assert!(decoded.diff.collapse_moves.0);
         assert_eq!(decoded.diff.collapsed_roles, CollapsedRoles::default());
         assert!(!decoded.interface.top_bar_collapsed);
     }

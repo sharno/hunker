@@ -22,6 +22,8 @@ module Hunker.Review.DiffView exposing
     , optionsOpen
     , requestPath
     , revealFile
+    , revealHunk
+    , revealSource
     , searchMode
     , selectSearchMode
     , setFileVisibility
@@ -316,6 +318,19 @@ fileVisibility default (FileState state) =
 revealFile : String -> Model -> Model
 revealFile path =
     setFileVisibility path Expanded
+
+
+revealSource : String -> Model -> Model
+revealSource path =
+    updateFile path (\(FileState file) -> FileState { file | collapsedSourceFolds = Set.empty })
+
+
+revealHunk : String -> String -> Model -> Model
+revealHunk path hunkId =
+    updateFile path
+        (\(FileState state) ->
+            FileState { state | fullFile = NotAsked, override = Forced Expanded, hunks = Dict.insert hunkId Expanded state.hunks }
+        )
 
 
 setHunkVisibility : String -> String -> Visibility -> Model -> Model

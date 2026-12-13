@@ -1,8 +1,12 @@
+import { createHash } from "node:crypto";
 import { expect, test, type Page, type Route } from "@playwright/test";
 
 // Mock payloads follow the Rust wire contract in server/src/types.rs and the
 // Elm decoders in elm/src/Hunker/Domain.
+const diffAnchor = (path: string) =>
+  "diff-" + createHash("sha256").update(path).digest("hex");
 type FileChange = {
+  diffAnchor: string;
   path: string;
   status: "modified" | "added" | "deleted";
   additions: number;
@@ -59,6 +63,9 @@ const settings = {
   ignoreWhitespace: true,
   semantic: true,
   collapseTestHunks: true,
+  collapseImportHunks: true,
+  collapseFormatting: true,
+  collapseMoves: true,
   inlineDiffMode: "token",
   syntaxHighlighting: true,
   diffColors: true,
@@ -92,6 +99,7 @@ const reviewResponse = {
   files: [
     {
       path: "src/long.ts",
+      diffAnchor: diffAnchor("src/long.ts"),
       status: "modified",
       role: "source",
       additions: 1,
@@ -100,6 +108,7 @@ const reviewResponse = {
     },
     {
       path: "src/other.ts",
+      diffAnchor: diffAnchor("src/other.ts"),
       status: "modified",
       role: "source",
       additions: 1,
@@ -380,6 +389,7 @@ test("keeps syntax on inline changes when diff colors are off", async ({
   );
   expect(coloredBackground).not.toBe("rgba(0, 0, 0, 0)");
 
+  await page.getByRole("button", { name: "Diff options", exact: true }).click();
   await page.getByText("Diff colors", { exact: true }).click();
   await expect
     .poll(() =>
@@ -521,7 +531,9 @@ test("scrolls a selected full-diff file below the sticky toolbar without refetch
   ).toBeVisible();
 
   const toolbar = page.locator(".compact-review-toolbar");
+  await page.getByRole("button", { name: "Diff options", exact: true }).click();
   await page.getByLabel("Diff scope").selectOption("full");
+  await page.getByRole("button", { name: "Diff options", exact: true }).click();
   await expect(page.locator(".review-diffs.full-diff .diff-panel")).toHaveCount(
     2,
   );
@@ -575,10 +587,15 @@ test("keeps review controls reachable and metadata inside narrow viewports", asy
 
   await page.setViewportSize({ width: 1101, height: 720 });
   await page.goto("/example/hunker/pull/42/files/src/long.ts");
-  const options = page.getByRole("button", { name: "Diff options" });
+  const options = page.getByRole("button", {
+    name: "Diff options",
+    exact: true,
+  });
   await expect(options).toBeVisible();
   await options.click();
-  await expect(page.getByText("Syntax", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("Syntax highlighting", { exact: true }),
+  ).toBeVisible();
   await expect(
     page.getByText("Collapse test hunks", { exact: true }),
   ).toBeVisible();
@@ -855,6 +872,7 @@ test("folds a large review in one request with only test folding enabled", async
     { length: 100 },
     (_, i): FileChange => ({
       path: `src/module_${i}.rs`,
+      diffAnchor: diffAnchor(`src/module_${i}.rs`),
       status: "added",
       role: "source",
       additions: lines.length,
@@ -868,6 +886,9 @@ test("folds a large review in one request with only test folding enabled", async
       settings: {
         ...settings,
         semantic: false,
+        collapseImportHunks: false,
+        collapseFormatting: false,
+        collapseMoves: false,
         syntaxHighlighting: false,
         inlineDiffMode: "off",
       },
@@ -887,7 +908,14 @@ test("folds a large review in one request with only test folding enabled", async
         dependencies: disabled,
         hunks: {
           _tag: "Complete",
-          value: [{ oldStart: 0, newStart: 1, kind: { _tag: "Tests" } }],
+          value: [
+            {
+              oldStart: 0,
+              newStart: 1,
+              kind: { _tag: "Tests" },
+              functions: [],
+            },
+          ],
         },
       })),
       moves: [],
@@ -918,6 +946,9 @@ test("keeps the review file list sticky with its own scrollbar", async ({
 }) => {
   const files = Array.from({ length: 80 }, (_, index) => ({
     path: `src/feature-${String(index).padStart(2, "0")}/file.ts`,
+    diffAnchor: diffAnchor(
+      `src/feature-${String(index).padStart(2, "0")}/file.ts`,
+    ),
     status: "modified" as const,
     role: "source" as const,
     additions: 1,
@@ -997,6 +1028,7 @@ test("keeps every deferred diff line available to native browser Find", async ({
       files: [
         {
           path: "src/generated.ts",
+          diffAnchor: diffAnchor("src/generated.ts"),
           status: "added",
           role: "source",
           additions: lines.length,
@@ -1038,6 +1070,192 @@ function reviewComment(id: number, body: string) {
     resolved: false,
   };
 }
+
+test("follows GitHub ranges, linked replies and history through folded files", async ({
+  page,
+}) => {
+  const path = "src/test.ts";
+  const anchor = diffAnchor(path);
+  const lines = Array.from({ length: 320 }, (_, n) => "check(" + n + ");");
+  const file: FileChange = {
+    path,
+    diffAnchor: anchor,
+    role: "test",
+    status: "added",
+    additions: lines.length,
+    deletions: 0,
+    patch: "@@ -0,0 +1,320 @@\n+" + lines.join("\n+"),
+  };
+  await mockReviewSupport(page);
+  await page.route("**/api/diff?**", (route) =>
+    fulfillJson(route, {
+      ...reviewResponse,
+      files: [...reviewResponse.files, file],
+    }),
+  );
+  const disabled = { _tag: "Disabled" };
+  await page.route("**/api/analysis?**", (route) =>
+    fulfillJson(route, {
+      files: [
+        {
+          path,
+          semantic: disabled,
+          syntax: disabled,
+          wordDiff: disabled,
+          dependencies: disabled,
+          hunks: {
+            _tag: "Complete",
+            value: [
+              {
+                oldStart: 0,
+                newStart: 1,
+                kind: { _tag: "Tests" },
+                functions: [{ label: "check", side: "New", line: 54 }],
+              },
+            ],
+          },
+        },
+      ],
+      moves: [],
+    }),
+  );
+  const gate = deferred();
+  const root = {
+    ...reviewComment(91, "Resolved"),
+    path,
+    resolved: true,
+    anchor: { _tag: "Current", side: "RIGHT", line: 240 },
+  };
+  await page.route("**/api/reviews?**", async (route) => {
+    await gate.promise;
+    await fulfillJson(route, {
+      comments: [root, { ...root, id: 4902107544, body: "A deep reply" }],
+    });
+  });
+  await page.goto("/example/hunker/pull/42#discussion_r4902107544");
+  await expect(page.locator(".diff-panel")).toHaveCount(1);
+  gate.resolve();
+  const reply = page.locator("#discussion_r4902107544");
+  await expect(reply).toBeInViewport();
+  await expect(reply).toHaveText(/A deep reply/);
+  await expect(reply).toHaveClass(/is-linked/);
+  await expect(reply.getByRole("link")).toHaveAttribute(
+    "href",
+    "#discussion_r4902107544",
+  );
+  await expect(page.locator(".hunk-header")).toContainText("check");
+  const bar = page.locator(".compact-review-toolbar");
+  await expect
+    .poll(
+      async () =>
+        (await reply.evaluate((el) => el.getBoundingClientRect().top)) -
+        (await bar.evaluate((el) => el.getBoundingClientRect().bottom)),
+    )
+    .toBeGreaterThanOrEqual(0);
+  const input = page.getByLabel("GitHub URL");
+  await input.fill(reviewUrl + "/changes#" + anchor + "R180-R182");
+  await input.press("Enter");
+  const target = page.locator(".split-cell.is-target");
+  await expect(target).toHaveCount(3);
+  await expect(target.first()).toBeInViewport();
+  await expect(target.first()).toContainText("check(179)");
+  await target.last().getByRole("link").click();
+  await expect(target).toHaveCount(1);
+  await expect(page).toHaveURL(new RegExp(anchor + "R182$"));
+  await page.goBack();
+  await expect(target).toHaveCount(3);
+  await page.goBack();
+  await expect(reply).toBeInViewport();
+  await page
+    .getByLabel("Jump to changed function in " + path)
+    .selectOption({ index: 1 });
+  await expect(page).toHaveURL(new RegExp(anchor + "R54$"));
+  await expect(target).toBeInViewport();
+  await expect(target).toContainText("check(53)");
+  await page.reload();
+  await expect(target).toBeInViewport();
+});
+
+test("links both ends of a moved function and compares the edits", async ({
+  page,
+}) => {
+  const fromPath = "src/long.ts";
+  const toPath = "src/other.ts";
+  await page.route("**/api/diff?**", (route) =>
+    fulfillJson(route, reviewResponse),
+  );
+  await mockReviewSupport(page);
+  await page.route("**/api/analysis?**", (route) =>
+    fulfillJson(route, {
+      files: [],
+      moves: [
+        {
+          fromPath,
+          toPath,
+          fromLine: 1,
+          toLine: 1,
+          fromLineCount: 1,
+          toLineCount: 1,
+          preview: "function greet()",
+          kind: "function",
+          label: "greet",
+          match: "changed",
+          patch: "@@ -1 +1 @@\n-return 1;\n+return 2;\n",
+        },
+      ],
+    }),
+  );
+  await page.goto(
+    "/example/hunker/pull/42/files#" + diffAnchor(fromPath) + "L1",
+  );
+  await expect(page.locator(".left.is-target")).toContainText("description");
+  await page.getByText("Compare edits").click();
+  await expect(page.locator(".comparison-line.deletion")).toContainText(
+    "return 1;",
+  );
+  await expect(page.locator(".comparison-line.addition")).toContainText(
+    "return 2;",
+  );
+  await page.getByText("Moved to " + toPath + ":1").click();
+  await expect(page.locator(".right.is-target")).toContainText("other = true");
+  await expect(page).toHaveURL(new RegExp(diffAnchor(toPath) + "R1$"));
+  await page.getByText("Moved from " + fromPath + ":1").click();
+  await expect(page.locator(".left.is-target")).toContainText("description");
+});
+
+test("opens unchanged lines outside the patch on the correct unified side", async ({
+  page,
+}) => {
+  await mockReviewAnalysis(page);
+  await page.route("**/api/settings", (route) =>
+    fulfillJson(route, {
+      ...settingsDocument,
+      settings: { ...settings, viewMode: "unified" },
+    }),
+  );
+  await page.route("**/api/diff?**", (route) =>
+    fulfillJson(route, reviewResponse),
+  );
+  const content = Array.from({ length: 180 }, (_, i) => "line " + (i + 1)).join(
+    "\n",
+  );
+  const plain = sourcePresentation("TypeScript", []);
+  await page.route("**/api/file?**", (route) =>
+    fulfillJson(route, {
+      oldText: content,
+      newText: content,
+      presentation: { old: plain, new: plain },
+    }),
+  );
+  await page.goto(
+    "/example/hunker/commit/abcdef#" + diffAnchor("src/other.ts") + "L110-L111",
+  );
+  const linked = page.locator(".unified-line.is-target");
+  await expect(linked).toHaveCount(2);
+  await expect(linked.first()).toContainText("line 110");
+  await expect(linked.locator(".comment-trigger")).toHaveCount(0);
+  await expect(linked.first()).toBeInViewport();
+});
 
 test("keeps highlighted code and the compact reply field inside a review thread", async ({
   page,
@@ -1131,7 +1349,7 @@ test("posts an inline line comment through the real browser Fetch transport", as
     .getByPlaceholder("Leave a review comment on GitHub…")
     .fill("Please keep this concise.");
   const posted = page.waitForRequest("**/api/reviews/comment");
-  await page.getByRole("button", { name: "Add comment" }).click();
+  await page.getByRole("button", { name: "Add comment", exact: true }).click();
 
   expect((await posted).postDataJSON()).toEqual({
     pullUrl: reviewUrl,
@@ -1178,7 +1396,9 @@ test("drives a review from the keyboard without stealing typed keys", async ({
   await expect(help).toBeHidden();
 
   // `n` lands each hunk just below the sticky toolbar in the full diff.
+  await page.getByRole("button", { name: "Diff options", exact: true }).click();
   await page.getByLabel("Diff scope").selectOption("full");
+  await page.getByRole("button", { name: "Diff options", exact: true }).click();
   await page.evaluate(() => {
     document.body.style.minHeight = "3000px";
   });

@@ -20,7 +20,7 @@ use crate::{
         RepositoryPullsPage, ReviewComment, ReviewRequests, Stack, StackEntry,
         review_requests::{Account, Repository, RequestedPull, Reviewer},
     },
-    hunks::{HunkKind, HunkNote},
+    hunks::{FunctionTarget, HunkKind, HunkNote},
     local::{
         Branch, BranchPresence, Checkout, History, RemoteState, RepositoryCommit,
         RepositoryCommits, SourceControlStatus, WorkingTreeChanges,
@@ -31,7 +31,7 @@ use crate::{
     source_presentation::{FilePresentation, SourcePresentationResult},
     types::{
         BranchName, FileChange, FileStatus, Oid, PullCommit, RelativePath, RepositorySlug,
-        ReviewDocument, ReviewRevision, ReviewSource, SourceRange, Timestamp,
+        ReviewDocument, ReviewRevision, ReviewSource, Side, SourceRange, Timestamp,
     },
 };
 
@@ -435,6 +435,7 @@ fn analysis_snapshot() -> AnalysisSnapshot {
                 hunks: AnalysisFeature::Complete {
                     value: vec![
                         HunkNote {
+                            functions: vec![],
                             old_start: 1,
                             new_start: 1,
                             kind: HunkKind::Imports {
@@ -443,11 +444,29 @@ fn analysis_snapshot() -> AnalysisSnapshot {
                             },
                         },
                         HunkNote {
+                            functions: vec![],
                             old_start: 20,
                             new_start: 21,
                             kind: HunkKind::Tests,
                         },
                         HunkNote {
+                            functions: vec![],
+                            old_start: 30,
+                            new_start: 31,
+                            kind: HunkKind::Formatting,
+                        },
+                        HunkNote {
+                            functions: vec![FunctionTarget {
+                                label: "run".into(),
+                                side: Side::New,
+                                line: 36,
+                            }],
+                            old_start: 35,
+                            new_start: 36,
+                            kind: HunkKind::Code,
+                        },
+                        HunkNote {
+                            functions: vec![],
                             old_start: 40,
                             new_start: 41,
                             kind: HunkKind::Moved {
@@ -485,18 +504,34 @@ fn analysis_snapshot() -> AnalysisSnapshot {
                 },
             },
         ],
-        moves: vec![MovedBlock {
-            from_path: path("src/a.rs"),
-            to_path: path("src/b.rs"),
-            from_line: 1,
-            to_line: 4,
-            from_line_count: 3,
-            to_line_count: 3,
-            preview: "fn moved() {".to_owned(),
-            kind: "function_item".to_owned(),
-            label: "moved".to_owned(),
-            matched: MoveMatch::Exact,
-        }],
+        moves: vec![
+            MovedBlock {
+                from_path: path("src/a.rs"),
+                to_path: path("src/b.rs"),
+                from_line: 1,
+                to_line: 4,
+                from_line_count: 3,
+                to_line_count: 3,
+                preview: "fn moved() {".to_owned(),
+                kind: "function_item".to_owned(),
+                label: "moved".to_owned(),
+                matched: MoveMatch::Exact,
+            },
+            MovedBlock {
+                from_path: path("src/a.rs"),
+                to_path: path("src/main.rs"),
+                from_line: 12,
+                to_line: 36,
+                from_line_count: 1,
+                to_line_count: 1,
+                preview: "fn run() { a(); }".into(),
+                kind: "function_item".into(),
+                label: "run".into(),
+                matched: MoveMatch::Changed {
+                    patch: "@@ -1 +1 @@\n-fn run() { a(); }\n+fn run() { b(); }\n".into(),
+                },
+            },
+        ],
     }
 }
 

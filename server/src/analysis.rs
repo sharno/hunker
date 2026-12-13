@@ -50,22 +50,37 @@ pub struct AnalysisOptions {
     pub whitespace: WhitespaceMode,
     pub semantic: Toggle,
     pub test_hunks: Toggle,
+    pub import_hunks: Toggle,
+    pub formatting: Toggle,
+    pub move_hunks: Toggle,
     pub syntax: Toggle,
     pub inline_diff: InlineDiff,
 }
 
 impl AnalysisOptions {
     fn hunks(self) -> Toggle {
-        match self.semantic {
-            Toggle::Enabled => Toggle::Enabled,
-            Toggle::Disabled => self.test_hunks,
+        if [
+            self.semantic,
+            self.test_hunks,
+            self.import_hunks,
+            self.formatting,
+            self.move_hunks,
+        ]
+        .contains(&Toggle::Enabled)
+        {
+            Toggle::Enabled
+        } else {
+            Toggle::Disabled
         }
     }
 
     fn includes(self, kind: &HunkKind) -> bool {
         match kind {
             HunkKind::Tests => self.test_hunks == Toggle::Enabled,
-            HunkKind::Imports { .. } | HunkKind::Moved { .. } => self.semantic == Toggle::Enabled,
+            HunkKind::Imports { .. } => self.import_hunks == Toggle::Enabled,
+            HunkKind::Formatting => self.formatting == Toggle::Enabled,
+            HunkKind::Moved { .. } => self.move_hunks == Toggle::Enabled,
+            HunkKind::Code => self.semantic == Toggle::Enabled,
         }
     }
 
@@ -252,12 +267,14 @@ fn syntax_results(
     changes: &[FileChange],
     options: AnalysisOptions,
 ) -> SyntaxResults {
-    let (semantic, moves) = match options.semantic {
-        Toggle::Enabled => (
-            prepared.file_results().into_iter().collect(),
-            prepared.moves(),
-        ),
-        Toggle::Disabled => (HashMap::new(), Vec::new()),
+    let semantic = match options.semantic {
+        Toggle::Enabled => prepared.file_results().into_iter().collect(),
+        Toggle::Disabled => HashMap::new(),
+    };
+    let moves = if options.semantic == Toggle::Enabled || options.move_hunks == Toggle::Enabled {
+        prepared.moves()
+    } else {
+        Vec::new()
     };
     let hunks = match options.hunks() {
         Toggle::Enabled => prepared.hunk_notes(changes, &moves, |kind| options.includes(kind)),
@@ -341,14 +358,13 @@ mod tests {
 
         let file = FilePair {
             path: RelativePath::parse("src/lib.rs").unwrap(),
-            status: FileStatus::Modified,
             role: FileRole::Source,
             old_text: "use a;\n#[test]\nfn t() {}\n".into(),
             new_text: "use b;\n#[test]\nfn t() { check(); }\n".into(),
         };
         let change = FileChange {
             path: file.path.clone(),
-            status: file.status.clone(),
+            status: FileStatus::Modified,
             role: file.role,
             additions: 2,
             deletions: 2,
@@ -359,28 +375,98 @@ mod tests {
         for (semantic, test_hunks, expected) in [
             (Disabled, Disabled, vec![]),
             (Disabled, Enabled, vec![3]),
-            (Enabled, Disabled, vec![1]),
-            (Enabled, Enabled, vec![1, 3]),
+            (Enabled, Disabled, vec![]),
+            (Enabled, Enabled, vec![3]),
         ] {
             let options = AnalysisOptions {
                 semantic,
                 test_hunks,
+                import_hunks: Disabled,
+                formatting: Disabled,
+                move_hunks: Disabled,
                 syntax: Disabled,
                 inline_diff: InlineDiff::Off,
                 whitespace: WhitespaceMode::Ignore,
             };
             let results = syntax_results(&prepared, std::slice::from_ref(&change), options);
-            assert_eq!(options.requests_nothing(), expected.is_empty());
+            assert_eq!(
+                options.requests_nothing(),
+                semantic == Disabled && test_hunks == Disabled
+            );
             assert_eq!(results.semantic.is_empty(), semantic == Disabled);
             assert_eq!(
                 results
                     .hunks
                     .values()
                     .flatten()
+                    .filter(|note| note.kind != HunkKind::Code)
                     .map(|note| note.new_start)
                     .collect::<Vec<_>>(),
                 expected,
             );
+        }
+    }
+
+    #[test]
+    fn each_folding_option_requests_only_its_own_kind() {
+        use Toggle::{Disabled, Enabled};
+        let off = AnalysisOptions {
+            semantic: Disabled,
+            test_hunks: Disabled,
+            import_hunks: Disabled,
+            formatting: Disabled,
+            move_hunks: Disabled,
+            syntax: Disabled,
+            inline_diff: InlineDiff::Off,
+            whitespace: WhitespaceMode::Show,
+        };
+        let cases = [
+            (
+                AnalysisOptions {
+                    test_hunks: Enabled,
+                    ..off
+                },
+                HunkKind::Tests,
+            ),
+            (
+                AnalysisOptions {
+                    formatting: Enabled,
+                    ..off
+                },
+                HunkKind::Formatting,
+            ),
+            (
+                AnalysisOptions {
+                    import_hunks: Enabled,
+                    ..off
+                },
+                HunkKind::Imports {
+                    added: 1,
+                    removed: 0,
+                },
+            ),
+            (
+                AnalysisOptions {
+                    move_hunks: Enabled,
+                    ..off
+                },
+                HunkKind::Moved {
+                    path: RelativePath::parse("a.rs").unwrap(),
+                },
+            ),
+            (
+                AnalysisOptions {
+                    semantic: Enabled,
+                    ..off
+                },
+                HunkKind::Code,
+            ),
+        ];
+        for (options, expected) in &cases {
+            assert!(!options.requests_nothing());
+            for (_, kind) in &cases {
+                assert_eq!(options.includes(kind), kind == expected);
+            }
         }
     }
 

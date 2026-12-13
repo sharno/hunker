@@ -18,10 +18,11 @@ import Html.Keyed as Keyed
 import Html.Lazy as Lazy
 import Hunker.Api as Api
 import Hunker.ApiError as ApiError exposing (ApiError)
+import Hunker.Diff as Diff
 import Hunker.Domain.FileRole as FileRole
 import Hunker.Domain.Git as Git
 import Hunker.Domain.Landing exposing (MergeAction, MergeMethod, PullStatus)
-import Hunker.Domain.Review exposing (AnalysisSnapshot, FileChange, FullFile, HeadFreshness(..), PullCommit, ReviewAction, ReviewComment, ReviewDocument, ReviewSource(..), Revision(..))
+import Hunker.Domain.Review exposing (AnalysisSnapshot, CommentAnchor(..), CommentSide(..), FileChange, FullFile, HeadFreshness(..), PullCommit, ReviewAction, ReviewComment, ReviewDocument, ReviewSource(..), Revision(..))
 import Hunker.Domain.Settings as Settings exposing (Change, Feature(..), ReviewScope(..), Settings, ViewMode(..), Visibility(..), Whitespace(..))
 import Hunker.Effect as Effect exposing (Effect)
 import Hunker.FileTree as FileTree exposing (Tree)
@@ -40,6 +41,7 @@ import Hunker.Review.View.FileTree as FileTreeView
 import Hunker.Review.View.Landing as LandingView
 import Hunker.Review.View.Toolbar as ToolbarView
 import Hunker.Route as Route exposing (PullView(..), ReviewLocation, ReviewSubject(..))
+import Hunker.Target as Target exposing (Target(..))
 import Hunker.View.Icon as Icon
 import Hunker.View.Time as TimeView
 import Time
@@ -148,7 +150,8 @@ type ReadyMsg
     | SetHunkVisibility String String Visibility
     | ToggledSourceFold String String
     | ToggledReviewed String
-    | SelectedMoveTarget String String
+    | SelectedHunk String String
+    | SelectedLine String Diff.Side Int
     | ScrolledToLocation
     | FocusSettled
     | Shortcut Keyboard.ReviewCommand
@@ -217,27 +220,204 @@ navigate nextLocation model =
     if not (Route.sameDiff nextLocation model.location) then
         init nextLocation
 
-    else if Route.selectedPath nextLocation == Route.selectedPath model.location then
-        ( { model | location = nextLocation }, Effect.none )
+    else if nextLocation == model.location then
+        ( model, Effect.none )
 
     else
-        ( { model
-            | location = nextLocation
-            , review =
-                case model.review of
-                    ReviewReady ready ->
-                        ReviewReady { ready | diff = revealSelection nextLocation ready.diff }
+        case model.review of
+            ReviewReady ready ->
+                land nextLocation ready model
 
-                    ReviewLoading _ ->
-                        model.review
+            ReviewLoading _ ->
+                ( { model | location = nextLocation }, Effect.none )
 
-                    ReviewFailure _ _ ->
-                        model.review
-          }
-        , Route.selectedPath nextLocation
-            |> Maybe.map (\path -> Effect.ScrollIntoView (DiffPanelView.fileAnchor path) (ReadyMsg ScrolledToLocation))
-            |> Maybe.withDefault Effect.none
-        )
+            ReviewFailure _ _ ->
+                ( { model | location = nextLocation }, Effect.none )
+
+
+{-| Resolve fragments against the loaded revision. Comment targets can only be
+resolved once the thread index exists, including when entering through history.
+-}
+land : ReviewLocation -> ReadyReview -> Model -> ( Model, Effect Msg )
+land requested ready model =
+    let
+        finish location_ next effect =
+            ( { model | location = location_, review = ReviewReady next }
+            , Effect.batch
+                [ effect
+                , if requested == location_ then
+                    Effect.none
+
+                  else
+                    Effect.ReplaceUrl (Route.toPath (Route.Review location_))
+                ]
+            )
+
+        select path lines anchor review =
+            case FileIndex.get path (Analysis.files review.analysis) of
+                Nothing ->
+                    finish requested review Effect.none
+
+                Just file ->
+                    let
+                        selected =
+                            Route.selectFile path requested
+
+                        visible =
+                            if DiffView.matches (DiffView.filter review.diff) (FileIndex.prepared file) then
+                                review.diff
+
+                            else
+                                DiffView.changeFilter "" review.diff
+
+                        opened =
+                            { review | diff = DiffView.revealFile path visible }
+
+                        ( next, effect ) =
+                            case lines of
+                                Nothing ->
+                                    ( opened, scroll anchor )
+
+                                Just selection ->
+                                    revealLines file selection anchor opened
+                    in
+                    finish { selected | target = requested.target } next effect
+
+        byAnchor hash lines =
+            case List.filter (.diffAnchor >> (==) hash) ready.document.files of
+                file :: _ ->
+                    select file.path lines (destination file.path requested.target) ready
+
+                [] ->
+                    finish requested ready Effect.none
+    in
+    case requested.target of
+        Just (File hash) ->
+            byAnchor hash Nothing
+
+        Just (Selection hash lines) ->
+            byAnchor hash (Just lines)
+
+        Just (Comment id) ->
+            case ready.kind of
+                PullReview collaboration ->
+                    case Collaboration.revealComment id collaboration of
+                        Just ( root, revealed ) ->
+                            let
+                                lines =
+                                    case root.anchor of
+                                        OnLine LeftSide number ->
+                                            Just (Target.single Diff.OldSide number)
+
+                                        OnLine RightSide number ->
+                                            Just (Target.single Diff.NewSide number)
+
+                                        OutdatedLine _ _ ->
+                                            Nothing
+
+                                        OnFile ->
+                                            Nothing
+                            in
+                            select root.path lines (Target.commentAnchor id) { ready | kind = PullReview revealed }
+
+                        Nothing ->
+                            let
+                                ( next, effect ) =
+                                    startComments collaboration ready
+                            in
+                            finish requested next effect
+
+                ChangeReview ->
+                    finish requested ready Effect.none
+
+        Nothing ->
+            case Route.selectedPath requested of
+                Just path ->
+                    select path Nothing (DiffPanelView.fileAnchor path) ready
+
+                Nothing ->
+                    finish requested ready Effect.none
+
+
+destination : String -> Maybe Target -> String
+destination path target =
+    case target of
+        Just (Selection _ lines) ->
+            DiffPanelView.lineAnchor path lines.first.side lines.first.number
+
+        Just (Comment id) ->
+            Target.commentAnchor id
+
+        Just (File _) ->
+            DiffPanelView.fileAnchor path
+
+        Nothing ->
+            DiffPanelView.fileAnchor path
+
+
+scroll : String -> Effect Msg
+scroll anchor =
+    Effect.ScrollIntoView anchor (ReadyMsg ScrolledToLocation)
+
+
+revealLines : FileIndex.File -> Target.Lines -> String -> ReadyReview -> ( ReadyReview, Effect Msg )
+revealLines file lines anchor ready =
+    let
+        path =
+            (FileIndex.change file).path
+
+        hunks =
+            List.filter (Target.touches lines) (FileIndex.prepared file).hunks
+
+        covered point =
+            List.any (Target.touches (Target.single point.side point.number)) hunks
+    in
+    case hunks of
+        [ hunk ] ->
+            if covered lines.first && covered lines.last then
+                ( { ready | diff = DiffView.revealHunk path hunk.id ready.diff, hunkCursor = Just { path = path, hunk = hunk.id } }, scroll anchor )
+
+            else
+                revealContext path anchor ready
+
+        _ ->
+            -- Ranges crossing gaps need the unchanged lines between hunks too.
+            revealContext path anchor ready
+
+
+revealContext : String -> String -> ReadyReview -> ( ReadyReview, Effect Msg )
+revealContext path anchor ready =
+    case DiffView.fileFullFile (DiffView.fileState path ready.diff) of
+        Success _ _ ->
+            ( { ready | diff = DiffView.revealSource path ready.diff }, scroll anchor )
+
+        Loading _ ->
+            ( ready, Effect.none )
+
+        NotAsked ->
+            toggleFullFile path { ready | diff = DiffView.revealSource path ready.diff }
+
+        Failure _ _ ->
+            toggleFullFile path { ready | diff = DiffView.revealSource path ready.diff }
+
+
+toggleFullFile : String -> ReadyReview -> ( ReadyReview, Effect Msg )
+toggleFullFile path ready =
+    let
+        ( diff, request ) =
+            DiffView.toggleFullFile path ready.diff
+    in
+    ( { ready | diff = diff }
+    , request
+        |> Maybe.map
+            (\current ->
+                Api.fetchFullFile
+                    { diffUrl = Session.diffUrl ready.session, revision = ready.document.revision, path = path }
+                    (ReadyMsg << FullFileLoaded current)
+                    (ReadyMsg << FullFileFailed current)
+            )
+        |> Maybe.withDefault Effect.none
+    )
 
 
 {-| A file the location names is one the reviewer asked to read, so its panel
@@ -461,7 +641,7 @@ updateReady settings msg ready model =
                 PullRequest number _ ->
                     let
                         next =
-                            { repository = model.location.repository, subject = PullRequest number pullView }
+                            { repository = model.location.repository, target = Nothing, subject = PullRequest number pullView }
                     in
                     if Route.sameScreen (Route.Review model.location) (Route.Review next) then
                         unchanged model
@@ -503,25 +683,28 @@ updateReady settings msg ready model =
             set { ready | analysis = Analysis.fail requested error ready.analysis }
 
         ToggledFullFile path ->
-            let
-                ( diff, request ) =
-                    DiffView.toggleFullFile path ready.diff
-            in
-            withEffect
-                ( { ready | diff = diff }
-                , request
-                    |> Maybe.map
-                        (\current ->
-                            Api.fetchFullFile
-                                { diffUrl = Session.diffUrl ready.session, revision = ready.document.revision, path = path }
-                                (ReadyMsg << FullFileLoaded current)
-                                (ReadyMsg << FullFileFailed current)
-                        )
-                    |> Maybe.withDefault Effect.none
-                )
+            withEffect (toggleFullFile path ready)
 
         FullFileLoaded requested fullFile ->
-            mapDiff (DiffView.fileLoaded requested fullFile)
+            let
+                next =
+                    { ready | diff = DiffView.fileLoaded requested fullFile ready.diff }
+            in
+            case ( Route.selectedPath model.location, model.location.target ) of
+                ( Just path, Just target ) ->
+                    case DiffView.fileFullFile (DiffView.fileState path ready.diff) of
+                        Loading current ->
+                            if current == requested then
+                                withEffect ( next, scroll (destination path (Just target)) )
+
+                            else
+                                set next
+
+                        _ ->
+                            set next
+
+                _ ->
+                    set next
 
         FullFileFailed requested error ->
             mapDiff (DiffView.fileFailed requested error)
@@ -555,7 +738,30 @@ updateReady settings msg ready model =
                 ( False, _ ) ->
                     ( marked, Effect.none, [] )
 
-        SelectedMoveTarget path anchor ->
+        SelectedLine path side number ->
+            case FileIndex.get path (Analysis.files ready.analysis) of
+                Just file ->
+                    let
+                        selected =
+                            Route.selectFile path model.location
+
+                        next =
+                            { selected | target = Just (Selection (FileIndex.change file).diffAnchor (Target.single side number)) }
+                    in
+                    if next == model.location then
+                        let
+                            ( landed, effect ) =
+                                land next ready model
+                        in
+                        ( landed, effect, [] )
+
+                    else
+                        push next
+
+                Nothing ->
+                    unchanged model
+
+        SelectedHunk path anchor ->
             let
                 nextLocation =
                     Route.selectFile path model.location
@@ -594,7 +800,20 @@ updateReady settings msg ready model =
             mapPull (Collaboration.revisionFailed requested error)
 
         CommentsLoaded requested comments ->
-            mapPull (Collaboration.commentsLoaded requested comments)
+            case ( model.location.target, ready.kind ) of
+                ( Just (Comment _), PullReview collaboration ) ->
+                    if requested == ready.session then
+                        let
+                            ( landed, effect ) =
+                                land model.location { ready | kind = PullReview (Collaboration.commentsLoaded requested comments collaboration) } model
+                        in
+                        ( landed, effect, [] )
+
+                    else
+                        unchanged model
+
+                _ ->
+                    mapPull (Collaboration.commentsLoaded requested comments)
 
         CommentsFailed requested error ->
             mapPull (Collaboration.commentsFailed requested error)
@@ -745,7 +964,7 @@ runShortcut settings command ready model =
             case nextHunk settings direction model.location ready of
                 Just position ->
                     update settings
-                        (ReadyMsg (SelectedMoveTarget position.path (DiffPanelView.hunkAnchor position.path position.hunk)))
+                        (ReadyMsg (SelectedHunk position.path (DiffPanelView.hunkAnchor position.path position.hunk)))
                         { model | review = ReviewReady { ready | hunkCursor = Just position } }
 
                 Nothing ->
@@ -1012,7 +1231,11 @@ startReady settings document model =
             List.concatMap (.tree >> FileTree.leaves) groups
 
         canonical =
-            canonicalLocation ordered model.location
+            if model.location.target == Nothing then
+                canonicalLocation ordered model.location
+
+            else
+                model.location
 
         initial =
             { session = session
@@ -1042,8 +1265,16 @@ startReady settings document model =
 
         ( checked, landingEffect ) =
             checkLanding revisionChecked
+
+        ( landed, selectionEffect ) =
+            case model.location.target of
+                Just _ ->
+                    land model.location checked model
+
+                Nothing ->
+                    ( { model | location = canonical, review = ReviewReady checked }, landOnSelection settings model.location )
     in
-    ( { model | location = canonical, review = ReviewReady checked }
+    ( landed
     , Effect.batch
         [ if canonical == model.location then
             Effect.none
@@ -1055,7 +1286,7 @@ startReady settings document model =
         , commentsEffect
         , revisionEffect
         , landingEffect
-        , landOnSelection settings model.location
+        , selectionEffect
         ]
     )
 
@@ -1410,7 +1641,7 @@ landingActions =
 -}
 stackPath : ReviewLocation -> Int -> String
 stackPath reviewLocation number =
-    Route.toPath (Route.Review { repository = reviewLocation.repository, subject = PullRequest number (PullFiles Nothing) })
+    Route.toPath (Route.Review { repository = reviewLocation.repository, target = Nothing, subject = PullRequest number (PullFiles Nothing) })
 
 
 {-| Describes the change the way GitHub does for its subject.
@@ -1663,8 +1894,13 @@ renderFileDiff settings reviewLocation ready file =
         path =
             (FileIndex.change file).path
     in
-    Lazy.lazy8 DiffPanelView.view
-        diffPanelActions
+    Lazy.lazy8 diffPanel
+        (if Route.selectedPath reviewLocation == Just path then
+            reviewLocation.target
+
+         else
+            Nothing
+        )
         (DiffPanelView.layout settings.viewMode (isPullReview ready))
         (DiffPanelView.lineOptions settings.whitespace settings.syntaxHighlighting)
         (Settings.roleVisibility settings (FileIndex.change file).role)
@@ -1789,17 +2025,18 @@ collaborationActions =
     }
 
 
-diffPanelActions : DiffPanelView.Actions ReadyMsg
-diffPanelActions =
-    { setFileVisibility = SetFileVisibility
-    , toggleFullFile = ToggledFullFile
-    , toggleReviewed = ToggledReviewed
-    , setHunkVisibility = SetHunkVisibility
-    , toggleSourceFold = ToggledSourceFold
-    , selectMoveTarget = SelectedMoveTarget
-    , openInlineComposer = OpenedInlineComposer
-    , collaboration = collaborationActions
-    }
+diffPanel : DiffPanelView.Panel ReadyMsg
+diffPanel =
+    DiffPanelView.view
+        { setFileVisibility = SetFileVisibility
+        , toggleFullFile = ToggledFullFile
+        , toggleReviewed = ToggledReviewed
+        , setHunkVisibility = SetHunkVisibility
+        , toggleSourceFold = ToggledSourceFold
+        , selectLine = SelectedLine
+        , openInlineComposer = OpenedInlineComposer
+        , collaboration = collaborationActions
+        }
 
 
 pageState : String -> Html msg

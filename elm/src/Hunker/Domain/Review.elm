@@ -9,10 +9,12 @@ module Hunker.Domain.Review exposing
     , FileChange
     , FileStatus(..)
     , FullFile
+    , FunctionTarget
     , HeadFreshness(..)
     , HunkKind(..)
     , HunkNote
     , LineWords
+    , MoveMatch(..)
     , MovedBlock
     , PullCommit
     , ReviewAction(..)
@@ -40,6 +42,7 @@ module Hunker.Domain.Review exposing
 
 import Dict exposing (Dict)
 import Hunker.Decode exposing (andMap)
+import Hunker.Diff as Diff
 import Hunker.Domain.FileRole as FileRole exposing (FileRole)
 import Hunker.Domain.Git as Git exposing (Oid)
 import Hunker.Domain.Source as Source exposing (FilePresentation)
@@ -49,6 +52,7 @@ import Time
 
 type alias FileChange =
     { path : String
+    , diffAnchor : String
     , status : FileStatus
     , additions : Int
     , deletions : Int
@@ -129,7 +133,13 @@ type alias MovedBlock =
     , preview : String
     , kind : String
     , label : String
+    , matched : MoveMatch
     }
+
+
+type MoveMatch
+    = ExactMove
+    | EditedMove (List Diff.Hunk)
 
 
 type alias CharacterRange =
@@ -162,17 +172,24 @@ type alias AnalysisFile =
     }
 
 
-{-| A hunk the server found foldable, keyed by its header starts.
+{-| A hunk with function targets or a reason to fold, keyed by its header starts.
 -}
 type alias HunkNote =
     { oldStart : Int
     , newStart : Int
     , kind : HunkKind
+    , functions : List FunctionTarget
     }
 
 
+type alias FunctionTarget =
+    { label : String, side : Diff.Side, line : Int }
+
+
 type HunkKind
-    = TestHunk
+    = CodeHunk
+    | FormattingHunk
+    | TestHunk
     | ImportHunk { added : Int, removed : Int }
     | MovedHunk String
 
@@ -330,8 +347,9 @@ reviewDecoder =
 
 fileChangeDecoder : Decoder FileChange
 fileChangeDecoder =
-    Decode.map6 FileChange
+    Decode.map7 FileChange
         (Decode.field "path" Decode.string)
+        (Decode.field "diffAnchor" Decode.string)
         (Hunker.Decode.tagged "status"
             "file status"
             [ ( "modified", Decode.succeed FileModified )
@@ -433,6 +451,13 @@ movedBlockDecoder =
         |> andMap (Decode.field "preview" Decode.string)
         |> andMap (Decode.field "kind" Decode.string)
         |> andMap (Decode.field "label" Decode.string)
+        |> andMap
+            (Hunker.Decode.tagged "match"
+                "move match"
+                [ ( "exact", Decode.succeed ExactMove )
+                , ( "changed", Decode.map (Diff.parsePatch >> EditedMove) (Decode.field "patch" Decode.string) )
+                ]
+            )
 
 
 analysisSnapshotDecoder : Decoder AnalysisSnapshot
@@ -459,13 +484,15 @@ analysisFileDecoder =
 
 hunkNoteDecoder : Decoder HunkNote
 hunkNoteDecoder =
-    Decode.map3 HunkNote
+    Decode.map4 HunkNote
         (Decode.field "oldStart" Decode.int)
         (Decode.field "newStart" Decode.int)
         (Decode.field "kind"
             (Hunker.Decode.tagged "_tag"
                 "hunk kind"
-                [ ( "Tests", Decode.succeed TestHunk )
+                [ ( "Code", Decode.succeed CodeHunk )
+                , ( "Formatting", Decode.succeed FormattingHunk )
+                , ( "Tests", Decode.succeed TestHunk )
                 , ( "Imports"
                   , Decode.map2 (\added removed -> ImportHunk { added = added, removed = removed })
                         (Decode.field "added" Decode.int)
@@ -475,6 +502,15 @@ hunkNoteDecoder =
                 ]
             )
         )
+        (Decode.field "functions" (Decode.list functionTargetDecoder))
+
+
+functionTargetDecoder : Decoder FunctionTarget
+functionTargetDecoder =
+    Decode.map3 FunctionTarget
+        (Decode.field "label" Decode.string)
+        (Decode.field "side" (Hunker.Decode.enum "function side" [ ( "Old", Diff.OldSide ), ( "New", Diff.NewSide ) ]))
+        (Decode.field "line" Decode.int)
 
 
 dependencyChangeDecoder : Decoder DependencyChange

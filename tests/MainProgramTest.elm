@@ -670,6 +670,7 @@ rolesReviewJson =
         file path role patch =
             Encode.object
                 [ ( "path", Encode.string path )
+                , ( "diffAnchor", Encode.string "diff-test" )
                 , ( "status", Encode.string "modified" )
                 , ( "additions", Encode.int 2 )
                 , ( "deletions", Encode.int 2 )
@@ -731,6 +732,7 @@ rolesAnalysisJson =
                                 [ Encode.object
                                     [ ( "oldStart", Encode.int 5 )
                                     , ( "newStart", Encode.int 5 )
+                                    , ( "functions", Encode.list identity [] )
                                     , ( "kind", Encode.object [ ( "_tag", Encode.string "Tests" ) ] )
                                     ]
                                 ]
@@ -843,17 +845,17 @@ simulateEffect effect =
 
 settingsJson : String
 settingsJson =
-    """{"settings":{"repositoriesRoot":"~/src","cacheRoot":"/tmp/hunker/repositories","reviewScope":"file","viewMode":"split","ignoreWhitespace":true,"semantic":true,"collapseTestHunks":true,"inlineDiffMode":"token","syntaxHighlighting":true,"diffColors":true,"collapsedRoles":["test","fixture","snapshot","lockfile","generated","vendored"],"sidebarCollapsed":false,"showGitHubReviews":true,"topBarCollapsed":false},"configPath":"/tmp/hunker/settings.json"}"""
+    """{"settings":{"repositoriesRoot":"~/src","cacheRoot":"/tmp/hunker/repositories","reviewScope":"file","viewMode":"split","ignoreWhitespace":true,"semantic":true,"collapseTestHunks":true,"collapseImportHunks":true,"collapseFormatting":true,"collapseMoves":true,"inlineDiffMode":"token","syntaxHighlighting":true,"diffColors":true,"collapsedRoles":["test","fixture","snapshot","lockfile","generated","vendored"],"sidebarCollapsed":false,"showGitHubReviews":true,"topBarCollapsed":false},"configPath":"/tmp/hunker/settings.json"}"""
 
 
 settingsSemanticOffJson : String
 settingsSemanticOffJson =
-    """{"settings":{"repositoriesRoot":"~/src","cacheRoot":"/tmp/hunker/repositories","reviewScope":"file","viewMode":"split","ignoreWhitespace":true,"semantic":false,"collapseTestHunks":true,"inlineDiffMode":"token","syntaxHighlighting":true,"diffColors":true,"collapsedRoles":["test","fixture","snapshot","lockfile","generated","vendored"],"sidebarCollapsed":false,"showGitHubReviews":true,"topBarCollapsed":false},"configPath":"/tmp/hunker/settings.json"}"""
+    """{"settings":{"repositoriesRoot":"~/src","cacheRoot":"/tmp/hunker/repositories","reviewScope":"file","viewMode":"split","ignoreWhitespace":true,"semantic":false,"collapseTestHunks":true,"collapseImportHunks":true,"collapseFormatting":true,"collapseMoves":true,"inlineDiffMode":"token","syntaxHighlighting":true,"diffColors":true,"collapsedRoles":["test","fixture","snapshot","lockfile","generated","vendored"],"sidebarCollapsed":false,"showGitHubReviews":true,"topBarCollapsed":false},"configPath":"/tmp/hunker/settings.json"}"""
 
 
 settingsSemanticAndWhitespaceOffJson : String
 settingsSemanticAndWhitespaceOffJson =
-    """{"settings":{"repositoriesRoot":"~/src","cacheRoot":"/tmp/hunker/repositories","reviewScope":"file","viewMode":"split","ignoreWhitespace":false,"semantic":false,"collapseTestHunks":true,"inlineDiffMode":"token","syntaxHighlighting":true,"diffColors":true,"collapsedRoles":["test","fixture","snapshot","lockfile","generated","vendored"],"sidebarCollapsed":false,"showGitHubReviews":true,"topBarCollapsed":false},"configPath":"/tmp/hunker/settings.json"}"""
+    """{"settings":{"repositoriesRoot":"~/src","cacheRoot":"/tmp/hunker/repositories","reviewScope":"file","viewMode":"split","ignoreWhitespace":false,"semantic":false,"collapseTestHunks":true,"collapseImportHunks":true,"collapseFormatting":true,"collapseMoves":true,"inlineDiffMode":"token","syntaxHighlighting":true,"diffColors":true,"collapsedRoles":["test","fixture","snapshot","lockfile","generated","vendored"],"sidebarCollapsed":false,"showGitHubReviews":true,"topBarCollapsed":false},"configPath":"/tmp/hunker/settings.json"}"""
 
 
 repositoriesJson : String
@@ -1029,6 +1031,7 @@ reviewJson =
               , Encode.list identity
                     [ Encode.object
                         [ ( "path", Encode.string "src/greet.ts" )
+                        , ( "diffAnchor", Encode.string "diff-test" )
                         , ( "status", Encode.string "modified" )
                         , ( "additions", Encode.int 1 )
                         , ( "deletions", Encode.int 1 )
@@ -1037,6 +1040,7 @@ reviewJson =
                         ]
                     , Encode.object
                         [ ( "path", Encode.string "src/other.ts" )
+                        , ( "diffAnchor", Encode.string "diff-test" )
                         , ( "status", Encode.string "modified" )
                         , ( "additions", Encode.int 1 )
                         , ( "deletions", Encode.int 1 )
@@ -1058,7 +1062,7 @@ reviewJson =
 
 analysisRequest : String
 analysisRequest =
-    "/api/analysis?url=https%3A%2F%2Fgithub.com%2Fexample%2Fhunker%2Fpull%2F42&baseOid=1111111111111111111111111111111111111111&headOid=2222222222222222222222222222222222222222&whitespace=ignore&semantic=enabled&testHunks=enabled&syntax=enabled&inlineDiff=token"
+    "/api/analysis?url=https%3A%2F%2Fgithub.com%2Fexample%2Fhunker%2Fpull%2F42&baseOid=1111111111111111111111111111111111111111&headOid=2222222222222222222222222222222222222222&whitespace=ignore&semantic=enabled&testHunks=enabled&importHunks=enabled&formatting=enabled&moveHunks=enabled&syntax=enabled&inlineDiff=token"
 
 
 analysisJson : String

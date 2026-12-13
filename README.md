@@ -2,10 +2,8 @@
 
 Review pull requests on your machine, fast. Hunker opens any GitHub pull
 request, commit, or comparison as a syntax-highlighted, side-by-side diff with
-semantic changes, word-level highlights, moved-code detection, and the PR's
+changed functions, word-level highlights, moved-code detection, and the PR's
 review threads. You can reply, comment, and approve without leaving it.
-
-![A pull request in Hunker: semantic changes above a syntax-highlighted diff](docs/screenshots/semantic.png)
 
 ## Quick start
 
@@ -41,6 +39,11 @@ The Hunker Chrome extension sends pull requests, commits, and comparisons you
 open on GitHub straight to Hunker. It redirects only while Hunker is running, so
 GitHub behaves as usual when it isn't.
 
+Paste a link to a changed file, a diff line or range, an inline comment or
+reply, or a repository file with `#L42-L50`. Hunker opens the selected file,
+expands the relevant hunk or thread, and highlights the target. Click a line
+number or comment timestamp to link to it. Use the plus button to comment.
+
 Until the Chrome Web Store listing is live, load it from the Homebrew install:
 
 1. Open `chrome://extensions` and turn on **Developer mode**.
@@ -74,12 +77,12 @@ It assumes the default port, 5173; edit the URL if you run Hunker elsewhere.
   JavaScript, Python, and OpenTofu/HCL
 - Word- or character-level change highlights, with whitespace-only changes
   hidden
-- Semantic summaries from Tree-sitter: inserted, deleted, updated, and renamed
-  declarations
-- Moved-code detection across files, with jump links between both ends
-- **Collapse test hunks** in Diff options or Settings folds changes confined to
-  Rust tests. It defaults on and works independently of semantic analysis and
-  the setting for whole test files.
+- Hunk headers name changed functions. Use **Functions** to jump to a change.
+- Move links connect both ends, including methods moved between owners.
+  **Compare edits** shows the changes inside a moved declaration.
+- **Diff options** and **Settings** let you fold Rust tests, imports,
+  formatting, unchanged moves and generated files independently. Edited moves
+  stay expanded. Whole test files have their own setting.
 - Full-file expansion pinned to the reviewed revision
 - The PR's commits, each viewable as its own diff
 - A file tree, change search, and per-file "Mark reviewed" that opens the next

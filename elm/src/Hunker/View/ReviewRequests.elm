@@ -89,7 +89,7 @@ pullLink : Pull -> Html msg
 pullLink pull =
     a
         [ class "request-link"
-        , href (Route.toPath (Route.Review { repository = pull.repository, subject = Route.PullRequest pull.number (Route.PullFiles Nothing) }))
+        , href (Route.toPath (Route.Review { repository = pull.repository, target = Nothing, subject = Route.PullRequest pull.number (Route.PullFiles Nothing) }))
         ]
         [ strong [] [ text pull.title ]
         , case pull.stage of

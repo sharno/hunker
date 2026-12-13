@@ -1,10 +1,11 @@
 module Hunker.SourceView exposing (FileConfig, Range, file, line, lineAnchor)
 
-import Html exposing (Html, button, span, text)
-import Html.Attributes exposing (attribute, class, id, type_)
+import Html exposing (Html, a, button, span, text)
+import Html.Attributes exposing (attribute, class, href, id, type_)
 import Html.Events exposing (onClick)
 import Hunker.Domain.Settings exposing (Feature(..))
 import Hunker.Domain.Source as Source exposing (FoldRegion, Presentation(..))
+import Hunker.Target as Target
 import Hunker.View.Icon as Icon
 
 
@@ -17,7 +18,7 @@ type alias Range =
 type alias FileConfig msg =
     { syntax : Feature
     , namespace : String
-    , target : Maybe Int
+    , target : Maybe Target.BlobRange
     , presentation : Presentation
     , isCollapsed : String -> Bool
     , toggleFold : String -> msg
@@ -52,7 +53,7 @@ sourceLineView config number sourceLine =
     in
     span
         [ id (lineAnchor number)
-        , class ("source-line" ++ boolClass collapsed " is-folded" ++ boolClass (config.target == Just number) " is-target")
+        , class ("source-line" ++ boolClass collapsed " is-folded" ++ boolClass (Maybe.map (\r -> min r.first r.last <= number && number <= max r.first r.last) config.target == Just True) " is-target")
         ]
         [ span [ class "line-number" ]
             [ case fold of
@@ -67,7 +68,7 @@ sourceLineView config number sourceLine =
 
                 Nothing ->
                     span [ class "source-fold-spacer" ] []
-            , text (String.fromInt number)
+            , a [ href ("#" ++ lineAnchor number) ] [ text (String.fromInt number) ]
             ]
         , span [ class "line-code" ]
             (line config.syntax config.presentation number sourceLine []

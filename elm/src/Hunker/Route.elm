@@ -27,6 +27,7 @@ module Hunker.Route exposing
 import Hunker.Domain.Git as Git exposing (Oid, RepositoryId)
 import Hunker.Domain.Repository as Repository exposing (PullRequestState(..), SearchMode(..))
 import Hunker.Domain.ReviewRequests as Requests
+import Hunker.Target as Target exposing (Target)
 import Url exposing (Url)
 import Url.Builder
 
@@ -61,11 +62,11 @@ type alias FilesLocation =
     }
 
 
-{-| An open repository file, optionally at one line (GitHub's `#L42`).
+{-| An open repository file, optionally at a line or range (GitHub's `#L42`).
 -}
 type alias OpenFile =
     { path : String
-    , line : Maybe Int
+    , line : Maybe Target.BlobRange
     }
 
 
@@ -77,6 +78,7 @@ type Search
 type alias ReviewLocation =
     { repository : RepositoryId
     , subject : ReviewSubject
+    , target : Maybe Target
     }
 
 
@@ -166,7 +168,25 @@ parseSegments segments options =
             Just (Repository { repository = Git.repositoryId owner name, view = view })
 
         review owner name subject =
-            Just (Review { repository = Git.repositoryId owner name, subject = subject })
+            let
+                target =
+                    case ( subject, options.target ) of
+                        ( PullRequest _ (PullFiles _), _ ) ->
+                            options.target
+
+                        ( _, Just (Target.Comment _) ) ->
+                            Nothing
+
+                        ( PullRequest _ PullDescription, _ ) ->
+                            Nothing
+
+                        ( PullRequest _ PullCommits, _ ) ->
+                            Nothing
+
+                        _ ->
+                            options.target
+            in
+            Just (Review { repository = Git.repositoryId owner name, subject = subject, target = target })
 
         files ref path =
             FilesView { ref = ref, file = Maybe.map (\filePath -> { path = filePath, line = options.line }) path, search = options.search }
@@ -192,8 +212,8 @@ parseSegments segments options =
                 |> Maybe.andThen (\pull -> parsePull rest options |> Maybe.map (PullRequest pull))
                 |> Maybe.andThen (review owner name)
 
-        [ owner, name, "compare", range ] ->
-            review owner name (Compare range options.file)
+        owner :: name :: "compare" :: ((_ :: _) as range) ->
+            review owner name (Compare (String.join "/" range) options.file)
 
         [ owner, name, "commit", sha ] ->
             review owner name (Commit sha options.file)
@@ -224,7 +244,11 @@ parsePull : List String -> QueryOptions -> Maybe PullView
 parsePull rest options =
     case rest of
         [] ->
-            Just (PullFiles options.file)
+            if options.description then
+                Just PullDescription
+
+            else
+                Just (PullFiles options.file)
 
         [ "files" ] ->
             Just (PullFiles options.file)
@@ -268,7 +292,7 @@ toPath route =
             repositoryPath location
 
         Review location ->
-            reviewPath location
+            reviewPath location ++ (location.target |> Maybe.map (Target.fragment >> (++) "#") |> Maybe.withDefault "")
 
 
 repositoryPath : RepositoryLocation -> String
@@ -287,7 +311,7 @@ repositoryPath location =
                         ++ "/"
                         ++ encodePath file.path
                         ++ Url.Builder.toQuery (searchQuery files.search)
-                        ++ (file.line |> Maybe.map (\line -> "#L" ++ String.fromInt line) |> Maybe.withDefault "")
+                        ++ (file.line |> Maybe.map (Target.blobFragment >> (++) "#") |> Maybe.withDefault "")
 
                 ( Nothing, Just reference ) ->
                     prefix ++ "/tree/" ++ Url.percentEncode reference ++ Url.Builder.toQuery (searchQuery files.search)
@@ -380,7 +404,7 @@ diffUrl location =
             repository ++ "/pull/" ++ String.fromInt number
 
         Compare range _ ->
-            repository ++ "/compare/" ++ range
+            repository ++ "/compare/" ++ Url.percentEncode range
 
         Commit sha _ ->
             repository ++ "/commit/" ++ sha
@@ -427,7 +451,8 @@ screen route =
 deselect : ReviewLocation -> ReviewLocation
 deselect location =
     { location
-        | subject =
+        | target = Nothing
+        , subject =
             case location.subject of
                 PullRequest number (PullFiles _) ->
                     PullRequest number (PullFiles Nothing)
@@ -529,7 +554,8 @@ selectFile path location =
             Just path
     in
     { location
-        | subject =
+        | target = Nothing
+        , subject =
             case location.subject of
                 PullRequest number (PullFiles _) ->
                     PullRequest number (PullFiles selected)
@@ -582,8 +608,10 @@ type alias QueryOptions =
     { search : Search
     , pullState : PullRequestState
     , requestScope : Requests.Scope
+    , target : Maybe Target
+    , description : Bool
     , file : Maybe String
-    , line : Maybe Int
+    , line : Maybe Target.BlobRange
     }
 
 
@@ -633,22 +661,10 @@ queryOptions query fragment =
             |> Maybe.andThen Requests.scopeFromString
             |> Maybe.withDefault Requests.All
     , file = find "file"
-    , line = Maybe.andThen lineFragment fragment
+    , line = Maybe.andThen Target.parseBlob fragment
+    , target = Maybe.andThen Target.parse fragment
+    , description = Maybe.map (String.startsWith "issue-") fragment == Just True
     }
-
-
-{-| GitHub's `#L42` and `#L42-L50` both name line 42.
--}
-lineFragment : String -> Maybe Int
-lineFragment fragment =
-    if String.startsWith "L" fragment then
-        String.dropLeft 1 fragment
-            |> String.split "-"
-            |> List.head
-            |> Maybe.andThen String.toInt
-
-    else
-        Nothing
 
 
 nonEmpty : String -> Maybe String

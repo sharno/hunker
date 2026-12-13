@@ -125,7 +125,7 @@ rowView config pull =
     in
     a
         [ class "repository-pull-row"
-        , href (Route.toPath (Route.Review { repository = config.repository, subject = Route.PullRequest pull.number (Route.PullFiles Nothing) }))
+        , href (Route.toPath (Route.Review { repository = config.repository, target = Nothing, subject = Route.PullRequest pull.number (Route.PullFiles Nothing) }))
         ]
         [ span [ class ("repository-pull-icon is-" ++ state), attribute "title" label ] [ Icon.view Icon.PullRequest ]
         , span [ class "repository-pull-copy" ]

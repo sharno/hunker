@@ -12,6 +12,7 @@ module Hunker.Repository.Files exposing
     , isFolderCollapsed
     , isSourceFoldCollapsed
     , navigate
+    , revealSource
     , search
     , searchDraft
     , searchDraftMode
@@ -211,6 +212,11 @@ toggleFolder path (Model details) =
 isFolderCollapsed : String -> Model -> Bool
 isFolderCollapsed path (Model details) =
     Set.member path details.collapsedFolders
+
+
+revealSource : String -> Model -> Model
+revealSource path (Model details) =
+    Model { details | collapsedSourceFolds = Set.filter (not << String.startsWith (path ++ "::")) details.collapsedSourceFolds }
 
 
 toggleSourceFold : String -> Model -> Model

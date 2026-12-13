@@ -260,8 +260,20 @@ activateView location model =
             let
                 ( browsed, requests ) =
                     RepositoryFiles.navigate (Maybe.map .path files.file) files.search ready.files
+
+                revealed =
+                    case files.file of
+                        Just file ->
+                            if file.line /= Nothing then
+                                RepositoryFiles.revealSource file.path browsed
+
+                            else
+                                browsed
+
+                        Nothing ->
+                            browsed
             in
-            ( { model | view = activeView, local = LocalReady { ready | files = browsed } }
+            ( { model | view = activeView, local = LocalReady { ready | files = revealed } }
             , Effect.batch [ fileRequests requests, revealLine files ]
             )
 
@@ -535,7 +547,7 @@ update msg model =
             push (FilesView { ref = activeRef model, file = Just { path = path, line = Nothing }, search = activeSearch model })
 
         SelectedMatch path line ->
-            push (FilesView { ref = activeRef model, file = Just { path = path, line = Just line }, search = activeSearch model })
+            push (FilesView { ref = activeRef model, file = Just { path = path, line = Just { first = line, last = line } }, search = activeSearch model })
 
         RevealedLine ->
             unchanged model
@@ -618,7 +630,7 @@ update msg model =
 
         SelectedCommit commit ->
             ( model
-            , Effect.PushUrl (Route.toPath (Route.Review { repository = model.repository, subject = Route.Commit (Git.oidToString commit.sha) Nothing }))
+            , Effect.PushUrl (Route.toPath (Route.Review { repository = model.repository, target = Nothing, subject = Route.Commit (Git.oidToString commit.sha) Nothing }))
             )
 
         PollSourceControl _ ->
@@ -809,7 +821,7 @@ revealLine : FilesLocation -> Effect Msg
 revealLine location =
     case Maybe.andThen .line location.file of
         Just line ->
-            Effect.ScrollIntoView (SourceView.lineAnchor line) RevealedLine
+            Effect.ScrollIntoView (SourceView.lineAnchor line.first) RevealedLine
 
         Nothing ->
             Effect.none

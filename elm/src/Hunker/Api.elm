@@ -231,6 +231,9 @@ fetchAnalysis diffUrl revision options =
                     )
                , string "semantic" (feature options.semantic)
                , string "testHunks" (feature options.testHunks)
+               , string "importHunks" (feature options.importHunks)
+               , string "formatting" (feature options.formatting)
+               , string "moveHunks" (feature options.moveHunks)
                , string "syntax" (feature options.syntax)
                , string "inlineDiff" (Settings.inlineDiffModeToString options.inlineDiff)
                ]

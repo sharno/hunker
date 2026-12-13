@@ -16,7 +16,7 @@ import { e2ePort } from "./e2e/fixture";
 const extension = resolve("extension/dist");
 const hunker = `http://127.0.0.1:${e2ePort}`;
 const github = "https://github.com";
-const pull = "acme/widgets/pull/7/files?w=1";
+const pull = "acme/widgets/pull/7/files?w=1#r4902107544";
 
 const test = base.extend<{ context: BrowserContext; popup: Page }>({
   context: async ({ playwright }, use) => {
@@ -33,7 +33,7 @@ const test = base.extend<{ context: BrowserContext; popup: Page }>({
         body: "<title>GitHub</title>",
       }),
     );
-    await context.route(`${hunker}/acme/**`, (route) =>
+    await context.route(`${hunker}/{acme,pulls}/**`, (route) =>
       route.fulfill({
         contentType: "text/html",
         body: "<title>Hunker</title>",
@@ -97,7 +97,17 @@ test("opens GitHub links from elsewhere in the running Hunker", async ({
   await expect(await visit(context, `${github}/${pull}`)).toHaveURL(
     `${hunker}/${pull}`,
   );
-  const changes = "acme/widgets/pull/7/changes";
+  await Promise.all(
+    [
+      "acme/widgets/compare/main...feature/foo#diff-" + "a".repeat(64) + "L3",
+      "pulls/review-requested",
+    ].map(async (path) =>
+      expect(await visit(context, `${github}/${path}`)).toHaveURL(
+        `${hunker}/${path}`,
+      ),
+    ),
+  );
+  const changes = "acme/widgets/pull/7/changes#diff-" + "a".repeat(64) + "R34";
   await expect(await visit(context, `${github}/${changes}`)).toHaveURL(
     `${hunker}/${changes}`,
   );
@@ -105,7 +115,7 @@ test("opens GitHub links from elsewhere in the running Hunker", async ({
     await visit(context, `${github}/acme/widgets/issues/3`),
   ).toHaveURL(`${github}/acme/widgets/issues/3`);
 
-  const file = "acme/widgets/blob/main/README.md";
+  const file = "acme/widgets/blob/main/README.md#L3-L4";
   await expect(await visit(context, `${github}/${file}`)).toHaveURL(
     `${github}/${file}`,
   );

@@ -1,12 +1,13 @@
-module Hunker.Review.View.DiffPanel exposing (Actions, Layout, LineOptions, fileAnchor, hunkAnchor, layout, lineOptions, view)
+module Hunker.Review.View.DiffPanel exposing (Actions, Layout, LineOptions, Panel, fileAnchor, hunkAnchor, layout, lineAnchor, lineOptions, view)
 
 import Html exposing (Attribute, Html, a, article, button, code, div, footer, header, section, span, strong, text)
 import Html.Attributes exposing (attribute, class, classList, disabled, href, id, style, type_)
 import Html.Events exposing (onClick)
 import Hunker.ApiError as ApiError
+import Hunker.Decode
 import Hunker.Diff as Diff exposing (DiffLine, Hunk, Kind(..), SideLine, SplitRow)
 import Hunker.Domain.FileRole as FileRole exposing (FileRole)
-import Hunker.Domain.Review as Review exposing (AnalysisFeature(..), CommentSide(..), DependencyChange(..), FileChange, FileStatus(..), FullFile, HunkKind(..), SemanticChange(..), SemanticResult(..))
+import Hunker.Domain.Review as Review exposing (AnalysisFeature(..), CommentSide(..), DependencyChange(..), FileChange, FileStatus(..), FullFile, HunkKind(..), MoveMatch(..))
 import Hunker.Domain.Settings exposing (Feature(..), ViewMode(..), Visibility(..), Whitespace(..))
 import Hunker.Domain.Source as Source exposing (FilePresentation, Presentation)
 import Hunker.PreparedDiff as PreparedDiff
@@ -17,7 +18,10 @@ import Hunker.Review.FileIndex as FileIndex
 import Hunker.Review.View.Collaboration as CollaborationView
 import Hunker.SemanticMove as SemanticMove exposing (Endpoint(..))
 import Hunker.SourceView as SourceView
+import Hunker.Target as Target exposing (Target(..))
 import Hunker.View.Icon as Icon
+import Json.Decode
+import Set
 
 
 type alias Actions msg =
@@ -26,14 +30,17 @@ type alias Actions msg =
     , toggleReviewed : String -> msg
     , setHunkVisibility : String -> String -> Visibility -> msg
     , toggleSourceFold : String -> String -> msg
-    , selectMoveTarget : String -> String -> msg
+    , selectLine : String -> Diff.Side -> Int -> msg
     , openInlineComposer : Anchor -> msg
     , collaboration : CollaborationView.Actions msg
     }
 
 
 type alias Config msg =
-    { layout : Layout
+    { target : Maybe Target
+    , highlighted : Diff.Side -> Int -> Bool
+    , canComment : CommentSide -> Int -> Bool
+    , layout : Layout
     , lineOptions : LineOptions
     , defaultVisibility : Visibility
     , file : FileIndex.File
@@ -97,11 +104,18 @@ lineOptions whitespace syntax =
             PreserveWhitespaceWithoutSyntax
 
 
-view : Actions msg -> Layout -> LineOptions -> Visibility -> String -> FileIndex.File -> DiffView.FileState -> Collaboration.FileState -> Html msg
-view actions layout_ lineOptions_ defaultVisibility githubFileUrl fileModel diff collaboration =
+type alias Panel msg =
+    Maybe Target -> Layout -> LineOptions -> Visibility -> String -> FileIndex.File -> DiffView.FileState -> Collaboration.FileState -> Html msg
+
+
+view : Actions msg -> Panel msg
+view actions selection layout_ lineOptions_ defaultVisibility githubFileUrl fileModel diff collaboration =
     let
         config =
-            { layout = layout_
+            { target = selection
+            , highlighted = \_ _ -> False
+            , canComment = \_ _ -> isReview layout_
+            , layout = layout_
             , lineOptions = lineOptions_
             , defaultVisibility = defaultVisibility
             , file = fileModel
@@ -156,7 +170,8 @@ view actions layout_ lineOptions_ defaultVisibility githubFileUrl fileModel diff
                     ]
                 ]
             , div [ class "file-actions", attribute "data-ignore-file-collapse" "true" ]
-                [ fullFileButton config.actions file.path fullFile
+                [ functionPicker config file.path
+                , fullFileButton config.actions file.path fullFile
                 , a [ href config.githubFileUrl, attribute "title" "Open on GitHub", attribute "aria-label" "Open on GitHub" ] [ Icon.view Icon.LinkExternal ]
                 , button [ type_ "button", onClick (config.actions.toggleReviewed file.path) ]
                     [ text
@@ -175,8 +190,7 @@ view actions layout_ lineOptions_ defaultVisibility githubFileUrl fileModel diff
 
           else
             div []
-                [ semanticSummary config
-                , case fullFile of
+                [ case fullFile of
                     Success _ full ->
                         fullFileDiff config file full
 
@@ -188,7 +202,7 @@ view actions layout_ lineOptions_ defaultVisibility githubFileUrl fileModel diff
 
                     NotAsked ->
                         patchDiff config file
-                , CollaborationView.detachedThreads config.actions.collaboration config.collaboration file.path
+                , CollaborationView.detachedThreads config.target config.actions.collaboration config.collaboration file.path
                 , CollaborationView.inlineComposer config.actions.collaboration config.collaboration (fileAnchor file.path) file.path
                 , footer [ class "diff-footer" ]
                     [ span [] [ text "End of patch" ]
@@ -287,6 +301,12 @@ hunkLabel kind =
     span [ class "hunk-note" ]
         [ text
             (case kind of
+                CodeHunk ->
+                    ""
+
+                FormattingHunk ->
+                    "formatting"
+
                 TestHunk ->
                     "tests"
 
@@ -443,76 +463,53 @@ diffSide side =
             Diff.NewSide
 
 
-semanticSummary : Config msg -> Html msg
-semanticSummary config =
-    case FileIndex.analysis config.file |> Maybe.map .semantic of
-        Just (FeatureComplete result) ->
-            semanticResultView result
+functionPicker : Config msg -> String -> Html msg
+functionPicker config path =
+    let
+        targets =
+            FileIndex.functions config.file
 
-        Just (FeatureSkipped _) ->
+        key target =
+            lineAnchor path target.side target.line
+
+        choose =
+            targets
+                |> List.map (\target -> ( key target, config.actions.selectLine path target.side target.line ))
+                |> Hunker.Decode.enum "changed function"
+
+        item target =
+            Html.option [ Html.Attributes.value (key target) ]
+                [ text (target.label ++ " · " ++ lineLabel target.side target.line) ]
+    in
+    case targets of
+        [] ->
             text ""
 
-        Just FeatureDisabled ->
-            text ""
-
-        Nothing ->
-            text ""
-
-
-semanticResultView : SemanticResult -> Html msg
-semanticResultView result =
-    case result of
-        SemanticParsed language semanticEqual changes ->
-            div [ class "semantic-banner" ]
-                [ span [ class "semantic-symbol" ] [ text "◎" ]
-                , div []
-                    [ strong []
-                        [ text
-                            (if semanticEqual then
-                                "Formatting-only semantic change"
-
-                             else
-                                semanticCount changes
-                            )
-                        ]
-                    , span [] [ text (language ++ " syntax tree") ]
-                    ]
-                , div [ class "semantic-chips" ] (List.map semanticChip changes)
+        _ ->
+            Html.select
+                [ class "function-picker"
+                , attribute "aria-label" ("Jump to changed function in " ++ path)
+                , Html.Attributes.value ""
+                , Html.Events.on "change" (Json.Decode.at [ "target", "value" ] choose)
                 ]
-
-        SemanticUnsupported _ ->
-            text ""
-
-        SemanticParseFailed language reason ->
-            div [ class "semantic-banner is-error" ] [ strong [] [ text (language ++ " parse failed") ], span [] [ text reason ] ]
+                (Html.option [ Html.Attributes.value "", disabled True ] [ text "Functions" ] :: List.map item targets)
 
 
-semanticChip : SemanticChange -> Html msg
-semanticChip change =
-    case change of
-        Inserted kind label _ ->
-            span [ class "semantic-chip is-added" ] [ text ("+ " ++ kind ++ " " ++ label) ]
+lineLabel : Diff.Side -> Int -> String
+lineLabel side number =
+    (case side of
+        Diff.OldSide ->
+            "−"
 
-        Deleted kind label _ ->
-            span [ class "semantic-chip is-deleted" ] [ text ("− " ++ kind ++ " " ++ label) ]
-
-        Updated kind label _ _ ->
-            span [ class "semantic-chip is-updated" ] [ text ("~ " ++ kind ++ " " ++ label) ]
-
-        Renamed kind oldLabel newLabel _ _ ->
-            span [ class "semantic-chip is-renamed" ] [ text (kind ++ " " ++ oldLabel ++ " → " ++ newLabel) ]
+        Diff.NewSide ->
+            "+"
+    )
+        ++ String.fromInt number
 
 
-semanticCount : List SemanticChange -> String
-semanticCount changes =
-    String.fromInt (List.length changes)
-        ++ " semantic change"
-        ++ (if List.length changes == 1 then
-                ""
-
-            else
-                "s"
-           )
+lineAnchor : String -> Diff.Side -> Int -> String
+lineAnchor path side number =
+    "diff-line-" ++ lineLabel side number ++ "-" ++ path
 
 
 patchDiff : Config msg -> FileChange -> Html msg
@@ -535,9 +532,40 @@ hunkView config file hunk =
         note =
             FileIndex.hunkNote hunk.id config.file
 
+        fold =
+            case Maybe.map .kind note of
+                Just CodeHunk ->
+                    Nothing
+
+                other ->
+                    other
+
+        targets =
+            Maybe.map .functions note |> Maybe.withDefault []
+
+        label =
+            case targets of
+                [] ->
+                    hunk.header
+
+                _ ->
+                    let
+                        range =
+                            String.split "@@" hunk.header |> List.take 2 |> String.join "@@"
+                    in
+                    range
+                        ++ "@@ "
+                        ++ String.join ", " (List.map .label (List.take 2 targets))
+                        ++ (if List.length targets > 2 then
+                                " +" ++ String.fromInt (List.length targets - 2)
+
+                            else
+                                ""
+                           )
+
         visibility =
             DiffView.hunkVisibility
-                (case note of
+                (case fold of
                     Just _ ->
                         Collapsed
 
@@ -551,7 +579,10 @@ hunkView config file hunk =
             visibility == Collapsed
 
         rows =
-            Diff.splitRows (ignoresWhitespace config.lineOptions) hunk
+            Diff.splitRows (ignoresWhitespace config.lineOptions && fold /= Just FormattingHunk && not (linked config hunk)) hunk
+
+        selected =
+            { config | highlighted = Target.highlight config.target rows }
 
         sourceForSide =
             analysisPresentation config
@@ -564,17 +595,27 @@ hunkView config file hunk =
             , onClick (config.actions.setHunkVisibility file.path hunk.id (opposite visibility))
             ]
             [ Icon.disclosure collapsed
-            , code [] [ text hunk.header ]
-            , note |> Maybe.map (.kind >> hunkLabel) |> Maybe.withDefault (text "")
+            , code [ attribute "title" label ] [ text label ]
+            , fold |> Maybe.map hunkLabel |> Maybe.withDefault (text "")
             ]
         , if collapsed then
             text ""
 
+          else
+            case FileIndex.hunkMoves hunk.id config.file of
+                [] ->
+                    text ""
+
+                links ->
+                    div [ class "move-links" ] (List.map (moveView config) links)
+        , if collapsed then
+            text ""
+
           else if isSplit config.layout then
-            chunkedLines "split-lines" (List.map (splitRowView config file sourceForSide) rows)
+            chunkedLines "split-lines" (List.map (splitRowView selected file sourceForSide) rows)
 
           else
-            chunkedLines "unified-lines" (List.map (unifiedLineView config file sourceForSide) (Diff.unifiedLines rows))
+            chunkedLines "unified-lines" (List.map (unifiedLineView selected file sourceForSide) (Diff.unifiedLines rows))
         ]
 
 
@@ -604,13 +645,14 @@ splitCell config file side sideClass presentation maybeLine =
             else
                 lineView config
                     file
-                    { side = side, number = line.number, kind = line.kind, text = line.text, presentation = presentation }
+                    { oldContext = Nothing, side = side, number = line.number, kind = line.kind, text = line.text, presentation = presentation }
                     (\decoration -> class ("split-cell " ++ sideClass ++ " " ++ kindClass line.kind ++ decoration))
                     [ lineNumberButton config file.path side line.number ]
 
 
 type alias RenderedLine =
-    { side : CommentSide
+    { oldContext : Maybe Int
+    , side : CommentSide
     , number : Int
     , kind : Kind
     , text : String
@@ -623,22 +665,20 @@ overlays, move link, and the threads anchored to the line.
 -}
 lineView : Config msg -> FileChange -> RenderedLine -> (String -> Attribute msg) -> List (Html msg) -> Html msg
 lineView config file line container gutter =
-    let
-        move =
-            moveDecoration config line.side line.number
-
-        anchorAttributes =
-            move |> Maybe.map (\decoration -> [ id decoration.anchorId ]) |> Maybe.withDefault []
-    in
-    div (container (move |> Maybe.map .className |> Maybe.withDefault "") :: anchorAttributes)
+    div [ container (moveClass config line.side line.number ++ targetClass config (diffSide line.side) line.number), id (lineAnchor file.path (diffSide line.side) line.number) ]
         (gutter
             ++ [ foldMarker config file.path line.side line.presentation line.number line.kind
                , code [ class "line-code" ]
                     (highlightedLine config line.side line.presentation line.number line.text
                         ++ foldSummary config file.path line.side line.presentation line.number
                     )
-               , move |> Maybe.map .button |> Maybe.withDefault (text "")
-               , CollaborationView.lineThreads config.actions.collaboration config.collaboration file.path line.side line.number
+               , CollaborationView.lineThreads config.target config.actions.collaboration config.collaboration file.path line.side line.number
+               , case line.oldContext of
+                    Just old ->
+                        CollaborationView.lineThreads config.target config.actions.collaboration config.collaboration file.path LeftSide old
+
+                    Nothing ->
+                        text ""
                ]
         )
 
@@ -652,22 +692,34 @@ unifiedLineView config file sourceForSide line =
         side =
             commentSide anchorSide
 
-        oldNumber =
+        oldGutter =
             case line of
                 Diff.ContextLine context ->
-                    String.fromInt context.old
+                    span [ class "line-number old", id (lineAnchor file.path Diff.OldSide context.old) ]
+                        [ lineLink config LeftSide context.old ]
 
                 Diff.RemovedLine removed ->
-                    String.fromInt removed.old
+                    lineNumberButton config file.path LeftSide removed.old
 
                 Diff.AddedLine _ ->
-                    ""
+                    span [ class "line-number old" ] []
+
+        oldContext =
+            case line of
+                Diff.ContextLine context ->
+                    Just context.old
+
+                Diff.AddedLine _ ->
+                    Nothing
+
+                Diff.RemovedLine _ ->
+                    Nothing
     in
     lineView config
         file
-        { side = side, number = number, kind = Diff.lineKind line, text = Diff.lineText line, presentation = sourceForSide side }
-        (\decoration -> class ("unified-line " ++ kindClass (Diff.lineKind line) ++ decoration))
-        [ span [ class "line-number old" ] [ text oldNumber ]
+        { oldContext = oldContext, side = side, number = number, kind = Diff.lineKind line, text = Diff.lineText line, presentation = sourceForSide side }
+        (\decoration -> class ("unified-line " ++ kindClass (Diff.lineKind line) ++ decoration ++ (oldContext |> Maybe.map (targetClass config Diff.OldSide) |> Maybe.withDefault "")))
+        [ oldGutter
         , case line of
             Diff.RemovedLine _ ->
                 span [ class "line-number" ] []
@@ -680,12 +732,33 @@ unifiedLineView config file sourceForSide line =
         ]
 
 
-type alias MoveDecoration msg =
-    { className : String, anchorId : String, button : Html msg }
+linked : Config msg -> Hunk -> Bool
+linked config hunk =
+    case config.target of
+        Just (Selection _ lines) ->
+            Target.touches lines hunk
+
+        Just (Comment _) ->
+            True
+
+        Just (File _) ->
+            False
+
+        Nothing ->
+            False
 
 
-moveDecoration : Config msg -> CommentSide -> Int -> Maybe (MoveDecoration msg)
-moveDecoration config side lineNumber =
+targetClass : Config msg -> Diff.Side -> Int -> String
+targetClass config side number =
+    if config.highlighted side number then
+        " is-target"
+
+    else
+        ""
+
+
+moveClass : Config msg -> CommentSide -> Int -> String
+moveClass config side number =
     let
         endpoint =
             case side of
@@ -695,56 +768,91 @@ moveDecoration config side lineNumber =
                 RightSide ->
                     Destination
     in
-    FileIndex.moveAt endpoint lineNumber config.file
-        |> Maybe.map
-            (\moved ->
-                let
-                    target =
-                        SemanticMove.opposite endpoint
+    case FileIndex.moveAt endpoint number config.file of
+        Just moved ->
+            " line-move move-tone-" ++ String.fromInt (SemanticMove.tone moved)
 
-                    targetPath =
-                        case target of
-                            Destination ->
-                                moved.toPath
+        Nothing ->
+            ""
 
-                            Source ->
-                                moved.fromPath
-                in
-                { className = " line-move move-tone-" ++ String.fromInt (SemanticMove.tone moved)
-                , anchorId = SemanticMove.anchor moved endpoint
-                , button =
-                    button
-                        [ type_ "button"
-                        , class "semantic-move-link"
-                        , attribute "title" ("Jump to moved " ++ moved.kind ++ " " ++ moved.label)
-                        , onClick (config.actions.selectMoveTarget targetPath (SemanticMove.anchor moved target))
+
+moveView : Config msg -> ( Endpoint, Review.MovedBlock ) -> Html msg
+moveView config ( endpoint, moved ) =
+    let
+        ( direction, path, ( side, line ) ) =
+            case endpoint of
+                Source ->
+                    ( "Moved to", moved.toPath, ( Diff.NewSide, moved.toLine ) )
+
+                Destination ->
+                    ( "Moved from", moved.fromPath, ( Diff.OldSide, moved.fromLine ) )
+
+        destination =
+            direction ++ " " ++ path ++ ":" ++ String.fromInt line
+
+        jump =
+            button [ type_ "button", class "move-jump", attribute "title" destination, onClick (config.actions.selectLine path side line) ]
+                [ text destination ]
+
+        body =
+            case moved.matched of
+                ExactMove ->
+                    span [ class "move-title" ] [ text moved.label ]
+
+                EditedMove edits ->
+                    Html.details [ class "move-comparison" ]
+                        [ Html.summary [] [ strong [] [ text "Compare edits" ], code [] [ text moved.label ] ]
+                        , div [ class "move-patch" ] (List.map (comparisonHunk moved) edits)
                         ]
-                        [ text
-                            (case endpoint of
-                                Source ->
-                                    "Moved →"
+    in
+    div [ class "move-summary", id (SemanticMove.anchor moved endpoint) ] [ body, jump ]
 
-                                Destination ->
-                                    "← From"
-                            )
-                        ]
-                }
-            )
+
+comparisonHunk : Review.MovedBlock -> Diff.Hunk -> Html msg
+comparisonHunk moved hunk =
+    let
+        row line =
+            let
+                ( old, new, marker ) =
+                    case line of
+                        Diff.ContextLine both ->
+                            ( String.fromInt (moved.fromLine + both.old - 1), String.fromInt (moved.toLine + both.new - 1), " " )
+
+                        Diff.RemovedLine removed ->
+                            ( String.fromInt (moved.fromLine + removed.old - 1), "", "-" )
+
+                        Diff.AddedLine added ->
+                            ( "", String.fromInt (moved.toLine + added.new - 1), "+" )
+            in
+            div [ class ("comparison-line " ++ kindClass (Diff.lineKind line)) ]
+                [ span [] [ text old ], span [] [ text new ], span [] [ text marker ], code [] [ text (Diff.lineText line) ] ]
+    in
+    div [ class "comparison-hunk" ] (List.map row hunk.lines)
 
 
 lineNumberButton : Config msg -> String -> CommentSide -> Int -> Html msg
 lineNumberButton config path side number =
-    if isReview config.layout then
-        button
-            [ type_ "button"
-            , class "line-number comment-trigger"
-            , attribute "title" "Add a GitHub review comment"
-            , onClick (config.actions.openInlineComposer { path = path, line = number, side = side })
-            ]
-            [ text (String.fromInt number) ]
+    span [ class "line-number" ]
+        [ if config.canComment side number then
+            button
+                [ type_ "button"
+                , class "comment-trigger"
+                , attribute "title" "Add a GitHub review comment"
+                , attribute "aria-label" ("Add comment on line " ++ String.fromInt number)
+                , onClick (config.actions.openInlineComposer { path = path, line = number, side = side })
+                ]
+                [ Icon.view Icon.DiffAdded ]
 
-    else
-        span [ class "line-number" ] [ text (String.fromInt number) ]
+          else
+            text ""
+        , lineLink config side number
+        ]
+
+
+lineLink : Config msg -> CommentSide -> Int -> Html msg
+lineLink config side number =
+    a [ href ("#" ++ Target.fragment (Selection (FileIndex.change config.file).diffAnchor (Target.single (diffSide side) number))) ]
+        [ text (String.fromInt number) ]
 
 
 highlightedLine : Config msg -> CommentSide -> Presentation -> Int -> String -> List (Html msg)
@@ -761,7 +869,33 @@ fullFileDiff : Config msg -> FileChange -> FullFile -> Html msg
 fullFileDiff config file full =
     let
         rows =
-            Diff.fullFileRows (ignoresWhitespace config.lineOptions) (preparedHunks config) full.oldText full.newText
+            Diff.fullFileRows (ignoresWhitespace config.lineOptions && config.target == Nothing) (preparedHunks config) full.oldText full.newText
+
+        -- Unchanged lines outside a patch have URLs but no GitHub review
+        -- position. Index valid anchors once, never scan hunks per cell.
+        patchLines start count =
+            preparedHunks config
+                |> List.concatMap (\h -> List.range (start h) (start h + count h - 1))
+                |> Set.fromList
+
+        left =
+            patchLines .oldStart .oldCount
+
+        right =
+            patchLines .newStart .newCount
+
+        canComment side n =
+            isReview config.layout
+                && Set.member n
+                    (if side == LeftSide then
+                        left
+
+                     else
+                        right
+                    )
+
+        selected =
+            { config | highlighted = Target.highlight config.target rows, canComment = canComment }
 
         sourceForSide =
             fullPresentation full.presentation
@@ -779,14 +913,14 @@ fullFileDiff config file full =
                             , row.right |> Maybe.map (.number >> visible RightSide) |> Maybe.withDefault False
                             ]
                     )
-                |> List.map (splitRowView config file sourceForSide)
+                |> List.map (splitRowView selected file sourceForSide)
                 |> chunkedLines "split-lines"
 
           else
             rows
                 |> Diff.unifiedLines
                 |> List.filter (\line -> Diff.lineAnchor line |> (\( side, number ) -> visible (commentSide side) number))
-                |> List.map (unifiedLineView config file sourceForSide)
+                |> List.map (unifiedLineView selected file sourceForSide)
                 |> chunkedLines "unified-lines"
         ]
 

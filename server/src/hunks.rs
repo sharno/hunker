@@ -10,7 +10,7 @@ use crate::{
     diff::HunkHeader,
     language::Language,
     semantic::{MoveMatch, MovedBlock},
-    types::RelativePath,
+    types::{RelativePath, Side},
 };
 
 /// Inclusive one-based line ranges, sorted by start.
@@ -174,35 +174,50 @@ fn collect(language: Language, node: tree_sitter::Node<'_>, source: &str, found:
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "_tag")]
 pub enum HunkKind {
+    Code,
+    Formatting,
     /// Every changed line is inside test code.
     Tests,
     /// Every changed line is an import or module declaration.
-    Imports { added: usize, removed: usize },
+    Imports {
+        added: usize,
+        removed: usize,
+    },
     /// Every changed line belongs to a block moved unchanged; `path` is where
     /// the first such block came from or went.
-    Moved { path: RelativePath },
+    Moved {
+        path: RelativePath,
+    },
 }
 
-/// A foldable hunk, identified by its header starts as the browser parses it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FunctionTarget {
+    pub label: String,
+    pub side: Side,
+    pub line: usize,
+}
+
+/// A hunk with a fold reason or changed functions to navigate to.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HunkNote {
     pub old_start: usize,
     pub new_start: usize,
     pub kind: HunkKind,
+    pub functions: Vec<FunctionTarget>,
 }
 
 /// The changed lines of one hunk, numbered on their own side. Blank lines
 /// carry no meaning for these checks and are left out.
 #[derive(Default)]
-struct ChangedLines {
-    removed: Vec<usize>,
-    added: Vec<usize>,
+pub struct ChangedLines {
+    pub removed: Vec<usize>,
+    pub added: Vec<usize>,
 }
 
-struct PatchHunk {
-    header: HunkHeader,
-    lines: ChangedLines,
+pub struct PatchHunk {
+    pub header: HunkHeader,
+    pub lines: ChangedLines,
 }
 
 fn patch_hunks(patch: &str) -> Vec<PatchHunk> {
@@ -210,7 +225,7 @@ fn patch_hunks(patch: &str) -> Vec<PatchHunk> {
         old: usize,
         new: usize,
     }
-    let (mut hunks, _) = patch.lines().fold(
+    let (hunks, _) = patch.lines().fold(
         (Vec::<PatchHunk>::new(), None::<Cursor>),
         |(mut hunks, cursor), line| {
             if let Some(header) = HunkHeader::parse(line) {
@@ -252,7 +267,6 @@ fn patch_hunks(patch: &str) -> Vec<PatchHunk> {
             (hunks, Some(next))
         },
     );
-    hunks.retain(|hunk| !(hunk.lines.removed.is_empty() && hunk.lines.added.is_empty()));
     hunks
 }
 
@@ -327,7 +341,11 @@ pub struct FileSides<'a> {
 
 /// Notes for the hunks of `patch` a reviewer can fold. A moved hunk wins over
 /// a test hunk, and a test hunk over an import hunk.
-pub fn notes(patch: &str, sides: &FileSides<'_>, moves: &[MovedBlock]) -> Vec<HunkNote> {
+pub fn classify(
+    patch: &str,
+    sides: &FileSides<'_>,
+    moves: &[MovedBlock],
+) -> Vec<(PatchHunk, HunkKind)> {
     let move_spans = MoveSpans::new(sides.old_path, sides.new_path, moves);
     let within = |lines: &ChangedLines, old: &LineSpans, new: &LineSpans| {
         lines.removed.iter().all(|line| old.covers(*line))
@@ -335,7 +353,10 @@ pub fn notes(patch: &str, sides: &FileSides<'_>, moves: &[MovedBlock]) -> Vec<Hu
     };
     patch_hunks(patch)
         .into_iter()
-        .filter_map(|hunk| {
+        .map(|hunk| {
+            if hunk.lines.removed.is_empty() && hunk.lines.added.is_empty() {
+                return (hunk, HunkKind::Code);
+            }
             let kind = move_spans
                 .counterpart(&hunk.lines)
                 .map(|path| HunkKind::Moved { path })
@@ -350,12 +371,9 @@ pub fn notes(patch: &str, sides: &FileSides<'_>, moves: &[MovedBlock]) -> Vec<Hu
                             removed: hunk.lines.removed.len(),
                         },
                     )
-                })?;
-            Some(HunkNote {
-                old_start: hunk.header.old_start,
-                new_start: hunk.header.new_start,
-                kind,
-            })
+                })
+                .unwrap_or(HunkKind::Code);
+            (hunk, kind)
         })
         .collect()
 }
@@ -366,6 +384,19 @@ mod tests {
 
     use super::*;
     use crate::language::LanguageSpec;
+
+    fn notes(patch: &str, sides: &FileSides<'_>, moves: &[MovedBlock]) -> Vec<HunkNote> {
+        classify(patch, sides, moves)
+            .into_iter()
+            .filter(|(_, kind)| *kind != HunkKind::Code)
+            .map(|(hunk, kind)| HunkNote {
+                old_start: hunk.header.old_start,
+                new_start: hunk.header.new_start,
+                kind,
+                functions: vec![],
+            })
+            .collect()
+    }
 
     fn regions(path: &str, source: &str) -> Regions {
         let spec = LanguageSpec::for_path(path).unwrap();
@@ -425,6 +456,7 @@ mod tests {
             notes(diff, &sides(&path, &old, &new), &[]),
             vec![
                 HunkNote {
+                    functions: vec![],
                     old_start: 1,
                     new_start: 1,
                     kind: HunkKind::Imports {
@@ -433,6 +465,7 @@ mod tests {
                     }
                 },
                 HunkNote {
+                    functions: vec![],
                     old_start: 5,
                     new_start: 6,
                     kind: HunkKind::Tests
@@ -471,13 +504,16 @@ mod tests {
                 std::slice::from_ref(&moved)
             ),
             vec![HunkNote {
+                functions: vec![],
                 old_start: 2,
                 new_start: 3,
                 kind: HunkKind::Moved { path: from }
             }]
         );
         let changed = MovedBlock {
-            matched: MoveMatch::Changed,
+            matched: MoveMatch::Changed {
+                patch: String::new(),
+            },
             ..moved
         };
         assert_eq!(

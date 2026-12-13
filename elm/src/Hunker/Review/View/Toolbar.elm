@@ -3,6 +3,7 @@ module Hunker.Review.View.Toolbar exposing (Config, PullTabs, filterId, view)
 import Html exposing (Html, button, div, input, label, option, section, select, span, text)
 import Html.Attributes exposing (attribute, checked, class, classList, selected, type_, value)
 import Html.Events exposing (onCheck, onClick, onInput)
+import Hunker.Domain.FileRole as FileRole
 import Hunker.Domain.Settings as Settings exposing (Change, Settings, Toggle(..))
 import Hunker.Review.DiffView exposing (SearchMode(..))
 import Hunker.Route exposing (PullView(..))
@@ -117,28 +118,38 @@ diffToolbar config tabs =
                 )
             , onClick config.toggleOptions
             ]
-            [ text "Diff options" ]
-        , div [ class "diff-options" ]
-            ([ select [ attribute "aria-label" "Diff scope", SettingsView.onSelect Settings.scopeSelect config.changeSetting ]
-                (SettingsView.options Settings.scopeSelect .short config.settings)
-             , select [ attribute "aria-label" "Diff layout", SettingsView.onSelect Settings.layoutSelect config.changeSetting ]
-                (SettingsView.options Settings.layoutSelect .short config.settings)
-             , toggle config WhitespaceToggle
-             , toggle config SemanticToggle
-             , toggle config TestHunksToggle
-             , select [ attribute "aria-label" "Inline diff", SettingsView.onSelect Settings.inlineSelect config.changeSetting ]
-                (SettingsView.options Settings.inlineSelect .short config.settings)
-             , toggle config SyntaxToggle
-             , toggle config DiffColorsToggle
-             ]
-                ++ (case config.pullTabs of
-                        Just _ ->
-                            [ toggle config ReviewsToggle ]
+            [ Icon.view Icon.Gear, span [] [ text "Diff options" ] ]
+        , div [ class "diff-options", attribute "aria-label" "Diff options" ]
+            [ Html.strong [] [ text "Diff options" ]
+            , div [ class "diff-options-group" ]
+                [ optionField config "Diff scope" Settings.scopeSelect
+                , optionField config "Diff layout" Settings.layoutSelect
+                , optionField config "Inline diff" Settings.inlineSelect
+                ]
+            , div [ class "diff-options-group" ]
+                (List.map (toggle config)
+                    ([ WhitespaceToggle, SemanticToggle, SyntaxToggle, DiffColorsToggle ]
+                        ++ (case config.pullTabs of
+                                Just _ ->
+                                    [ ReviewsToggle ]
 
-                        Nothing ->
-                            []
-                   )
-            )
+                                Nothing ->
+                                    []
+                           )
+                    )
+                )
+            , div [ class "diff-options-group" ]
+                (Html.strong [] [ text "Collapse by default" ] :: List.map (toggle config) (Settings.foldingToggles ++ [ RoleToggle FileRole.Generated ]))
+            ]
+        ]
+
+
+optionField : Config msg -> String -> Settings.Select a -> Html msg
+optionField config name control =
+    label [ class "diff-option-field" ]
+        [ text name
+        , select [ attribute "aria-label" name, SettingsView.onSelect control config.changeSetting ]
+            (SettingsView.options control .short config.settings)
         ]
 
 
@@ -153,10 +164,9 @@ toggle config control =
         on =
             Settings.toggleIsOn control config.settings
     in
-    label [ classList [ ( "filter-toggle", True ), ( "is-active", on ) ] ]
+    label [ class "filter-toggle", attribute "title" (Settings.toggleLabel control).hint ]
         [ input [ type_ "checkbox", checked on, onCheck (Settings.toggleChange control >> config.changeSetting) ] []
-        , span [ class "toggle-dot" ] []
-        , text (Settings.toggleLabel control).short
+        , text (Settings.toggleLabel control).title
         ]
 
 

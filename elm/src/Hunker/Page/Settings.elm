@@ -76,8 +76,10 @@ settingsForm status settings =
                 :: selectField saving Settings.layoutSelect settings
                 :: selectField saving Settings.inlineSelect settings
                 :: List.map (toggle saving settings)
-                    [ WhitespaceToggle, SemanticToggle, TestHunksToggle, SyntaxToggle, DiffColorsToggle, SidebarToggle, ReviewsToggle, TopBarToggle ]
+                    [ WhitespaceToggle, SemanticToggle, SyntaxToggle, DiffColorsToggle, SidebarToggle, ReviewsToggle, TopBarToggle ]
             )
+        , section [ class "settings-section" ]
+            (h1 [] [ text "Collapse hunks" ] :: List.map (toggle saving settings) Settings.foldingToggles)
         , section [ class "settings-section" ]
             (h1 [] [ text "Collapsed in reviews" ]
                 :: p [] [ text "Hunker classifies each changed file from .gitattributes linguist attributes, generated-file headers, and its path. Roles checked here start collapsed; nothing is marked reviewed for you." ]

@@ -226,7 +226,7 @@ pub enum SearchMode {
 }
 
 /// The pre-image or post-image of a change.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum Side {
     Old,
     New,
@@ -247,6 +247,7 @@ pub enum FileStatus {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileChange {
+    #[serde(flatten, serialize_with = "diff_path")]
     pub path: RelativePath,
     #[serde(flatten)]
     pub status: FileStatus,
@@ -254,6 +255,22 @@ pub struct FileChange {
     pub deletions: usize,
     pub patch: String,
     pub role: FileRole,
+}
+
+// GitHub diff fragments identify the UTF-8 path, independent of the revision.
+fn diff_path<S: serde::Serializer>(path: &RelativePath, serializer: S) -> Result<S::Ok, S::Error> {
+    use sha2::{Digest, Sha256};
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct DiffPath<'a> {
+        path: &'a RelativePath,
+        diff_anchor: String,
+    }
+    DiffPath {
+        path,
+        diff_anchor: format!("diff-{:x}", Sha256::digest(path.as_str().as_bytes())),
+    }
+    .serialize(serializer)
 }
 
 impl FileChange {
@@ -267,7 +284,6 @@ impl FileChange {
 #[derive(Debug, Clone)]
 pub struct FilePair {
     pub path: RelativePath,
-    pub status: FileStatus,
     pub role: FileRole,
     pub old_text: String,
     pub new_text: String,
@@ -294,7 +310,6 @@ impl PairRead {
         match (old, new) {
             (Contents::Text(old_text), Contents::Text(new_text)) => Self::Text(FilePair {
                 path: file.path.clone(),
-                status: file.status.clone(),
                 role: file.role,
                 old_text,
                 new_text,
@@ -462,6 +477,7 @@ mod tests {
             serde_json::to_value(&change).unwrap(),
             serde_json::json!({
                 "path": "src/new.rs",
+                "diffAnchor": "diff-92e94ba2b76c5351c5f5d26b5c78504ae00f27bc55707ec4cd21dce2f5c1a63b",
                 "status": "renamed",
                 "previousPath": "src/old.rs",
                 "additions": 0,
