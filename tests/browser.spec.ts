@@ -1162,11 +1162,13 @@ test("follows GitHub ranges, linked replies and history through folded files", a
   });
   await page.goto("/example/hunker/pull/42#discussion_r4902107544");
   await expect(page.locator(".diff-panel")).toHaveCount(1);
+  await pauseJumpHighlights(page);
   gate.resolve();
   const reply = page.locator("#discussion_r4902107544");
   await expect(reply).toBeInViewport();
   await expect(reply).toHaveText(/A deep reply/);
   await expect(reply).toHaveClass(/is-linked/);
+  await expect(reply).toHaveAttribute("data-jump", "");
   await expect(reply.getByRole("link")).toHaveAttribute(
     "href",
     "#discussion_r4902107544",
@@ -1187,6 +1189,7 @@ test("follows GitHub ranges, linked replies and history through folded files", a
   await expect(target).toHaveCount(3);
   await expect(target.first()).toBeInViewport();
   await expect(target.first()).toContainText("check(179)");
+  await expect(target.first()).toHaveAttribute("data-jump", "");
   await target.last().getByRole("link").click();
   await expect(target).toHaveCount(1);
   await expect(page).toHaveURL(new RegExp(anchor + "R182$"));
@@ -1200,6 +1203,7 @@ test("follows GitHub ranges, linked replies and history through folded files", a
   await expect(page).toHaveURL(new RegExp(anchor + "R54$"));
   await expect(target).toBeInViewport();
   await expect(target).toContainText("check(53)");
+  await expect(target).toHaveAttribute("data-jump", "");
   await page.reload();
   await expect(target).toBeInViewport();
 });
@@ -1393,6 +1397,60 @@ test("posts an inline line comment through the real browser Fetch transport", as
   );
 });
 
+// Pause the real CSS animation so assertions can seek through it without
+// racing the one-second lifetime on a loaded browser.
+async function pauseJumpHighlights(page: Page) {
+  await page.addStyleTag({
+    content: "[data-jump]::after { animation-play-state: paused !important; }",
+  });
+}
+
+test("highlights the latest hunk without changing the diff and fades after a second", async ({
+  page,
+}) => {
+  await openLongReview(page);
+  await pauseJumpHighlights(page);
+  const addition = page.locator(".split-cell.addition").first();
+  const color = await addition.evaluate(
+    (el) => getComputedStyle(el).backgroundColor,
+  );
+  await page.keyboard.press("ArrowRight");
+  const jump = page.locator(".diff-hunk[data-jump]");
+  await expect(jump).toHaveCount(1);
+  const highlight = await jump.evaluate((el) => {
+    const animation = el
+      .getAnimations({ subtree: true })
+      .find(
+        (a) =>
+          a instanceof CSSAnimation && a.animationName === "jump-highlight",
+      );
+    if (!animation) throw new Error("Missing jump animation");
+    const style = getComputedStyle(el, "::after");
+    const initial = style.opacity;
+    animation.currentTime = 700;
+    return {
+      duration: animation.effect?.getTiming().duration,
+      initial,
+      faded: Number(style.opacity),
+      edge: style.borderLeftWidth,
+      pointer: style.pointerEvents,
+    };
+  });
+  expect(highlight).toMatchObject({
+    duration: 1000,
+    initial: "1",
+    edge: "3px",
+    pointer: "none",
+  });
+  expect(highlight.faded).toBeGreaterThan(0);
+  expect(highlight.faded).toBeLessThan(1);
+  await expect(addition).toHaveCSS("background-color", color);
+  await jump.evaluate((el) =>
+    el.getAnimations({ subtree: true }).forEach((a) => a.finish()),
+  );
+  await expect(page.locator("[data-jump]")).toHaveCount(0);
+});
+
 test("drives a review from the keyboard without stealing typed keys", async ({
   page,
 }) => {
@@ -1425,6 +1483,7 @@ test("drives a review from the keyboard without stealing typed keys", async ({
   await expect(help).toBeHidden();
 
   // `n` lands each hunk just below the sticky toolbar in the full diff.
+  await pauseJumpHighlights(page);
   await page.getByLabel("Diff scope").selectOption("full");
   await page.evaluate(() => {
     document.body.style.minHeight = "3000px";
@@ -1438,6 +1497,10 @@ test("drives a review from the keyboard without stealing typed keys", async ({
   await expect(page).toHaveURL("/example/hunker/pull/42/files/src/long.ts");
   await page.keyboard.press("ArrowRight");
   await expect(page).toHaveURL("/example/hunker/pull/42/files/src/other.ts");
+  await expect(
+    page.locator("#file-src-2f-other-2e-ts .diff-hunk[data-jump]"),
+  ).toHaveCount(1);
+  await expect(page.locator("[data-jump]")).toHaveCount(1);
   const toolbar = page.locator(".compact-review-toolbar");
   await expect
     .poll(async () => {
@@ -1535,12 +1598,34 @@ test("navigates unresolved conversations, resolves once and reopens in place", a
     await fulfillJson(route, { resolved });
   });
   await page.goto("/example/hunker/pull/42/files/src/other.ts");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await pauseJumpHighlights(page);
   await page.getByRole("button", { name: "Threads (1)", exact: true }).click();
   await expect(page.locator(".nav-jump")).toContainText("Open question");
   await page.keyboard.press(".");
   await expect(page).toHaveURL(
     "/example/hunker/pull/42/files/src/long.ts#discussion_r91",
   );
+  const thread = page.locator("#discussion_r91[data-jump]");
+  await expect(thread).toBeVisible();
+  await thread.evaluate((el) =>
+    el.getAnimations({ subtree: true }).forEach((a) => {
+      a.currentTime = 900;
+    }),
+  );
+  await expect
+    .poll(() =>
+      thread.evaluate((el) => getComputedStyle(el, "::after").opacity),
+    )
+    .toBe("1");
+  await page.locator(".nav-jump").click();
+  await expect
+    .poll(() =>
+      thread.evaluate(
+        (el) => el.getAnimations({ subtree: true })[0]?.currentTime,
+      ),
+    )
+    .toBe(0);
   const posted = page.waitForRequest("**/api/reviews/resolution");
   await page.getByRole("button", { name: "Resolve conversation" }).click();
   await expect(page.getByRole("button", { name: "Resolving…" })).toBeDisabled();
@@ -1596,6 +1681,7 @@ test("jumps to changed symbols, references, edit exceptions and matching lines",
   );
   await page.goto("/example/hunker/pull/42/files/src/other.ts");
   await expect(page.getByRole("button", { name: "Edits (1)" })).toBeVisible();
+  await pauseJumpHighlights(page);
   await page.keyboard.press("s");
   const search = page.getByLabel("Find a changed symbol");
   await expect(search).toBeFocused();
@@ -1606,6 +1692,9 @@ test("jumps to changed symbols, references, edit exceptions and matching lines",
   await expect(page).toHaveURL(new RegExp(diffAnchor(second.path) + "R1$"));
   await page.keyboard.press("{");
   await expect(page).toHaveURL(new RegExp(diffAnchor(first.path) + "R1$"));
+  await expect(page.locator(".split-cell[data-jump]")).toContainText(
+    "short review text",
+  );
   await page.getByRole("button", { name: "Edits (1)" }).click();
   await expect(page.locator(".nav-group .nav-jump").first()).toContainText(
     "fetch",
@@ -1614,6 +1703,9 @@ test("jumps to changed symbols, references, edit exceptions and matching lines",
   await page.getByLabel("Search this change").blur();
   await page.keyboard.press("'");
   await expect(page).toHaveURL(new RegExp(diffAnchor(second.path) + "R1$"));
+  await expect(page.locator(".split-cell[data-jump]")).toContainText(
+    "other = true",
+  );
 });
 
 test("submits an inline comment with Ctrl+Enter", async ({ page }) => {

@@ -1,4 +1,4 @@
-module Hunker.Effect exposing
+port module Hunker.Effect exposing
     ( Body(..)
     , Effect(..)
     , HttpRequest
@@ -21,6 +21,9 @@ import Json.Decode as Decode
 import Json.Encode as Encode
 import Process
 import Task
+
+
+port highlightJump : String -> Cmd msg
 
 
 type Effect msg
@@ -227,8 +230,10 @@ perform key effect =
                 |> Task.attempt (always message)
 
         ScrollIntoView id message ->
-            scrollIntoView id
-                |> Task.attempt (always message)
+            Cmd.batch
+                [ highlightJump id
+                , scrollIntoView id |> Task.attempt (always message)
+                ]
 
         ResetViewport message ->
             Browser.Dom.setViewport 0 0

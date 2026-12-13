@@ -53,12 +53,16 @@ test("opens a content search hit at its line below the sticky bars", async ({
     hasText: "src/long.rs",
   });
   await expect(hit.locator("mark").first()).toHaveText(/needle/i);
+  await page.addStyleTag({
+    content: "[data-jump]::after { animation-play-state: paused !important; }",
+  });
   await hit.click();
 
   await expect(page).toHaveURL(
     new RegExp(`/blob/main/src/long\\.rs\\?q=needle#L${needleLine}$`),
   );
   const target = page.locator(".source-line.is-target");
+  await expect(target).toHaveAttribute("data-jump", "");
   await expect(target).toContainText("NEEDLE_LINE");
   await expect(target).toBeInViewport();
   const top = await target.evaluate((line) => line.getBoundingClientRect().top);

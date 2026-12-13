@@ -29,3 +29,42 @@ new MutationObserver(scheduleViewportScrollRegionSize).observe(document.body, {
   subtree: true,
 });
 scheduleViewportScrollRegionSize();
+
+function jumpTarget(id) {
+  const anchor = document.getElementById(id);
+  // Unified context lines put the old-side anchor in the gutter.
+  if (anchor?.matches(".line-number")) return anchor.parentElement;
+  if (anchor?.matches(".diff-panel"))
+    return anchor.querySelector(".diff-file-header");
+  return anchor;
+}
+
+// Elm schedules the destination's render before dispatching the scroll.
+// Only the latest jump in a frame should paint, even on a repeated anchor.
+let jumpFrame;
+// Keep the id only. A navigation can detach a large review before animationend.
+let lastJumpId;
+export function highlightJump(id) {
+  cancelAnimationFrame(jumpFrame);
+  jumpFrame = requestAnimationFrame(() => {
+    const target = jumpTarget(id);
+    const previous = lastJumpId && jumpTarget(lastJumpId);
+    if (target === previous && target?.hasAttribute("data-jump")) {
+      // The pseudo-element's animation belongs to the target's subtree.
+      const highlight = target
+        .getAnimations({ subtree: true })
+        .find((animation) => animation.animationName === "jump-highlight");
+      if (highlight) highlight.currentTime = 0;
+      return;
+    }
+    previous?.removeAttribute("data-jump");
+    lastJumpId = id;
+    target?.setAttribute("data-jump", "");
+  });
+}
+
+document.addEventListener("animationend", (event) => {
+  if (event.animationName === "jump-highlight") {
+    event.target.removeAttribute("data-jump");
+  }
+});

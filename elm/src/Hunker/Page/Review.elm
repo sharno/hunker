@@ -232,8 +232,8 @@ navigate nextLocation model =
     if not (Route.sameDiff nextLocation model.location) then
         init nextLocation
 
-    else if nextLocation == model.location then
-        ( model, Effect.none )
+    else if nextLocation == model.location && nextLocation.target == Nothing then
+        ( model, conversationScroll nextLocation )
 
     else
         case model.review of

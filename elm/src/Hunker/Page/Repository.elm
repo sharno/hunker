@@ -240,7 +240,15 @@ navigate nextLocation model =
         init nextLocation
 
     else if nextLocation == repositoryLocation model then
-        unchanged model
+        case nextLocation.view of
+            FilesView files ->
+                ( model, revealLine files )
+
+            CommitsView _ ->
+                unchanged model
+
+            PullsView _ ->
+                unchanged model
 
     else
         activateView nextLocation.view model

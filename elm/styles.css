@@ -1699,7 +1699,7 @@
     @apply opacity-100;
   }
 
-  .review-diffs :is(.split-cell, .unified-line).is-target,
+  .review-diffs :is(.split-cell, .unified-line).context.is-target,
   .review-diffs .is-target > .line-number {
     @apply bg-attention-muted;
   }
@@ -2462,6 +2462,45 @@
 
   .review-search select {
     @apply w-14 shrink-0 px-1;
+  }
+}
+
+/* Draw above the gutters without changing row metrics or diff backgrounds. */
+[data-jump] {
+  position: relative;
+  --jump-tint: color-mix(in srgb, var(--color-accent) 10%, transparent);
+}
+
+[data-jump]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  border-left: 3px solid var(--color-accent);
+  background: var(--jump-tint);
+  animation: jump-highlight 1s ease-in-out;
+}
+
+/* Only tint the header on large destinations. Continue the blue edge down
+   the hunk, keeping red and green rows unobscured. */
+.diff-hunk[data-jump]::after {
+  background: linear-gradient(var(--jump-tint) 0 0) top / 100% 1.75rem no-repeat;
+}
+
+@keyframes jump-highlight {
+  0%,
+  25% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-jump]::after {
+    animation-timing-function: step-end;
   }
 }
 

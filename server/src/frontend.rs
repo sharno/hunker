@@ -28,10 +28,11 @@ const INDEX: &str = r#"<!doctype html>
     <div id="root"></div>
     <script src="/assets/highlight.js"></script>
     <script src="/assets/app.js"></script>
-    <script>
-      Elm.Main.init({ node: document.getElementById("root") });
+    <script type="module">
+      import { highlightJump } from "/assets/viewport.js";
+      Elm.Main.init({ node: document.getElementById("root") })
+        .ports.highlightJump.subscribe(highlightJump);
     </script>
-    <script src="/assets/viewport.js"></script>
     <script src="/assets/time.js"></script>
   </body>
 </html>
