@@ -3,6 +3,10 @@
 // on hover. It renders into its own shadow root so Elm's virtual DOM never
 // sees its text, and one timer keeps every relative label current.
 const relative = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
+const compact = new Intl.RelativeTimeFormat(undefined, {
+  numeric: "auto",
+  style: "narrow",
+});
 const exact = new Intl.DateTimeFormat(undefined, {
   dateStyle: "medium",
   timeStyle: "short",
@@ -21,7 +25,7 @@ const units = [
 ];
 const week = 7 * 86_400_000;
 
-const label = (instant, now) => {
+const label = (instant, now, formatter) => {
   const elapsed = now - instant.getTime();
   if (elapsed >= week || elapsed < -week) {
     return instant.getFullYear() === new Date(now).getFullYear()
@@ -31,13 +35,13 @@ const label = (instant, now) => {
   const [unit, size] = units.find(
     ([, length]) => Math.abs(elapsed) >= length,
   ) ?? ["minute", 60_000];
-  return relative.format(-Math.round(elapsed / size), unit);
+  return formatter.format(-Math.round(elapsed / size), unit);
 };
 
 const live = new Set();
 
 class HunkerTime extends HTMLElement {
-  static observedAttributes = ["datetime"];
+  static observedAttributes = ["datetime", "compact"];
 
   connectedCallback() {
     live.add(this);
@@ -56,7 +60,11 @@ class HunkerTime extends HTMLElement {
     const instant = new Date(Number(this.getAttribute("datetime")));
     if (Number.isNaN(instant.getTime())) return;
     const root = this.shadowRoot ?? this.attachShadow({ mode: "open" });
-    root.textContent = label(instant, Date.now());
+    root.textContent = label(
+      instant,
+      Date.now(),
+      this.hasAttribute("compact") ? compact : relative,
+    );
     this.title = exact.format(instant);
   }
 }

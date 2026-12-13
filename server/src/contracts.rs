@@ -295,6 +295,7 @@ fn review_comments() -> CommentsResponse {
         path: "src/main.rs".to_owned(),
         body: "Please keep this typed.".to_owned(),
         author: "reviewer".to_owned(),
+        avatar_url: Some("https://avatars.example/reviewer".to_owned()),
         html_url: format!("https://github.com/acme/hunker/pull/42#discussion_r{id}"),
         created_at: timestamp("2026-08-10T12:00:00Z"),
         anchor,

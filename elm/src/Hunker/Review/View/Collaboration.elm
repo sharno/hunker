@@ -13,9 +13,9 @@ import Hunker.ApiError as ApiError exposing (ApiError)
 import Hunker.Domain.Review as Review exposing (CommentSide, ReviewAction(..), ReviewComment)
 import Hunker.Keyboard as Keyboard
 import Hunker.Review.Collaboration as Collaboration exposing (Inline(..), ReplyDraft(..), ReviewDraft(..), ReviewOutcome(..), Thread)
+import Hunker.View.GitHubMarkdown as GitHubMarkdown
 import Hunker.View.Icon as Icon
 import Hunker.View.Time as TimeView
-import Markdown
 
 
 type alias Actions msg =
@@ -205,9 +205,19 @@ threadView actions collaboration path thread =
             Collaboration.isThreadCollapsed root.id collaboration
     in
     article [ classList [ ( "github-review-thread", True ), ( "is-resolved", root.resolved ) ] ]
-        [ button [ type_ "button", class "review-thread-header", onClick (actions.toggleThread path root.id) ]
-            [ Icon.disclosure collapsed
-            , strong [] [ text root.author ]
+        [ button
+            [ type_ "button"
+            , class "review-thread-header"
+            , attribute "aria-expanded"
+                (if collapsed then
+                    "false"
+
+                 else
+                    "true"
+                )
+            , onClick (actions.toggleThread path root.id)
+            ]
+            [ commentMeta root
             , if root.resolved then
                 span [ class "resolved-tag" ] [ text "Resolved" ]
 
@@ -222,25 +232,39 @@ threadView actions collaboration path thread =
 
                 Review.OnFile ->
                     text ""
-            , span [] [ TimeView.view root.createdAt ]
+            , Icon.disclosure collapsed
             ]
         , if collapsed then
             text ""
 
           else
             div [ class "review-thread-body" ]
-                (Markdown.toHtml [ class "github-markdown" ] root.body
+                (GitHubMarkdown.view root.body
                     :: List.map commentBody thread.replies
                     ++ [ replyComposer actions collaboration path root.id ]
                 )
         ]
 
 
+commentMeta : ReviewComment -> Html msg
+commentMeta comment =
+    span [ class "review-comment-meta" ]
+        [ case comment.avatarUrl of
+            Just url ->
+                Html.img [ Html.Attributes.src url, Html.Attributes.alt "", attribute "loading" "lazy" ] []
+
+            Nothing ->
+                text ""
+        , strong [] [ text comment.author ]
+        , TimeView.compact comment.createdAt
+        ]
+
+
 commentBody : ReviewComment -> Html msg
 commentBody comment =
     div [ class "github-review-reply" ]
-        [ header [] [ strong [] [ text comment.author ], span [] [ TimeView.view comment.createdAt ] ]
-        , Markdown.toHtml [ class "github-markdown" ] comment.body
+        [ header [] [ commentMeta comment ]
+        , GitHubMarkdown.view comment.body
         ]
 
 
@@ -256,7 +280,16 @@ replyComposer actions collaboration path threadId =
                     ( draft, True, Nothing )
     in
     form [ class "review-reply-composer", onSubmit (actions.submitReply path threadId) ]
-        [ textarea [ placeholder "Reply on GitHub…", value body, disabled sending, onInput (actions.changeReply path threadId), Keyboard.onSubmitShortcut (actions.submitReply path threadId) ] []
+        [ textarea
+            [ placeholder "Write a reply"
+            , attribute "aria-label" "Write a reply"
+            , Html.Attributes.rows 1
+            , value body
+            , disabled sending
+            , onInput (actions.changeReply path threadId)
+            , Keyboard.onSubmitShortcut (actions.submitReply path threadId)
+            ]
+            []
         , button [ type_ "submit", disabled (sending || String.trim body == "") ]
             [ text
                 (if sending then

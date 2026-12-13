@@ -211,6 +211,7 @@ type alias ReviewComment =
     , path : String
     , body : String
     , author : String
+    , avatarUrl : Maybe String
     , htmlUrl : String
     , createdAt : Time.Posix
     , anchor : CommentAnchor
@@ -549,6 +550,7 @@ commentDecoder =
         |> andMap (Decode.field "path" Decode.string)
         |> andMap (Decode.field "body" Decode.string)
         |> andMap (Decode.field "author" Decode.string)
+        |> andMap (Decode.field "avatarUrl" (Decode.nullable Decode.string))
         |> andMap (Decode.field "htmlUrl" Decode.string)
         |> andMap (Decode.field "createdAt" Hunker.Decode.posix)
         |> andMap (Decode.field "anchor" commentAnchorDecoder)

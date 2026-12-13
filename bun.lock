@@ -5,6 +5,7 @@
     "": {
       "name": "site-creator-vinext-starter",
       "devDependencies": {
+        "@highlightjs/cdn-assets": "11.12.0",
         "@playwright/test": "1.62.1",
         "@tailwindcss/cli": "4.3.3",
         "@types/chrome": "0.3.7",
@@ -40,6 +41,8 @@
     "@elm_binaries/linux_x64": ["@elm_binaries/linux_x64@0.19.2-0", "", { "os": "linux", "cpu": "x64" }, "sha512-03EXHZZBCEFcKKh2kKUGPsFysKXnHANYw2XubBwT3Vj/5uOI/doG0g8kij5ng8n50vma/pNwAWqvVQLSRDmPMA=="],
 
     "@elm_binaries/win32_x64": ["@elm_binaries/win32_x64@0.19.2-0", "", { "os": "win32", "cpu": "x64" }, "sha512-FCzv6KAlo/L2/FZe3rsIH5dgFfljlgKWpMUDxVgNm1mFKep4TeFEnwRlSUh7hFnKCDVyjUL9oNL+x4OwYr3KWg=="],
+
+    "@highlightjs/cdn-assets": ["@highlightjs/cdn-assets@11.12.0", "", {}, "sha512-KvOKXODaiFmId9xaq3xc5xCL66wVLUuOngDbO9B/kewbFTqdGbn2nJxNhN3H5R1cgDTVj6R8vH0zgiNDEGjpDw=="],
 
     "@jridgewell/gen-mapping": ["@jridgewell/gen-mapping@0.3.13", "", { "dependencies": { "@jridgewell/sourcemap-codec": "^1.5.0", "@jridgewell/trace-mapping": "^0.3.24" } }, "sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA=="],
 

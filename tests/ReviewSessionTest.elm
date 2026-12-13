@@ -370,6 +370,7 @@ reply id rootId path =
     , path = path
     , body = "comment"
     , author = "reviewer"
+    , avatarUrl = Nothing
     , htmlUrl = ""
     , createdAt = Time.millisToPosix 0
     , anchor = OnLine RightSide 1

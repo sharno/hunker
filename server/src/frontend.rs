@@ -7,6 +7,13 @@ const APPLICATION_JAVASCRIPT: &str = include_str!(concat!(env!("OUT_DIR"), "/app
 const APPLICATION_CSS: &str = include_str!(concat!(env!("OUT_DIR"), "/app.css"));
 const VIEWPORT_JAVASCRIPT: &str = include_str!("../../elm/viewport.js");
 const TIME_JAVASCRIPT: &str = include_str!("../../elm/time.js");
+// elm-explorations/markdown uses the global hljs when rendering labeled fences.
+const HIGHLIGHT_JAVASCRIPT: &str = concat!(
+    "/*\n",
+    include_str!("../../node_modules/@highlightjs/cdn-assets/LICENSE"),
+    "*/\n",
+    include_str!("../../node_modules/@highlightjs/cdn-assets/highlight.min.js")
+);
 
 const INDEX: &str = r#"<!doctype html>
 <html lang="en">
@@ -19,6 +26,7 @@ const INDEX: &str = r#"<!doctype html>
   </head>
   <body>
     <div id="root"></div>
+    <script src="/assets/highlight.js"></script>
     <script src="/assets/app.js"></script>
     <script>
       Elm.Main.init({ node: document.getElementById("root") });
@@ -35,6 +43,10 @@ pub async fn index() -> Html<&'static str> {
 
 pub async fn javascript() -> impl IntoResponse {
     asset("text/javascript; charset=utf-8", APPLICATION_JAVASCRIPT)
+}
+
+pub async fn highlight() -> impl IntoResponse {
+    asset("text/javascript; charset=utf-8", HIGHLIGHT_JAVASCRIPT)
 }
 
 pub async fn viewport() -> impl IntoResponse {

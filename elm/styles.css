@@ -1592,30 +1592,44 @@
   }
 
   /* GitHub's light syntax theme ("prettylights"), all at regular weight. */
-  .syntax-comment {
+  .syntax-comment,
+  .hljs-comment,
+  .hljs-quote {
     @apply text-[#59636e];
   }
 
-  .syntax-string {
+  .syntax-string,
+  .hljs-string,
+  .hljs-regexp {
     @apply text-[#0a3069];
   }
 
-  .syntax-keyword {
+  .syntax-keyword,
+  .hljs-keyword,
+  .hljs-operator {
     @apply text-[#cf222e];
   }
 
-  .syntax-type {
+  .syntax-type,
+  .hljs-type,
+  .hljs-built_in,
+  .hljs-title.class_ {
     @apply text-[#953800];
   }
 
-  .syntax-function {
+  .syntax-function,
+  .hljs-title {
     @apply text-[#6639ba];
   }
 
   .syntax-number,
   .syntax-constant,
   .syntax-attribute,
-  .syntax-tag {
+  .syntax-tag,
+  .hljs-number,
+  .hljs-literal,
+  .hljs-attr,
+  .hljs-meta {
     @apply text-[#0550ae];
   }
 
@@ -1669,7 +1683,7 @@
   }
 
   .inline-review-threads {
-    @apply col-span-full;
+    @apply col-span-full min-w-0;
   }
 
   .detached-review-threads {
@@ -1677,44 +1691,73 @@
   }
 
   .github-review-thread {
-    @apply m-2 overflow-hidden rounded-md border border-line bg-white font-sans;
+    @apply m-2 overflow-hidden rounded-md border border-line bg-white font-sans text-sm leading-normal text-ink;
   }
 
-  .github-review-thread.is-resolved {
-    @apply bg-subtle;
+  .review-thread-header,
+  .github-review-reply header {
+    @apply flex w-full flex-wrap items-center gap-x-2 gap-y-1 px-3 pt-2;
   }
 
   .review-thread-header {
-    @apply flex w-full cursor-pointer items-center gap-2 border-0 border-b border-line bg-subtle px-3 py-2 text-left text-xs text-ink;
+    @apply cursor-pointer text-left;
   }
 
-  .review-thread-header > span:last-child {
+  .review-thread-header[aria-expanded="false"] {
+    @apply pb-2;
+  }
+
+  .review-thread-header > .octicon {
     @apply ml-auto text-muted;
+  }
+
+  .review-thread-header:hover > .octicon {
+    @apply text-accent;
+  }
+
+  .review-comment-meta {
+    @apply flex min-h-7 min-w-0 flex-wrap items-center gap-x-1 text-xs text-muted;
+  }
+
+  .review-comment-meta img {
+    @apply mr-1 size-6 rounded-full outline-1 -outline-offset-1 outline-neutral;
+  }
+
+  .review-comment-meta strong {
+    @apply text-sm font-semibold wrap-anywhere text-ink;
   }
 
   .resolved-tag {
     @apply primer-label;
   }
 
-  .review-thread-body {
-    @apply p-3 text-sm;
+  .review-thread-body .github-markdown {
+    @apply px-3 pt-1 pb-2;
+  }
+
+  .github-review-reply {
+    @apply border-t border-line-muted;
   }
 
   .github-markdown {
-    @apply leading-normal;
+    @apply leading-normal wrap-anywhere;
   }
 
-  .github-markdown > :first-child {
-    @apply mt-0;
+  .github-markdown :is(p, blockquote, ul, ol, pre, table) {
+    @apply mb-4;
   }
 
+  .github-markdown :is(blockquote, li) > :last-child,
   .github-markdown > :last-child {
     @apply mb-0;
   }
 
-  .github-markdown pre,
-  .github-markdown code {
-    @apply rounded-md bg-[#818b9833] px-1 py-0.5 text-[85%];
+  .github-markdown :not(pre) > code {
+    @apply rounded-md bg-neutral px-[0.4em] py-[0.2em] text-[85%];
+  }
+
+  .github-markdown pre {
+    @apply overflow-x-auto rounded-md bg-subtle p-4 text-[85%] leading-[1.45] whitespace-pre;
   }
 
   .pr-description {
@@ -1738,71 +1781,58 @@
     @apply text-muted italic;
   }
 
-  .pr-description .github-markdown > * + * {
-    @apply mt-4;
+  .github-markdown :is(h1, h2, h3, h4, h5, h6) {
+    @apply mt-6 mb-4 text-base leading-tight font-semibold;
   }
 
-  .pr-description :is(h1, h2, h3, h4, h5, h6) {
-    @apply mt-6 mb-2 text-base leading-tight font-semibold;
+  .github-markdown > :first-child {
+    @apply mt-0;
   }
 
-  .pr-description :is(h1, h2) {
+  .github-markdown :is(h1, h2) {
     @apply border-b border-line-muted pb-2 text-xl;
   }
 
-  .pr-description h1 {
+  .github-markdown h1 {
     @apply text-2xl;
   }
 
-  .pr-description ul {
+  .github-markdown ul {
     @apply list-disc pl-6;
   }
 
-  .pr-description ol {
+  .github-markdown ol {
     @apply list-decimal pl-6;
   }
 
-  .pr-description li + li {
+  .github-markdown li + li {
     @apply mt-1;
   }
 
-  .pr-description a {
+  .github-markdown a {
     @apply text-accent underline;
   }
 
-  .pr-description blockquote {
+  .github-markdown blockquote {
     @apply border-l-4 border-line pl-4 text-muted;
   }
 
-  .pr-description pre {
-    @apply overflow-x-auto bg-subtle p-4;
-  }
-
-  .pr-description pre code {
-    @apply bg-transparent p-0 text-[100%];
-  }
-
-  .pr-description table {
+  .github-markdown table {
     @apply block w-fit max-w-full overflow-x-auto;
   }
 
-  .pr-description :is(th, td) {
+  .github-markdown :is(th, td) {
     @apply border border-line px-3 py-1.5;
   }
 
-  .pr-description tr:nth-child(even) {
+  .github-markdown tr:nth-child(even) {
     @apply bg-subtle;
   }
 
-  .github-review-reply {
-    @apply mt-3 border-t border-line pt-3;
+  .review-reply-composer {
+    @apply grid gap-2 border-t border-line bg-subtle p-2;
   }
 
-  .github-review-reply header {
-    @apply mb-2 flex gap-2 text-xs;
-  }
-
-  .review-reply-composer,
   .inline-comment-composer,
   .github-review-composer {
     @apply mt-3 grid gap-2 rounded-md border border-line bg-white p-3;
@@ -1816,6 +1846,25 @@
   .inline-comment-composer textarea,
   .github-review-composer textarea {
     @apply min-h-20 w-full resize-y rounded-md border border-line bg-subtle p-2 text-sm focus:border-accent focus:bg-white focus:shadow-[inset_0_0_0_1px_var(--color-accent)] focus:outline-none;
+  }
+
+  .review-reply-composer textarea {
+    @apply min-w-0 bg-white placeholder:text-muted;
+  }
+
+  /* Keep the reply action available when tabbing out or returning to a draft. */
+  .review-reply-composer:not(:focus-within) textarea:placeholder-shown {
+    @apply h-8 min-h-0 resize-none py-[5px];
+  }
+
+  .review-reply-composer:not(:focus-within)
+    textarea:placeholder-shown
+    + button {
+    @apply hidden;
+  }
+
+  .review-reply-composer button {
+    @apply justify-self-end;
   }
 
   .review-reply-composer button,

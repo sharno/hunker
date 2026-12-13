@@ -260,6 +260,7 @@ struct ReviewCommentResponse {
 #[derive(Deserialize)]
 struct CommentUser {
     login: String,
+    avatar_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -270,6 +271,7 @@ pub struct ReviewComment {
     pub path: String,
     pub body: String,
     pub author: String,
+    pub avatar_url: Option<String>,
     pub html_url: String,
     pub created_at: Timestamp,
     pub anchor: CommentAnchor,
@@ -314,14 +316,17 @@ impl CommentAnchor {
 impl ReviewComment {
     fn new(value: ReviewCommentResponse, resolutions: &HashMap<CommentId, bool>) -> Self {
         let root_id = value.in_reply_to_id.unwrap_or(value.id);
+        let (author, avatar_url) = match value.user {
+            Some(user) => (user.login, user.avatar_url),
+            None => ("GitHub user".to_owned(), None),
+        };
         Self {
             id: value.id,
             root_id,
             path: value.path,
             body: value.body,
-            author: value
-                .user
-                .map_or_else(|| "GitHub user".to_owned(), |user| user.login),
+            author,
+            avatar_url,
             html_url: value.html_url,
             created_at: value.created_at,
             anchor: CommentAnchor::new(

@@ -168,6 +168,7 @@ fn router(state: Arc<AppState>) -> Router {
             any(|| async { AppError::not_found("Hunker has no API at this path.") }),
         )
         .route("/assets/app.js", get(frontend::javascript))
+        .route("/assets/highlight.js", get(frontend::highlight))
         .route("/assets/app.css", get(frontend::stylesheet))
         .route("/assets/viewport.js", get(frontend::viewport))
         .route("/assets/time.js", get(frontend::time))

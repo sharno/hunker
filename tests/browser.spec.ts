@@ -944,6 +944,94 @@ test("keeps every deferred diff line available to native browser Find", async ({
   expect(found).toBe(true);
 });
 
+function reviewComment(id: number, body: string) {
+  return {
+    id,
+    rootId: id,
+    path: "src/long.ts",
+    body,
+    author: "reviewer",
+    avatarUrl: null,
+    htmlUrl: `${reviewUrl}#discussion_r${id}`,
+    createdAt: Date.parse("2026-08-07T12:00:00Z"),
+    anchor: { _tag: "Current", line: 1, side: "RIGHT" },
+    resolved: false,
+  };
+}
+
+test("keeps highlighted code and the compact reply field inside a review thread", async ({
+  page,
+}) => {
+  await page.route("**/api/diff?**", (route) =>
+    fulfillJson(route, reviewResponse),
+  );
+  await mockReviewAnalysis(page);
+  const body = [
+    "Consider `listing`.",
+    "",
+    "```rust",
+    `let listing = "${"x".repeat(160)}";`,
+    "```",
+  ].join("\n");
+  await page.route("**/api/reviews?**", (route) =>
+    fulfillJson(route, {
+      comments: [
+        {
+          ...reviewComment(91, body),
+          avatarUrl:
+            "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'/>",
+        },
+        {
+          ...reviewComment(92, "Thanks, **updated**."),
+          rootId: 91,
+          author: "agent",
+        },
+      ],
+    }),
+  );
+  await page.goto("/example/hunker/pull/42/files/src/long.ts");
+  const thread = page.locator(".github-review-thread");
+  const block = thread.locator("pre");
+  await expect(thread.locator(".review-thread-header img")).toHaveCSS(
+    "width",
+    "24px",
+  );
+  await expect(thread.locator(".github-review-reply p strong")).toHaveText(
+    "updated",
+  );
+  await expect(block.locator(".hljs-keyword")).toHaveText("let");
+  await expect(block).toHaveCSS("padding", "16px");
+  await expect(block.locator("code")).toHaveCSS(
+    "background-color",
+    "rgba(0, 0, 0, 0)",
+  );
+  await expect(block.locator("code")).toHaveCSS(
+    "font-size",
+    await thread
+      .locator("p code")
+      .evaluate((e) => getComputedStyle(e).fontSize),
+  );
+  await page.setViewportSize({ width: 360, height: 740 });
+  await expectNoHorizontalOverflow(page);
+  expect(await block.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(
+    true,
+  );
+
+  const field = thread.getByRole("textbox", { name: "Write a reply" });
+  const reply = thread.getByRole("button", { name: "Reply", exact: true });
+  await expect(field).toHaveCSS("height", "32px");
+  await expect(reply).toBeHidden();
+  await field.fill("A draft");
+  await field.press("Tab");
+  await expect(reply).toBeFocused();
+  const toggle = thread.getByRole("button", { name: /reviewer/ });
+  await toggle.click();
+  await expect(field).toBeHidden();
+  await toggle.click();
+  await expect(field).toHaveValue("A draft");
+  await expect(reply).toBeVisible();
+});
+
 test("posts an inline line comment through the real browser Fetch transport", async ({
   page,
 }) => {
@@ -953,17 +1041,7 @@ test("posts an inline line comment through the real browser Fetch transport", as
   await mockReviewAnalysis(page);
   await page.route("**/api/reviews/comment", (route) =>
     fulfillJson(route, {
-      comment: {
-        id: 91,
-        rootId: 91,
-        path: "src/long.ts",
-        body: "Please keep this concise.",
-        author: "reviewer",
-        htmlUrl: `${reviewUrl}#discussion_r91`,
-        createdAt: Date.parse("2026-08-07T12:00:00Z"),
-        anchor: { _tag: "Current", line: 1, side: "RIGHT" },
-        resolved: false,
-      },
+      comment: reviewComment(91, "Please keep this concise."),
     }),
   );
 
@@ -1048,17 +1126,7 @@ test("submits an inline comment with Ctrl+Enter", async ({ page }) => {
   await mockReviewAnalysis(page);
   await page.route("**/api/reviews/comment", (route) =>
     fulfillJson(route, {
-      comment: {
-        id: 92,
-        rootId: 92,
-        path: "src/long.ts",
-        body: "Shorter, please.",
-        author: "reviewer",
-        htmlUrl: `${reviewUrl}#discussion_r92`,
-        createdAt: Date.parse("2026-08-07T12:00:00Z"),
-        anchor: { _tag: "Current", line: 1, side: "RIGHT" },
-        resolved: false,
-      },
+      comment: reviewComment(92, "Shorter, please."),
     }),
   );
   await page.goto("/example/hunker/pull/42/files/src/long.ts");
