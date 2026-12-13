@@ -946,7 +946,37 @@
   }
 
   .review-requests .repository-pull-row {
-    @apply py-3;
+    @apply relative py-3;
+  }
+
+  /* Stretch the PR link across the row. Team buttons sit above the link so
+     they filter the list without nesting interactive controls. */
+  .request-link::after {
+    content: "";
+    @apply absolute inset-0;
+  }
+
+  .request-link:focus-visible::after {
+    @apply rounded-sm outline-2 -outline-offset-2 outline-accent;
+  }
+
+  .reviewer-you,
+  .reviewer-team,
+  .clear-team {
+    @apply max-w-full rounded-full px-2 py-0.5 text-xs font-medium wrap-anywhere;
+  }
+
+  .reviewer-you {
+    @apply bg-add text-success-fg;
+  }
+
+  .reviewer-team,
+  .clear-team {
+    @apply relative z-10 cursor-pointer bg-accent-muted text-accent hover:underline;
+  }
+
+  .reviewer-team[aria-pressed="true"] {
+    @apply bg-accent text-white;
   }
 
   .review-requests .repository-pull-title strong,
@@ -954,7 +984,7 @@
     @apply whitespace-normal wrap-anywhere;
   }
 
-  .review-requests .repository-pull-row:hover strong {
+  .request-link:hover strong {
     @apply text-accent;
   }
 

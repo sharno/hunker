@@ -5,14 +5,14 @@ import Html.Attributes exposing (attribute, class, disabled, href, placeholder, 
 import Html.Events exposing (onClick, onInput)
 import Hunker.Api as Api
 import Hunker.ApiError as ApiError exposing (ApiError)
-import Hunker.Domain.ReviewRequests exposing (Inbox, Scope(..))
+import Hunker.Domain.ReviewRequests exposing (Filter, Inbox, Scope(..), Team)
 import Hunker.Effect as Effect exposing (Effect)
 import Hunker.Route as Route
 import Hunker.View.ReviewRequests as ListView
 
 
 type alias Model =
-    { query : String
+    { filter : Filter
     , scope : Scope
     , requests : Requests
     }
@@ -30,33 +30,58 @@ type Requests
 
 type Msg
     = ChangedQuery String
+    | ToggledTeam Team String
+    | ClearedTeam
+    | FocusSettled
     | Refresh
     | Received Visit (Result ApiError Inbox)
 
 
 init : Int -> Scope -> String -> ( Model, Effect Msg )
 init visit scope query =
-    load (Visit visit) scope query Nothing
+    load (Visit visit) scope { query = query, team = Nothing } Nothing
 
 
-load : Visit -> Scope -> String -> Maybe Inbox -> ( Model, Effect Msg )
-load visit scope query previous =
-    ( { scope = scope, query = query, requests = Loading visit previous }
+load : Visit -> Scope -> Filter -> Maybe Inbox -> ( Model, Effect Msg )
+load visit scope filter previous =
+    ( { scope = scope, filter = filter, requests = Loading visit previous }
     , Api.fetchReviewRequests scope (Ok >> Received visit) (Err >> Received visit)
     )
 
 
 update : Msg -> Model -> ( Model, Effect Msg )
 update msg model =
+    let
+        filter =
+            model.filter
+    in
     case ( msg, model.requests ) of
         ( ChangedQuery query, _ ) ->
-            ( { model | query = query }, Effect.none )
+            ( { model | filter = { filter | query = query } }, Effect.none )
+
+        ( ToggledTeam team badgeId, _ ) ->
+            let
+                selected =
+                    if filter.team == Just team then
+                        Nothing
+
+                    else
+                        Just team
+            in
+            -- Removing rows above the clicked badge can replace its DOM node.
+            ( { model | filter = { filter | team = selected } }, Effect.Focus badgeId FocusSettled )
+
+        ( ClearedTeam, _ ) ->
+            ( { model | filter = { filter | team = Nothing } }, Effect.Focus filterId FocusSettled )
+
+        ( FocusSettled, _ ) ->
+            ( model, Effect.none )
 
         ( Refresh, Success visit inbox ) ->
-            load visit model.scope model.query (Just inbox)
+            load visit model.scope filter (Just inbox)
 
         ( Refresh, Failure visit previous _ ) ->
-            load visit model.scope model.query previous
+            load visit model.scope filter previous
 
         ( Refresh, Loading _ _ ) ->
             ( model, Effect.none )
@@ -78,6 +103,11 @@ update msg model =
 
         ( Received _ _, Failure _ _ _ ) ->
             ( model, Effect.none )
+
+
+filterId : String
+filterId =
+    "review-request-filter"
 
 
 view : Model -> Html Msg
@@ -115,10 +145,10 @@ view model =
             , div [ class "requests-controls" ]
                 [ input
                     [ type_ "search"
-                    , attribute "id" "review-request-filter"
+                    , attribute "id" filterId
                     , attribute "aria-label" "Filter review requests"
                     , placeholder "Filter by repository, title, or author"
-                    , value model.query
+                    , value model.filter.query
                     , onInput ChangedQuery
                     ]
                     []
@@ -133,7 +163,7 @@ view model =
                 text ""
 
             Just inbox ->
-                ListView.view model.query inbox
+                ListView.view { filter = model.filter, scope = model.scope, toggleTeam = ToggledTeam, clearTeam = ClearedTeam } inbox
         ]
 
 

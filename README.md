@@ -27,9 +27,11 @@ session. The token never reaches the browser.
 Open [Review requests](http://127.0.0.1:5173/pulls/reviews) in the top bar or
 press `g r` to see GitHub's open review requests across repositories. Choose
 **Direct** for requests to you or **Teams** for requests to any of your teams.
-Filter by repository, PR number, title, or author and select a row to open its
-diff. The **Description** tab shows the author's Markdown alongside Files and
-Commits.
+Each row shows **You** for a direct request and a badge for each requested team.
+Click a team badge to filter the list, then click it again to clear the filter.
+You can also filter by repository, PR number, title, or author. Select a row to
+open its diff. The **Description** tab shows the author's Markdown alongside
+Files and Commits.
 
 Homebrew works on macOS and Linux. Git must be on `PATH`.
 

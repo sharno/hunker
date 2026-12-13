@@ -53,7 +53,7 @@ reviewDocument =
 
 reviewRequests : String
 reviewRequests =
-    "{\"viewer\":\"alex\",\"total\":1,\"pullRequests\":[{\"repository\":{\"nameWithOwner\":\"example/hunker\"},\"number\":42,\"title\":\"Improve the greeting\",\"isDraft\":false,\"author\":{\"login\":\"agent\"},\"updatedAt\":1793197825000,\"additions\":12,\"deletions\":3}]}"
+    "{\"total\":1,\"pullRequests\":[{\"repository\":{\"nameWithOwner\":\"example/hunker\"},\"number\":42,\"title\":\"Improve the greeting\",\"isDraft\":false,\"author\":{\"login\":\"agent\"},\"reviewers\":[{\"_tag\":\"You\"},{\"_tag\":\"Team\",\"slug\":\"example/platform\"}],\"updatedAt\":1793197825000,\"additions\":12,\"deletions\":3}]}"
 
 
 revisionBehind : String

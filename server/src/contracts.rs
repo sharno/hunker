@@ -18,7 +18,7 @@ use crate::{
         CommentAnchor, CommentSide, Landing, MergeMethod, MergeState, PullNumber, PullRequestState,
         PullRequestStatus, PullStage, PullStatus, PullsPage, Readiness, RepositoryPullRequest,
         RepositoryPullsPage, ReviewComment, ReviewRequests, Stack, StackEntry,
-        review_requests::{Account, Repository, RequestedPull},
+        review_requests::{Account, Repository, RequestedPull, Reviewer},
     },
     hunks::{HunkKind, HunkNote},
     local::{
@@ -201,7 +201,6 @@ fn review_document() -> ReviewDocument {
 
 fn review_requests() -> ReviewRequests {
     ReviewRequests {
-        viewer: "alex".to_owned(),
         total: 1,
         pull_requests: vec![RequestedPull {
             repository: Repository {
@@ -211,6 +210,7 @@ fn review_requests() -> ReviewRequests {
             number: PullNumber::parse("42").expect("valid fixture PR number"),
             title: "Improve the greeting".to_owned(),
             is_draft: false,
+            reviewers: [Reviewer::You, Reviewer::Team("example/platform".into())].into(),
             author: Some(Account {
                 login: "agent".to_owned(),
             }),

@@ -40,12 +40,38 @@ suite =
                     |> ProgramTest.simulateHttpOk "GET" "/api/settings" settingsJson
                     |> ProgramTest.ensureViewHas [ text "Loading review requests…" ]
                     |> ProgramTest.simulateHttpOk "GET" "/api/review-requests" ContractFixtures.reviewRequests
-                    |> ProgramTest.ensureViewHas [ text "@alex", text "example/hunker#42", text "by @agent", text "+12", text "−3" ]
+                    |> ProgramTest.ensureViewHas [ text "You", text "@example/platform", text "example/hunker#42", text "by @agent", text "+12", text "−3" ]
+                    |> ProgramTest.ensureViewHasNot [ text "@alex" ]
                     |> ProgramTest.fillIn "review-request-filter" "Filter review requests" "missing"
                     |> ProgramTest.ensureViewHas [ text "No review requests match this filter." ]
                     |> ProgramTest.fillIn "review-request-filter" "Filter review requests" "Hunker"
                     |> ProgramTest.clickLink "Improve the greeting" "/example/hunker/pull/42/files"
                     |> ProgramTest.expectHttpRequestWasMade "GET" reviewRequest
+        , test "team filtering survives refresh and can be cleared with no visible rows" <|
+            \() ->
+                startedAt "/pulls/reviews?scope=teams"
+                    |> ProgramTest.simulateHttpOk "GET" "/api/settings" settingsJson
+                    |> ProgramTest.simulateHttpOk "GET" "/api/review-requests?scope=teams" ContractFixtures.reviewRequests
+                    |> ProgramTest.ensureViewHasNot [ class "reviewer-you" ]
+                    |> ProgramTest.clickButton "@example/platform"
+                    |> ProgramTest.ensureViewHas [ text "example/hunker#42", text "Clear @example/platform" ]
+                    |> ProgramTest.clickButton "Refresh"
+                    |> ProgramTest.simulateHttpOk "GET" "/api/review-requests?scope=teams" ContractFixtures.reviewRequests
+                    |> ProgramTest.fillIn "review-request-filter" "Filter review requests" "missing"
+                    |> ProgramTest.ensureViewHas [ text "No review requests match this filter." ]
+                    |> ProgramTest.clickButton "Clear @example/platform"
+                    |> ProgramTest.ensureViewHasNot [ class "clear-team" ]
+                    |> ProgramTest.expectViewHas [ text "No review requests match this filter." ]
+        , test "switching to Direct clears the team filter and only shows the direct request" <|
+            \() ->
+                startedAt "/pulls/reviews"
+                    |> ProgramTest.simulateHttpOk "GET" "/api/settings" settingsJson
+                    |> ProgramTest.simulateHttpOk "GET" "/api/review-requests" ContractFixtures.reviewRequests
+                    |> ProgramTest.clickButton "@example/platform"
+                    |> ProgramTest.clickLink "Direct" "/pulls/reviews?scope=direct"
+                    |> ProgramTest.simulateHttpOk "GET" "/api/review-requests?scope=direct" ContractFixtures.reviewRequests
+                    |> ProgramTest.ensureViewHasNot [ text "@example/platform" ]
+                    |> ProgramTest.expectViewHas [ class "reviewer-you", text "example/hunker#42" ]
         , test "a failed refresh keeps the last list visible and retry replaces it" <|
             \() ->
                 greetingReview
@@ -65,7 +91,7 @@ suite =
                         )
                     |> ProgramTest.ensureViewHas [ text "Run gh auth login.", text "example/hunker#42" ]
                     |> ProgramTest.clickButton "Try again"
-                    |> ProgramTest.simulateHttpOk "GET" "/api/review-requests" """{"viewer":"alex","total":0,"pullRequests":[]}"""
+                    |> ProgramTest.simulateHttpOk "GET" "/api/review-requests" """{"total":0,"pullRequests":[]}"""
                     |> ProgramTest.ensureViewHasNot [ text "example/hunker#42" ]
                     |> ProgramTest.expectViewHas [ text "No pull requests waiting for your review." ]
         , test "switching review request scopes ignores a late response and preserves the filter" <|
@@ -74,7 +100,7 @@ suite =
                     |> ProgramTest.simulateHttpOk "GET" "/api/settings" settingsJson
                     |> ProgramTest.fillIn "review-request-filter" "Filter review requests" "hunker"
                     |> ProgramTest.clickLink "Teams" "/pulls/reviews?scope=teams"
-                    |> ProgramTest.simulateHttpOk "GET" "/api/review-requests" """{"viewer":"alex","total":0,"pullRequests":[]}"""
+                    |> ProgramTest.simulateHttpOk "GET" "/api/review-requests" """{"total":0,"pullRequests":[]}"""
                     |> ProgramTest.ensureViewHas [ text "Loading review requests…" ]
                     |> ProgramTest.simulateHttpOk "GET" "/api/review-requests?scope=teams" ContractFixtures.reviewRequests
                     |> ProgramTest.ensureViewHas [ text "example/hunker#42", attribute (Html.Attributes.value "hunker") ]
@@ -91,7 +117,7 @@ suite =
                         2
                         (TestHttp.httpResponse { statusCode = 200, headers = [], body = ContractFixtures.reviewRequests })
                     |> ProgramTest.ensureViewHas [ text "Loading review requests…" ]
-                    |> ProgramTest.simulateHttpOk "GET" "/api/review-requests" """{"viewer":"alex","total":0,"pullRequests":[]}"""
+                    |> ProgramTest.simulateHttpOk "GET" "/api/review-requests" """{"total":0,"pullRequests":[]}"""
                     |> ProgramTest.expectViewHas [ text "No pull requests waiting for your review." ]
         , test "keeps boot failure as an explicit state and can retry" <|
             \() ->

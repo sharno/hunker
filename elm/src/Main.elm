@@ -513,7 +513,7 @@ enterPage sync route current model =
                 unchanged model
 
             else
-                ReviewRequests.init model.visit scope previous.query |> mapPage ReviewRequestsPage ReviewRequestsMsg sync model
+                ReviewRequests.init model.visit scope previous.filter.query |> mapPage ReviewRequestsPage ReviewRequestsMsg sync model
 
         ( Route.ReviewRequests scope, _ ) ->
             ReviewRequests.init model.visit scope "" |> mapPage ReviewRequestsPage ReviewRequestsMsg sync model

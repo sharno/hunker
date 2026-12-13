@@ -1,19 +1,28 @@
 module Hunker.View.ReviewRequests exposing (view)
 
-import Html exposing (Html, a, div, header, p, small, span, strong, text)
-import Html.Attributes exposing (attribute, class, classList, href)
+import Html exposing (Html, a, button, div, header, p, small, span, strong, text)
+import Html.Attributes exposing (attribute, class, classList, href, type_)
+import Html.Events exposing (onClick)
 import Hunker.Domain.Landing exposing (Stage(..))
-import Hunker.Domain.ReviewRequests as Requests exposing (Inbox, Pull)
+import Hunker.Domain.ReviewRequests as Requests exposing (Filter, Inbox, Pull, Reviewer(..), Scope(..), Team)
 import Hunker.Route as Route
 import Hunker.View.Icon as Icon
 import Hunker.View.Time as Time
 
 
-view : String -> Inbox -> Html msg
-view query inbox =
+type alias Config msg =
+    { filter : Filter
+    , scope : Scope
+    , toggleTeam : Team -> String -> msg
+    , clearTeam : msg
+    }
+
+
+view : Config msg -> Inbox -> Html msg
+view config inbox =
     let
         visible =
-            Requests.filter query inbox.pullRequests
+            Requests.filter config.filter inbox.pullRequests
 
         count =
             List.length visible
@@ -27,8 +36,15 @@ view query inbox =
     in
     div [ class "repository-pull-list" ]
         [ header [ class "requests-summary" ]
-            [ strong [] [ text ("@" ++ inbox.viewer) ]
+            [ strong [] [ text "Open" ]
             , span [ class "count-badge", attribute "aria-live" "polite" ] [ text summary ]
+            , case config.filter.team of
+                Just team ->
+                    button [ type_ "button", class "clear-team", onClick config.clearTeam ]
+                        [ text ("Clear " ++ Requests.teamLabel team) ]
+
+                Nothing ->
+                    text ""
             , span [] [ text "Recently updated" ]
             ]
         , case ( inbox.total, visible ) of
@@ -39,27 +55,17 @@ view query inbox =
                 p [ class "requests-empty" ] [ text "No review requests match this filter." ]
 
             _ ->
-                div [] (List.map row visible)
+                div [] (List.map (row config) visible)
         ]
 
 
-row : Pull -> Html msg
-row pull =
-    a
-        [ class "repository-pull-row"
-        , href (Route.toPath (Route.Review { repository = pull.repository, subject = Route.PullRequest pull.number (Route.PullFiles Nothing) }))
-        ]
+row : Config msg -> Pull -> Html msg
+row config pull =
+    div [ class "repository-pull-row" ]
         [ span [ classList [ ( "repository-pull-icon", True ), ( "is-draft", pull.stage == DraftPull ) ] ] [ Icon.view Icon.PullRequest ]
         , span [ class "repository-pull-copy" ]
             [ span [ class "repository-pull-title" ]
-                [ strong [] [ text pull.title ]
-                , case pull.stage of
-                    DraftPull ->
-                        span [ class "repository-pull-label" ] [ text "Draft" ]
-
-                    OpenPull ->
-                        text ""
-                ]
+                (pullLink pull :: List.filterMap (badge config (Requests.reference pull)) pull.reviewers)
             , small []
                 [ text (Requests.reference pull)
                 , case pull.author of
@@ -77,3 +83,58 @@ row pull =
             , span [] [ text ("−" ++ String.fromInt pull.deletions) ]
             ]
         ]
+
+
+pullLink : Pull -> Html msg
+pullLink pull =
+    a
+        [ class "request-link"
+        , href (Route.toPath (Route.Review { repository = pull.repository, subject = Route.PullRequest pull.number (Route.PullFiles Nothing) }))
+        ]
+        [ strong [] [ text pull.title ]
+        , case pull.stage of
+            DraftPull ->
+                span [ class "repository-pull-label" ] [ text "Draft" ]
+
+            OpenPull ->
+                text ""
+        ]
+
+
+badge : Config msg -> String -> Reviewer -> Maybe (Html msg)
+badge config reference reviewer =
+    case ( config.scope, reviewer ) of
+        ( Direct, RequestedTeam _ ) ->
+            Nothing
+
+        ( Teams, You ) ->
+            Nothing
+
+        ( _, You ) ->
+            Just (span [ class "reviewer-you" ] [ text "You" ])
+
+        ( _, RequestedTeam team ) ->
+            let
+                selected =
+                    config.filter.team == Just team
+
+                badgeId =
+                    "reviewer-" ++ reference ++ Requests.teamLabel team
+            in
+            Just
+                (button
+                    [ type_ "button"
+                    , attribute "id" badgeId
+                    , class "reviewer-team"
+                    , attribute "title" ("Filter by " ++ Requests.teamLabel team)
+                    , attribute "aria-pressed"
+                        (if selected then
+                            "true"
+
+                         else
+                            "false"
+                        )
+                    , onClick (config.toggleTeam team badgeId)
+                    ]
+                    [ text (Requests.teamLabel team) ]
+                )

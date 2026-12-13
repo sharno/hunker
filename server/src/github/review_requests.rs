@@ -1,6 +1,8 @@
 //! GitHub's review-requested filter includes team requests and drops completed
 //! reviews. Searching as the viewer also covers repositories outside the catalog.
 
+use std::collections::BTreeSet;
+
 use serde::{Deserialize, Serialize};
 
 use super::{GitHub, PullNumber};
@@ -11,7 +13,6 @@ use crate::{
 
 const QUERY: &str = r"
 query HunkerReviewRequests($filter: String!, $after: String) {
-  viewer { login }
   search(type: ISSUE, query: $filter, first: 100, after: $after) {
     issueCount
     pageInfo { hasNextPage endCursor }
@@ -20,6 +21,15 @@ query HunkerReviewRequests($filter: String!, $after: String) {
         repository { nameWithOwner }
         number title isDraft updatedAt additions deletions
         author { login }
+        reviewers: reviewRequests(first: 100) {
+          nodes {
+            requestedReviewer {
+              __typename
+              ... on User { isViewer }
+              ... on Team { combinedSlug }
+            }
+          }
+        }
       }
     }
   }
@@ -56,7 +66,6 @@ struct Variables<'a> {
 
 #[derive(Deserialize)]
 struct SearchResult {
-    viewer: Account,
     search: SearchPage,
 }
 
@@ -93,6 +102,52 @@ pub struct Repository {
     pub name_with_owner: RepositorySlug,
 }
 
+#[derive(Deserialize)]
+struct PendingReviews {
+    nodes: Vec<ReviewRequest>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReviewRequest {
+    requested_reviewer: Option<RequestedReviewer>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "__typename", rename_all_fields = "camelCase")]
+enum RequestedReviewer {
+    User {
+        is_viewer: bool,
+    },
+    Team {
+        combined_slug: String,
+    },
+    #[serde(other)]
+    Other,
+}
+
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(tag = "_tag", content = "slug")]
+pub enum Reviewer {
+    You,
+    Team(String),
+}
+
+// A PR can also request other individuals. Only the viewer and requested
+// teams belong in this inbox. Keep their order stable across refreshes.
+fn reviewers<'de, D: serde::Deserializer<'de>>(input: D) -> Result<BTreeSet<Reviewer>, D::Error> {
+    Ok(Option::<PendingReviews>::deserialize(input)?
+        .into_iter()
+        .flat_map(|reviews| reviews.nodes)
+        .filter_map(|request| request.requested_reviewer)
+        .filter_map(|reviewer| match reviewer {
+            RequestedReviewer::User { is_viewer: true } => Some(Reviewer::You),
+            RequestedReviewer::Team { combined_slug } => Some(Reviewer::Team(combined_slug)),
+            RequestedReviewer::User { is_viewer: false } | RequestedReviewer::Other => None,
+        })
+        .collect())
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RequestedPull {
@@ -101,6 +156,8 @@ pub struct RequestedPull {
     pub title: String,
     pub is_draft: bool,
     pub author: Option<Account>,
+    #[serde(deserialize_with = "reviewers")]
+    pub reviewers: BTreeSet<Reviewer>,
     pub updated_at: Timestamp,
     pub additions: u32,
     pub deletions: u32,
@@ -109,7 +166,6 @@ pub struct RequestedPull {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReviewRequests {
-    pub viewer: String,
     pub total: usize,
     pub pull_requests: Vec<RequestedPull>,
 }
@@ -131,7 +187,7 @@ impl TryFrom<PageInfo> for Continuation {
 impl GitHub {
     pub async fn review_requests(&self, scope: RequestScope) -> AppResult<ReviewRequests> {
         let filter = scope.filter();
-        let SearchResult { viewer, search } = self
+        let SearchResult { search } = self
             .graphql(
                 QUERY,
                 Variables {
@@ -148,7 +204,7 @@ impl GitHub {
             let Continuation::More(cursor) = page_info else {
                 break;
             };
-            let SearchResult { search, .. } = self
+            let SearchResult { search } = self
                 .graphql(
                     QUERY,
                     Variables {
@@ -161,7 +217,6 @@ impl GitHub {
             page_info = search.page_info;
         }
         Ok(ReviewRequests {
-            viewer: viewer.login,
             total: search.issue_count,
             pull_requests,
         })
@@ -208,12 +263,20 @@ mod tests {
     }
 
     #[test]
-    fn decodes_search_hits_with_deleted_authors() {
+    fn decodes_pending_teams_and_the_viewer_without_other_users_or_duplicates() {
         let result: SearchResult = serde_json::from_str(
             r#"{
-            "viewer":{"login":"viewer"},
             "search":{"issueCount":1,"pageInfo":{"hasNextPage":false,"endCursor":"last"},
                 "nodes":[{"repository":{"nameWithOwner":"acme/demo"},"number":5,"title":"Fix",
+                "reviewers":{"nodes":[
+                    {"requestedReviewer":{"__typename":"User","isViewer":false}},
+                    {"requestedReviewer":{"__typename":"Team","combinedSlug":"acme/ui"}},
+                    {"requestedReviewer":{"__typename":"User","isViewer":true}},
+                    {"requestedReviewer":{"__typename":"Team","combinedSlug":"acme/api"}},
+                    {"requestedReviewer":{"__typename":"Team","combinedSlug":"acme/ui"}},
+                    {"requestedReviewer":{"__typename":"Bot"}},
+                    {"requestedReviewer":null}
+                ]},
                 "isDraft":true,"author":null,"updatedAt":"2026-10-28T14:30:25Z","additions":4,"deletions":2}]}
         }"#,
         )
@@ -225,5 +288,13 @@ mod tests {
         assert_eq!(pull.number.as_u32(), 5);
         assert!(pull.is_draft);
         assert!(pull.author.is_none());
+        assert_eq!(
+            pull.reviewers,
+            BTreeSet::from([
+                Reviewer::You,
+                Reviewer::Team("acme/api".into()),
+                Reviewer::Team("acme/ui".into())
+            ])
+        );
     }
 }

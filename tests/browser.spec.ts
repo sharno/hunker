@@ -634,20 +634,42 @@ test("opens review requests from the app bar and keeps long PRs readable on mobi
   page,
 }) => {
   const title = "Fix " + "a".repeat(90);
+  const team = "example/" + "c".repeat(75);
+  const pull = {
+    repository: { nameWithOwner: "example/" + "b".repeat(80) },
+    number: 42,
+    isDraft: true,
+    title,
+    author: null,
+    updatedAt: 1793197825000,
+    additions: 12,
+    deletions: 3,
+  };
   await page.route("**/api/review-requests", (route) =>
     fulfillJson(route, {
-      viewer: "alex",
-      total: 1,
+      total: 3,
       pullRequests: [
         {
-          repository: { nameWithOwner: "example/" + "b".repeat(80) },
-          number: 42,
-          isDraft: true,
-          title,
-          author: null,
-          updatedAt: 1793197825000,
-          additions: 12,
-          deletions: 3,
+          ...pull,
+          reviewers: [
+            { _tag: "Team", slug: team },
+            { _tag: "Team", slug: "example/ui" },
+          ],
+        },
+        {
+          ...pull,
+          number: 40,
+          title: "Direct request",
+          reviewers: [{ _tag: "You" }],
+        },
+        {
+          ...pull,
+          number: 41,
+          title: "Another request",
+          reviewers: [
+            { _tag: "You" },
+            { _tag: "Team", slug: "example/ui-kit" },
+          ],
         },
       ],
     }),
@@ -665,7 +687,31 @@ test("opens review requests from the app bar and keeps long PRs readable on mobi
     page.getByRole("link", { name: "Review requests" }),
   ).toBeVisible();
   await expect(page.getByRole("button", { name: "Refresh" })).toBeVisible();
+  const other = page.getByRole("link", { name: "Another request" });
+  await expect(other).toBeVisible();
+  const ui = page.getByRole("button", { name: "@example/ui", exact: true });
+  await ui.click();
+  await expect(page).toHaveURL("/pulls/reviews");
+  await expect(row).toBeVisible();
+  await expect(other).toHaveCount(0);
+  await expect(ui).toHaveAttribute("aria-pressed", "true");
+  await ui.click();
+  await expect(other).toBeVisible();
+  const secondTeam = page.getByRole("button", {
+    name: "@example/ui-kit",
+    exact: true,
+  });
+  await secondTeam.click();
+  await expect(row).toHaveCount(0);
+  await expect(secondTeam).toBeFocused();
+  await secondTeam.press("Enter");
+  await expect(row).toBeVisible();
+  await expect(secondTeam).toBeFocused();
+  await page.getByRole("button", { name: "@" + team }).click();
   await expectNoHorizontalOverflow(page);
+  await page.getByRole("button", { name: "Clear @" + team }).click();
+  await expect(page.getByLabel("Filter review requests")).toBeFocused();
+  await expect(other).toBeVisible();
   expect(
     await row.evaluate((element) => element.scrollWidth - element.clientWidth),
   ).toBeLessThanOrEqual(LAYOUT_TOLERANCE);

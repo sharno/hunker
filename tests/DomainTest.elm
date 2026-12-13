@@ -349,7 +349,7 @@ suite =
                     expectDecodes Requests.decoder ContractFixtures.reviewRequests <|
                         \inbox ->
                             [ " Example/ ", "#42", "greeting", "@Agent", "unrelated" ]
-                                |> List.map (\query -> Requests.filter query inbox.pullRequests |> List.map .number)
+                                |> List.map (\query -> Requests.filter { query = query, team = Nothing } inbox.pullRequests |> List.map .number)
                                 |> Expect.equal [ [ 42 ], [ 42 ], [ 42 ], [ 42 ], [] ]
             , test "decodes a mergeable pull request and its stack" <|
                 \() ->
