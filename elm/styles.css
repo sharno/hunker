@@ -2037,7 +2037,10 @@
   .landing {
     justify-self: start;
   }
+}
 
+/* Switch to the menu before the three selects shrink past their labels. */
+@media (max-width: 1536px) {
   .compact-review-toolbar {
     overflow: visible;
   }

@@ -539,6 +539,14 @@ suite =
                     |> ProgramTest.within (Query.find [ attribute (Html.Attributes.id (DiffPanel.fileAnchor "src/lib.rs")) ])
                         (ProgramTest.clickButton "@@ -5 +5 @@")
                     |> ProgramTest.expectView (hunksCollapsed "src/lib.rs" 0)
+        , test "turning off test folding retires the pending hunk notes" <|
+            \() ->
+                rolesReview
+                    |> ProgramTest.update (reviewSetting (Settings.toggleChange Settings.TestHunksToggle False))
+                    |> ProgramTest.simulateHttpOk "GET" analysisRequest rolesAnalysisJson
+                    |> ProgramTest.ensureView (hunksCollapsed "src/lib.rs" 0)
+                    |> ProgramTest.ensureView (panelExpanded "src/lib.test.ts" "false")
+                    |> ProgramTest.expectHttpRequests "GET" (String.replace "testHunks=enabled" "testHunks=disabled" analysisRequest) (List.length >> Expect.equal 1)
         , test "summarizes lockfile dependency changes on its collapsed panel" <|
             \() ->
                 rolesReview
@@ -835,17 +843,17 @@ simulateEffect effect =
 
 settingsJson : String
 settingsJson =
-    """{"settings":{"repositoriesRoot":"~/src","cacheRoot":"/tmp/hunker/repositories","reviewScope":"file","viewMode":"split","ignoreWhitespace":true,"semantic":true,"inlineDiffMode":"token","syntaxHighlighting":true,"diffColors":true,"collapsedRoles":["test","fixture","snapshot","lockfile","generated","vendored"],"sidebarCollapsed":false,"showGitHubReviews":true,"topBarCollapsed":false},"configPath":"/tmp/hunker/settings.json"}"""
+    """{"settings":{"repositoriesRoot":"~/src","cacheRoot":"/tmp/hunker/repositories","reviewScope":"file","viewMode":"split","ignoreWhitespace":true,"semantic":true,"collapseTestHunks":true,"inlineDiffMode":"token","syntaxHighlighting":true,"diffColors":true,"collapsedRoles":["test","fixture","snapshot","lockfile","generated","vendored"],"sidebarCollapsed":false,"showGitHubReviews":true,"topBarCollapsed":false},"configPath":"/tmp/hunker/settings.json"}"""
 
 
 settingsSemanticOffJson : String
 settingsSemanticOffJson =
-    """{"settings":{"repositoriesRoot":"~/src","cacheRoot":"/tmp/hunker/repositories","reviewScope":"file","viewMode":"split","ignoreWhitespace":true,"semantic":false,"inlineDiffMode":"token","syntaxHighlighting":true,"diffColors":true,"collapsedRoles":["test","fixture","snapshot","lockfile","generated","vendored"],"sidebarCollapsed":false,"showGitHubReviews":true,"topBarCollapsed":false},"configPath":"/tmp/hunker/settings.json"}"""
+    """{"settings":{"repositoriesRoot":"~/src","cacheRoot":"/tmp/hunker/repositories","reviewScope":"file","viewMode":"split","ignoreWhitespace":true,"semantic":false,"collapseTestHunks":true,"inlineDiffMode":"token","syntaxHighlighting":true,"diffColors":true,"collapsedRoles":["test","fixture","snapshot","lockfile","generated","vendored"],"sidebarCollapsed":false,"showGitHubReviews":true,"topBarCollapsed":false},"configPath":"/tmp/hunker/settings.json"}"""
 
 
 settingsSemanticAndWhitespaceOffJson : String
 settingsSemanticAndWhitespaceOffJson =
-    """{"settings":{"repositoriesRoot":"~/src","cacheRoot":"/tmp/hunker/repositories","reviewScope":"file","viewMode":"split","ignoreWhitespace":false,"semantic":false,"inlineDiffMode":"token","syntaxHighlighting":true,"diffColors":true,"collapsedRoles":["test","fixture","snapshot","lockfile","generated","vendored"],"sidebarCollapsed":false,"showGitHubReviews":true,"topBarCollapsed":false},"configPath":"/tmp/hunker/settings.json"}"""
+    """{"settings":{"repositoriesRoot":"~/src","cacheRoot":"/tmp/hunker/repositories","reviewScope":"file","viewMode":"split","ignoreWhitespace":false,"semantic":false,"collapseTestHunks":true,"inlineDiffMode":"token","syntaxHighlighting":true,"diffColors":true,"collapsedRoles":["test","fixture","snapshot","lockfile","generated","vendored"],"sidebarCollapsed":false,"showGitHubReviews":true,"topBarCollapsed":false},"configPath":"/tmp/hunker/settings.json"}"""
 
 
 repositoriesJson : String
@@ -1050,7 +1058,7 @@ reviewJson =
 
 analysisRequest : String
 analysisRequest =
-    "/api/analysis?url=https%3A%2F%2Fgithub.com%2Fexample%2Fhunker%2Fpull%2F42&baseOid=1111111111111111111111111111111111111111&headOid=2222222222222222222222222222222222222222&whitespace=ignore&semantic=enabled&syntax=enabled&inlineDiff=token"
+    "/api/analysis?url=https%3A%2F%2Fgithub.com%2Fexample%2Fhunker%2Fpull%2F42&baseOid=1111111111111111111111111111111111111111&headOid=2222222222222222222222222222222222222222&whitespace=ignore&semantic=enabled&testHunks=enabled&syntax=enabled&inlineDiff=token"
 
 
 analysisJson : String

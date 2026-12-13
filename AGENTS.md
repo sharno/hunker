@@ -290,11 +290,12 @@
   rule, and auto-merge with one pure table; Elm renders it and never re-derives
   mergeability. A stack is open same-repository pull requests chained by branch
   (each base is the previous head), walked per status read.
-- Hunk notes and lockfile dependency changes belong to the semantic analysis
-  feature. Test and import regions come from the retained Tree-sitter forest
-  (`hunks::Regions`), moved hunks only from exact moves, and dependency changes
-  from both file-pair sides through the `lockfile.rs` format table. Generated,
-  lockfile, and vendored files take no part in move detection.
+- Test hunk folding has its own switch. Import and exact move folding and
+  lockfile dependency changes follow the semantic analysis switch. Test and
+  import regions come from the retained Tree-sitter forest (`hunks::Regions`),
+  moved hunks only from exact moves, and dependency changes from both file-pair
+  sides through the `lockfile.rs` format table. Generated, lockfile, and
+  vendored files take no part in move detection.
 - Review comments carry a `CommentAnchor` (`Current`, `Outdated`, `File`); only
   `Current` threads render on a diff line.
 - Instants are `Timestamp`, parsed from RFC 3339 at the Git or GitHub boundary

@@ -73,6 +73,7 @@ type alias Settings =
     , viewMode : ViewMode
     , whitespace : Whitespace
     , semantic : Feature
+    , collapseTestHunks : Feature
     , inlineDiffMode : InlineDiffMode
     , syntaxHighlighting : Feature
     , diffColors : Feature
@@ -99,6 +100,7 @@ type Change
     | SetViewMode ViewMode
     | SetWhitespace Whitespace
     | SetSemantic Feature
+    | SetCollapseTestHunks Feature
     | SetInlineDiffMode InlineDiffMode
     | SetSyntaxHighlighting Feature
     | SetDiffColors Feature
@@ -128,6 +130,9 @@ apply change settings =
 
         SetSemantic value ->
             { settings | semantic = value }
+
+        SetCollapseTestHunks value ->
+            { settings | collapseTestHunks = value }
 
         SetInlineDiffMode value ->
             { settings | inlineDiffMode = value }
@@ -168,6 +173,7 @@ apply change settings =
 type alias AnalysisOptions =
     { whitespace : Whitespace
     , semantic : Feature
+    , testHunks : Feature
     , syntax : Feature
     , inlineDiff : InlineDiffMode
     }
@@ -177,6 +183,7 @@ analysisOptions : Settings -> AnalysisOptions
 analysisOptions settings =
     { whitespace = settings.whitespace
     , semantic = settings.semantic
+    , testHunks = settings.collapseTestHunks
     , syntax = settings.syntaxHighlighting
     , inlineDiff = settings.inlineDiffMode
     }
@@ -184,7 +191,7 @@ analysisOptions settings =
 
 requestsAnalysis : AnalysisOptions -> Bool
 requestsAnalysis options =
-    options.semantic == Enabled || options.syntax == Enabled || options.inlineDiff /= InlineOff
+    options.semantic == Enabled || options.testHunks == Enabled || options.syntax == Enabled || options.inlineDiff /= InlineOff
 
 
 
@@ -196,6 +203,7 @@ requestsAnalysis options =
 type Toggle
     = WhitespaceToggle
     | SemanticToggle
+    | TestHunksToggle
     | SyntaxToggle
     | DiffColorsToggle
     | SidebarToggle
@@ -230,6 +238,9 @@ toggleIsOn control settings =
 
         SemanticToggle ->
             settings.semantic == Enabled
+
+        TestHunksToggle ->
+            settings.collapseTestHunks == Enabled
 
         SyntaxToggle ->
             settings.syntaxHighlighting == Enabled
@@ -280,6 +291,9 @@ toggleChange control on =
         SemanticToggle ->
             SetSemantic feature
 
+        TestHunksToggle ->
+            SetCollapseTestHunks feature
+
         SyntaxToggle ->
             SetSyntaxHighlighting feature
 
@@ -306,7 +320,10 @@ toggleLabel control =
             { title = "Ignore whitespace", short = "Ignore whitespace", hint = "Hide whitespace-only replacements." }
 
         SemanticToggle ->
-            { title = "Semantic analysis", short = "Semantic", hint = "Parse syntax trees and detect moved declarations." }
+            { title = "Semantic analysis", short = "Semantic", hint = "Summarize declarations and dependencies. Fold imports and exact moves." }
+
+        TestHunksToggle ->
+            { title = "Collapse test hunks", short = "Collapse test hunks", hint = "Fold changes confined to Rust test code, even when semantic analysis is off." }
 
         SyntaxToggle ->
             { title = "Syntax highlighting", short = "Syntax", hint = "Color supported source languages in repository and diff views." }
@@ -472,6 +489,7 @@ decoder =
         |> andMap (Decode.field "viewMode" (Hunker.Decode.enum "view mode" (keyed layoutSelect.choices)))
         |> andMap (flag "ignoreWhitespace" IgnoreWhitespace ShowWhitespace)
         |> andMap (flag "semantic" Enabled Disabled)
+        |> andMap (flag "collapseTestHunks" Enabled Disabled)
         |> andMap (Decode.field "inlineDiffMode" (Hunker.Decode.enum "inline diff mode" (keyed inlineChoices)))
         |> andMap (flag "syntaxHighlighting" Enabled Disabled)
         |> andMap (flag "diffColors" Enabled Disabled)
@@ -490,6 +508,7 @@ encode settings =
         , ( "viewMode", Encode.string (viewModeKey settings.viewMode) )
         , ( "ignoreWhitespace", Encode.bool (settings.whitespace == IgnoreWhitespace) )
         , ( "semantic", Encode.bool (settings.semantic == Enabled) )
+        , ( "collapseTestHunks", Encode.bool (settings.collapseTestHunks == Enabled) )
         , ( "inlineDiffMode", Encode.string (inlineDiffModeToString settings.inlineDiffMode) )
         , ( "syntaxHighlighting", Encode.bool (settings.syntaxHighlighting == Enabled) )
         , ( "diffColors", Encode.bool (settings.diffColors == Enabled) )

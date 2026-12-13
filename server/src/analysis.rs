@@ -12,12 +12,12 @@ use crate::{
     diff,
     error::{AppError, AppResult},
     file_role::FileRole,
-    hunks::HunkNote,
+    hunks::{HunkKind, HunkNote},
     lockfile::{self, DependencyChange},
     revision::{Backing, FilePairs, RevisionKey, RevisionSnapshot},
-    semantic::{MovedBlock, SemanticResult},
+    semantic::{MovedBlock, PreparedReview, SemanticResult},
     source_presentation::FilePresentation,
-    types::RelativePath,
+    types::{FileChange, RelativePath},
 };
 
 const SNAPSHOT_CACHE_SIZE: usize = 16;
@@ -49,13 +49,28 @@ pub enum Toggle {
 pub struct AnalysisOptions {
     pub whitespace: WhitespaceMode,
     pub semantic: Toggle,
+    pub test_hunks: Toggle,
     pub syntax: Toggle,
     pub inline_diff: InlineDiff,
 }
 
 impl AnalysisOptions {
+    fn hunks(self) -> Toggle {
+        match self.semantic {
+            Toggle::Enabled => Toggle::Enabled,
+            Toggle::Disabled => self.test_hunks,
+        }
+    }
+
+    fn includes(self, kind: &HunkKind) -> bool {
+        match kind {
+            HunkKind::Tests => self.test_hunks == Toggle::Enabled,
+            HunkKind::Imports { .. } | HunkKind::Moved { .. } => self.semantic == Toggle::Enabled,
+        }
+    }
+
     fn requests_nothing(self) -> bool {
-        self.semantic == Toggle::Disabled
+        self.hunks() == Toggle::Disabled
             && self.syntax == Toggle::Disabled
             && self.inline_diff == InlineDiff::Off
     }
@@ -198,7 +213,7 @@ pub async fn build(
                         "This file has no textual hunk to compare.",
                     ),
                     hunks: AnalysisFeature::from_lookup(
-                        options.semantic,
+                        options.hunks(),
                         readability,
                         syntax.hunks.get(&file.path),
                         "This file has no syntax tree to fold hunks with.",
@@ -222,28 +237,38 @@ async fn syntax_analysis(
     revision: &RevisionSnapshot,
     options: AnalysisOptions,
 ) -> AppResult<SyntaxResults> {
-    if options.semantic == Toggle::Disabled && options.syntax == Toggle::Disabled {
+    if options.hunks() == Toggle::Disabled && options.syntax == Toggle::Disabled {
         return Ok(SyntaxResults::default());
     }
     let prepared = revision.prepared(backing).await?;
     let changes = Arc::clone(&revision.files);
-    tokio::task::spawn_blocking(move || match (options.semantic, options.syntax) {
-        (Toggle::Enabled, syntax) => {
-            let moves = prepared.moves();
-            SyntaxResults {
-                semantic: prepared.file_results().into_iter().collect(),
-                presentations: presentations(&prepared, syntax),
-                hunks: prepared.hunk_notes(&changes, &moves),
-                moves,
-            }
-        }
-        (Toggle::Disabled, syntax) => SyntaxResults {
-            presentations: presentations(&prepared, syntax),
-            ..SyntaxResults::default()
-        },
-    })
-    .await
-    .map_err(|error| AppError::internal(format!("Syntax analysis stopped: {error}")))
+    tokio::task::spawn_blocking(move || syntax_results(&prepared, &changes, options))
+        .await
+        .map_err(|error| AppError::internal(format!("Syntax analysis stopped: {error}")))
+}
+
+fn syntax_results(
+    prepared: &PreparedReview,
+    changes: &[FileChange],
+    options: AnalysisOptions,
+) -> SyntaxResults {
+    let (semantic, moves) = match options.semantic {
+        Toggle::Enabled => (
+            prepared.file_results().into_iter().collect(),
+            prepared.moves(),
+        ),
+        Toggle::Disabled => (HashMap::new(), Vec::new()),
+    };
+    let hunks = match options.hunks() {
+        Toggle::Enabled => prepared.hunk_notes(changes, &moves, |kind| options.includes(kind)),
+        Toggle::Disabled => HashMap::new(),
+    };
+    SyntaxResults {
+        semantic,
+        moves,
+        hunks,
+        presentations: presentations(prepared, options.syntax),
+    }
 }
 
 /// Dependency changes of every readable lockfile. They are part of semantic
@@ -268,7 +293,7 @@ fn dependency_analysis(
 }
 
 fn presentations(
-    prepared: &crate::semantic::PreparedReview,
+    prepared: &PreparedReview,
     syntax: Toggle,
 ) -> HashMap<RelativePath, FilePresentation> {
     match syntax {
@@ -308,6 +333,56 @@ async fn word_analysis(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::{FilePair, FileStatus};
+
+    #[test]
+    fn test_folding_is_independent_of_semantic_analysis() {
+        use Toggle::{Disabled, Enabled};
+
+        let file = FilePair {
+            path: RelativePath::parse("src/lib.rs").unwrap(),
+            status: FileStatus::Modified,
+            role: FileRole::Source,
+            old_text: "use a;\n#[test]\nfn t() {}\n".into(),
+            new_text: "use b;\n#[test]\nfn t() { check(); }\n".into(),
+        };
+        let change = FileChange {
+            path: file.path.clone(),
+            status: file.status.clone(),
+            role: file.role,
+            additions: 2,
+            deletions: 2,
+            patch: "@@ -1 +1 @@\n-use a;\n+use b;\n@@ -3 +3 @@\n-fn t() {}\n+fn t() { check(); }"
+                .into(),
+        };
+        let prepared = PreparedReview::new(&[file]);
+        for (semantic, test_hunks, expected) in [
+            (Disabled, Disabled, vec![]),
+            (Disabled, Enabled, vec![3]),
+            (Enabled, Disabled, vec![1]),
+            (Enabled, Enabled, vec![1, 3]),
+        ] {
+            let options = AnalysisOptions {
+                semantic,
+                test_hunks,
+                syntax: Disabled,
+                inline_diff: InlineDiff::Off,
+                whitespace: WhitespaceMode::Ignore,
+            };
+            let results = syntax_results(&prepared, std::slice::from_ref(&change), options);
+            assert_eq!(options.requests_nothing(), expected.is_empty());
+            assert_eq!(results.semantic.is_empty(), semantic == Disabled);
+            assert_eq!(
+                results
+                    .hunks
+                    .values()
+                    .flatten()
+                    .map(|note| note.new_start)
+                    .collect::<Vec<_>>(),
+                expected,
+            );
+        }
+    }
 
     #[test]
     fn analysis_options_decode_as_closed_types() {

@@ -121,6 +121,7 @@ defaults =
     , viewMode = Split
     , whitespace = IgnoreWhitespace
     , semantic = Enabled
+    , collapseTestHunks = Enabled
     , inlineDiffMode = Token
     , syntaxHighlighting = Enabled
     , diffColors = Enabled

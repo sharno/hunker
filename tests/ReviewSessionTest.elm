@@ -7,7 +7,7 @@ import Hunker.Domain.FileRole as FileRole
 import Hunker.Domain.Git as Git
 import Hunker.Domain.Landing exposing (Landing(..), MergeAction(..), MergeMethod(..), MergeState(..), PullStatus, Readiness(..))
 import Hunker.Domain.Review exposing (CommentAnchor(..), CommentSide(..), FileChange, FileStatus(..), ReviewAction(..), ReviewComment)
-import Hunker.Domain.Settings exposing (Feature(..), InlineDiffMode(..), Visibility(..), Whitespace(..))
+import Hunker.Domain.Settings exposing (AnalysisOptions, Feature(..), InlineDiffMode(..), Visibility(..), Whitespace(..))
 import Hunker.Domain.Source as Source
 import Hunker.Remote exposing (Remote(..))
 import Hunker.Review.Analysis as Analysis
@@ -321,9 +321,9 @@ loadedCollaboration session comments =
             Collaboration.init session firstPull
 
 
-analysisOptions : { whitespace : Whitespace, semantic : Feature, syntax : Feature, inlineDiff : InlineDiffMode }
+analysisOptions : AnalysisOptions
 analysisOptions =
-    { whitespace = IgnoreWhitespace, semantic = Enabled, syntax = Enabled, inlineDiff = Token }
+    { whitespace = IgnoreWhitespace, semantic = Enabled, testHunks = Enabled, syntax = Enabled, inlineDiff = Token }
 
 
 {-| Runs a test with two sessions on different pull requests and heads.

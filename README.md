@@ -77,6 +77,9 @@ It assumes the default port, 5173; edit the URL if you run Hunker elsewhere.
 - Semantic summaries from Tree-sitter: inserted, deleted, updated, and renamed
   declarations
 - Moved-code detection across files, with jump links between both ends
+- **Collapse test hunks** in Diff options or Settings folds changes confined to
+  Rust tests. It defaults on and works independently of semantic analysis and
+  the setting for whole test files.
 - Full-file expansion pinned to the reviewed revision
 - The PR's commits, each viewable as its own diff
 - A file tree, change search, and per-file "Mark reviewed" that opens the next

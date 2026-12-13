@@ -63,7 +63,7 @@ revisionBehind =
 
 settingsDocument : String
 settingsDocument =
-    "{\"settings\":{\"repositoriesRoot\":\"~/src\",\"cacheRoot\":\"/tmp/hunker/repositories\",\"reviewScope\":\"file\",\"viewMode\":\"split\",\"ignoreWhitespace\":true,\"semantic\":true,\"syntaxHighlighting\":true,\"diffColors\":true,\"collapsedRoles\":[\"test\",\"fixture\",\"snapshot\",\"lockfile\",\"generated\",\"vendored\"],\"inlineDiffMode\":\"token\",\"sidebarCollapsed\":false,\"showGitHubReviews\":true,\"topBarCollapsed\":false},\"configPath\":\"/tmp/hunker/settings.json\"}"
+    "{\"settings\":{\"repositoriesRoot\":\"~/src\",\"cacheRoot\":\"/tmp/hunker/repositories\",\"reviewScope\":\"file\",\"viewMode\":\"split\",\"ignoreWhitespace\":true,\"semantic\":true,\"syntaxHighlighting\":true,\"collapseTestHunks\":true,\"diffColors\":true,\"collapsedRoles\":[\"test\",\"fixture\",\"snapshot\",\"lockfile\",\"generated\",\"vendored\"],\"inlineDiffMode\":\"token\",\"sidebarCollapsed\":false,\"showGitHubReviews\":true,\"topBarCollapsed\":false},\"configPath\":\"/tmp/hunker/settings.json\"}"
 
 
 sourceControl : String

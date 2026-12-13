@@ -170,7 +170,9 @@ pub struct DiffSettings {
     pub semantic: bool,
     pub syntax_highlighting: bool,
     #[serde(default)]
-    pub diff_colors: DiffColors,
+    pub collapse_test_hunks: DefaultOn,
+    #[serde(default)]
+    pub diff_colors: DefaultOn,
     #[serde(default)]
     pub collapsed_roles: CollapsedRoles,
 }
@@ -193,9 +195,9 @@ impl Default for CollapsedRoles {
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(transparent)]
-pub struct DiffColors(bool);
+pub struct DefaultOn(bool);
 
-impl Default for DiffColors {
+impl Default for DefaultOn {
     fn default() -> Self {
         Self(true)
     }
@@ -256,7 +258,8 @@ pub(crate) fn defaults(repositories_root: String, cache_root: String) -> HunkerS
             ignore_whitespace: true,
             semantic: true,
             syntax_highlighting: true,
-            diff_colors: DiffColors::default(),
+            collapse_test_hunks: DefaultOn::default(),
+            diff_colors: DefaultOn::default(),
             collapsed_roles: CollapsedRoles::default(),
         },
         interface: InterfaceSettings {
@@ -288,6 +291,7 @@ mod tests {
                 "viewMode": "split",
                 "ignoreWhitespace": true,
                 "semantic": true,
+                "collapseTestHunks": true,
                 "inlineDiffMode": "token",
                 "syntaxHighlighting": true,
                 "diffColors": true,
@@ -316,6 +320,7 @@ mod tests {
         .unwrap();
 
         assert!(decoded.diff.diff_colors.0);
+        assert!(decoded.diff.collapse_test_hunks.0);
         assert_eq!(decoded.diff.collapsed_roles, CollapsedRoles::default());
         assert!(!decoded.interface.top_bar_collapsed);
     }

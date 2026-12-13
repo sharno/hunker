@@ -76,7 +76,7 @@ settingsForm status settings =
                 :: selectField saving Settings.layoutSelect settings
                 :: selectField saving Settings.inlineSelect settings
                 :: List.map (toggle saving settings)
-                    [ WhitespaceToggle, SemanticToggle, SyntaxToggle, DiffColorsToggle, SidebarToggle, ReviewsToggle, TopBarToggle ]
+                    [ WhitespaceToggle, SemanticToggle, TestHunksToggle, SyntaxToggle, DiffColorsToggle, SidebarToggle, ReviewsToggle, TopBarToggle ]
             )
         , section [ class "settings-section" ]
             (h1 [] [ text "Collapsed in reviews" ]

@@ -125,6 +125,7 @@ diffToolbar config tabs =
                 (SettingsView.options Settings.layoutSelect .short config.settings)
              , toggle config WhitespaceToggle
              , toggle config SemanticToggle
+             , toggle config TestHunksToggle
              , select [ attribute "aria-label" "Inline diff", SettingsView.onSelect Settings.inlineSelect config.changeSetting ]
                 (SettingsView.options Settings.inlineSelect .short config.settings)
              , toggle config SyntaxToggle

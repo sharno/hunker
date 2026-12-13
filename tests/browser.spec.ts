@@ -58,6 +58,7 @@ const settings = {
   viewMode: "split",
   ignoreWhitespace: true,
   semantic: true,
+  collapseTestHunks: true,
   inlineDiffMode: "token",
   syntaxHighlighting: true,
   diffColors: true,
@@ -367,6 +368,7 @@ test("shows loading instead of stale review data", async ({ page }) => {
 test("keeps syntax on inline changes when diff colors are off", async ({
   page,
 }) => {
+  await page.setViewportSize({ width: 1680, height: 900 });
   await openLongReview(page);
   const changedToken = page.locator(
     ".split-cell.right .syntax-keyword.inline-change",
@@ -506,6 +508,7 @@ test("wraps long split diff lines and keeps the sidebar header aligned", async (
 test("scrolls a selected full-diff file below the sticky toolbar without refetching across history", async ({
   page,
 }) => {
+  await page.setViewportSize({ width: 1680, height: 900 });
   const reviewRequests: string[] = [];
   await page.route("**/api/diff?**", async (route) => {
     reviewRequests.push(route.request().url());
@@ -570,12 +573,15 @@ test("keeps review controls reachable and metadata inside narrow viewports", asy
   );
   await mockReviewAnalysis(page);
 
-  await page.setViewportSize({ width: 1024, height: 720 });
+  await page.setViewportSize({ width: 1101, height: 720 });
   await page.goto("/example/hunker/pull/42/files/src/long.ts");
   const options = page.getByRole("button", { name: "Diff options" });
   await expect(options).toBeVisible();
   await options.click();
   await expect(page.getByText("Syntax", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("Collapse test hunks", { exact: true }),
+  ).toBeVisible();
   await expect(page.getByText("Diff colors", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Close diff options" }).click({
     position: { x: 4, y: 4 },
@@ -775,6 +781,9 @@ test("keeps settings usable without horizontal overflow on mobile", async ({
   ).toBeVisible();
   await expect(page.getByLabel("Repositories root")).toBeVisible();
   await expect(
+    page.getByRole("checkbox", { name: /Collapse test hunks/ }),
+  ).toBeChecked();
+  await expect(
     page.getByRole("button", { name: "Save settings" }),
   ).toBeVisible();
   const sectionWidths = await page
@@ -831,6 +840,77 @@ test("does not poll mutable revision state for an immutable commit", async ({
   await expect.poll(() => requests("/api/analysis")).toBe(1);
   expect(requests("/api/revision")).toBe(0);
   await expect(page.locator(".revision-notice")).toHaveCount(0);
+});
+
+test("folds a large review in one request with only test folding enabled", async ({
+  page,
+}) => {
+  const lines = [
+    "+#[cfg(test)]",
+    "+mod tests {",
+    ...Array.from({ length: 100 }, (_, i) => `+    fn check_${i}() {}`),
+    "+}",
+  ];
+  const files = Array.from(
+    { length: 100 },
+    (_, i): FileChange => ({
+      path: `src/module_${i}.rs`,
+      status: "added",
+      role: "source",
+      additions: lines.length,
+      deletions: 0,
+      patch: `@@ -0,0 +1,${lines.length} @@\n${lines.join("\n")}`,
+    }),
+  );
+  await page.route("**/api/settings", (route) =>
+    fulfillJson(route, {
+      ...settingsDocument,
+      settings: {
+        ...settings,
+        semantic: false,
+        syntaxHighlighting: false,
+        inlineDiffMode: "off",
+      },
+    }),
+  );
+  await page.route("**/api/diff?**", (route) =>
+    fulfillJson(route, { ...reviewResponse, files } satisfies ReviewDocument),
+  );
+  const disabled = { _tag: "Disabled" };
+  await page.route("**/api/analysis?**", (route) =>
+    fulfillJson(route, {
+      files: files.map(({ path }) => ({
+        path,
+        semantic: disabled,
+        syntax: disabled,
+        wordDiff: disabled,
+        dependencies: disabled,
+        hunks: {
+          _tag: "Complete",
+          value: [{ oldStart: 0, newStart: 1, kind: { _tag: "Tests" } }],
+        },
+      })),
+      moves: [],
+    }),
+  );
+  await mockReviewSupport(page);
+  await page.goto("/example/hunker/pull/42/files/src/module_0.rs");
+  await expect(page.locator(".hunk-note")).toHaveText("tests");
+  await expect(page.locator(".hunk-header")).toHaveAttribute(
+    "aria-expanded",
+    "false",
+  );
+  const analyses = (await page.requests())
+    .map((request) => new URL(request.url()))
+    .filter((url) => url.pathname === "/api/analysis");
+  expect(analyses.map((url) => Object.fromEntries(url.searchParams))).toEqual([
+    expect.objectContaining({
+      semantic: "disabled",
+      testHunks: "enabled",
+      syntax: "disabled",
+      inlineDiff: "off",
+    }),
+  ]);
 });
 
 test("keeps the review file list sticky with its own scrollbar", async ({
@@ -1069,6 +1149,7 @@ test("posts an inline line comment through the real browser Fetch transport", as
 test("drives a review from the keyboard without stealing typed keys", async ({
   page,
 }) => {
+  await page.setViewportSize({ width: 1680, height: 900 });
   await page.route("**/api/diff?**", (route) =>
     fulfillJson(route, reviewResponse),
   );

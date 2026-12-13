@@ -146,6 +146,7 @@ impl PreparedReview {
         &self,
         changes: &[FileChange],
         moves: &[MovedBlock],
+        include: impl Fn(&hunks::HunkKind) -> bool,
     ) -> HashMap<RelativePath, Vec<HunkNote>> {
         let by_path = changes
             .iter()
@@ -167,7 +168,11 @@ impl PreparedReview {
                         old: &before.regions,
                         new: &after.regions,
                     };
-                    Some((path.clone(), hunks::notes(&change.patch, &sides, moves)))
+                    let notes = hunks::notes(&change.patch, &sides, moves)
+                        .into_iter()
+                        .filter(|note| include(&note.kind))
+                        .collect();
+                    Some((path.clone(), notes))
                 }
                 PreparedFile::Unsupported { .. } => None,
             })

@@ -279,6 +279,7 @@ struct AnalysisQuery {
     head_oid: Oid,
     whitespace: analysis::WhitespaceMode,
     semantic: analysis::Toggle,
+    test_hunks: analysis::Toggle,
     syntax: analysis::Toggle,
     inline_diff: analysis::InlineDiff,
 }
@@ -295,6 +296,7 @@ async fn get_analysis(
         options: analysis::AnalysisOptions {
             whitespace: query.whitespace,
             semantic: query.semantic,
+            test_hunks: query.test_hunks,
             syntax: query.syntax,
             inline_diff: query.inline_diff,
         },
