@@ -9,25 +9,48 @@ use crate::{
     types::{RepositorySlug, Timestamp},
 };
 
-const QUERY: &str = r#"
-query HunkerReviewRequests($after: String) {
+const QUERY: &str = r"
+query HunkerReviewRequests($filter: String!, $after: String) {
   viewer { login }
-  search(type: ISSUE, query: "is:pr is:open review-requested:@me -author:@me draft:false sort:updated-desc", first: 100, after: $after) {
+  search(type: ISSUE, query: $filter, first: 100, after: $after) {
     issueCount
     pageInfo { hasNextPage endCursor }
     nodes {
       ... on PullRequest {
         repository { nameWithOwner }
-        number title updatedAt additions deletions
+        number title isDraft updatedAt additions deletions
         author { login }
       }
     }
   }
 }
-"#;
+";
+
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RequestScope {
+    #[default]
+    All,
+    Direct,
+    Teams,
+}
+
+impl RequestScope {
+    // Keep the default identical to GitHub's /pulls/reviews. In particular a
+    // team can be asked to review a PR authored by one of its own members.
+    fn filter(self) -> String {
+        let reviewer = match self {
+            Self::All => "review-requested",
+            Self::Direct => "user-review-requested",
+            Self::Teams => "team-review-requested-user",
+        };
+        format!("is:pr {reviewer}:@me state:open archived:false sort:updated-desc")
+    }
+}
 
 #[derive(Serialize)]
-struct Variables {
+struct Variables<'a> {
+    filter: &'a str,
     after: Option<String>,
 }
 
@@ -76,6 +99,7 @@ pub struct RequestedPull {
     pub repository: Repository,
     pub number: PullNumber,
     pub title: String,
+    pub is_draft: bool,
     pub author: Option<Account>,
     pub updated_at: Timestamp,
     pub additions: u32,
@@ -105,9 +129,17 @@ impl TryFrom<PageInfo> for Continuation {
 }
 
 impl GitHub {
-    pub async fn review_requests(&self) -> AppResult<ReviewRequests> {
-        let SearchResult { viewer, search } =
-            self.graphql(QUERY, Variables { after: None }).await?;
+    pub async fn review_requests(&self, scope: RequestScope) -> AppResult<ReviewRequests> {
+        let filter = scope.filter();
+        let SearchResult { viewer, search } = self
+            .graphql(
+                QUERY,
+                Variables {
+                    filter: &filter,
+                    after: None,
+                },
+            )
+            .await?;
         let mut pull_requests = search.nodes;
         let mut page_info = search.page_info;
         // Search exposes at most 1,000 matches. Keep the total so the UI can
@@ -120,6 +152,7 @@ impl GitHub {
                 .graphql(
                     QUERY,
                     Variables {
+                        filter: &filter,
                         after: Some(cursor),
                     },
                 )
@@ -138,6 +171,22 @@ impl GitHub {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn searches_match_github_review_request_scopes() {
+        assert_eq!(
+            RequestScope::default().filter(),
+            "is:pr review-requested:@me state:open archived:false sort:updated-desc"
+        );
+        assert_eq!(
+            RequestScope::Teams.filter(),
+            "is:pr team-review-requested-user:@me state:open archived:false sort:updated-desc"
+        );
+        assert_eq!(
+            RequestScope::Direct.filter(),
+            "is:pr user-review-requested:@me state:open archived:false sort:updated-desc"
+        );
+    }
 
     #[test]
     fn only_follows_a_cursor_when_github_has_more_results() {
@@ -165,7 +214,7 @@ mod tests {
             "viewer":{"login":"viewer"},
             "search":{"issueCount":1,"pageInfo":{"hasNextPage":false,"endCursor":"last"},
                 "nodes":[{"repository":{"nameWithOwner":"acme/demo"},"number":5,"title":"Fix",
-                "author":null,"updatedAt":"2026-10-28T14:30:25Z","additions":4,"deletions":2}]}
+                "isDraft":true,"author":null,"updatedAt":"2026-10-28T14:30:25Z","additions":4,"deletions":2}]}
         }"#,
         )
         .unwrap();
@@ -174,6 +223,7 @@ mod tests {
         };
         assert_eq!(pull.repository.name_with_owner.to_string(), "acme/demo");
         assert_eq!(pull.number.as_u32(), 5);
+        assert!(pull.is_draft);
         assert!(pull.author.is_none());
     }
 }

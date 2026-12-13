@@ -24,11 +24,12 @@ http://127.0.0.1:5173/astral-sh/uv/pull/23628
 Private repositories use `GITHUB_TOKEN`, `GH_TOKEN`, or your `gh auth login`
 session. The token never reaches the browser.
 
-Open [Review requests](http://127.0.0.1:5173/pulls/review-requested) in the top
-bar or press `g r` to see open, non-draft PRs that request a review from you or
-your teams. The list excludes your own PRs and includes repositories you haven't
-cloned. Filter by repository, PR number, title, or author and select a row to
-open its diff.
+Open [Review requests](http://127.0.0.1:5173/pulls/reviews) in the top bar or
+press `g r` to see GitHub's open review requests across repositories. Choose
+**Direct** for requests to you or **Teams** for requests to any of your teams.
+Filter by repository, PR number, title, or author and select a row to open its
+diff. The **Description** tab shows the author's Markdown alongside Files and
+Commits.
 
 Homebrew works on macOS and Linux. Git must be on `PATH`.
 
@@ -105,7 +106,7 @@ Press `?` anywhere for the full list.
 | `x` / `e`                | Collapse the file / show the full file                  |
 | `u` / `w` / `i`          | Split or unified / whitespace / GitHub comments         |
 | `t`                      | Filter changed files                                    |
-| `c` / `f`                | Commits / changed files                                 |
+| `d` / `c` / `f`          | PR description / commits / changed files                |
 | `/`                      | Open a GitHub URL                                       |
 | `g c` / `g p`            | Repository code / pull requests                         |
 | `g r`                    | Review requests across repositories                     |

@@ -1,9 +1,43 @@
-module Hunker.Domain.ReviewRequests exposing (Inbox, Pull, decoder, filter, reference)
+module Hunker.Domain.ReviewRequests exposing (Inbox, Pull, Scope(..), decoder, filter, reference, scopeFromString, scopeQuery)
 
 import Hunker.Decode
 import Hunker.Domain.Git as Git exposing (RepositoryId)
+import Hunker.Domain.Landing exposing (Stage(..))
 import Json.Decode as Decode exposing (Decoder)
 import Time
+import Url.Builder as Builder
+
+
+type Scope
+    = All
+    | Direct
+    | Teams
+
+
+scopeFromString : String -> Maybe Scope
+scopeFromString value =
+    case value of
+        "direct" ->
+            Just Direct
+
+        "teams" ->
+            Just Teams
+
+        _ ->
+            Nothing
+
+
+scopeQuery : Scope -> List Builder.QueryParameter
+scopeQuery scope =
+    case scope of
+        All ->
+            []
+
+        Direct ->
+            [ Builder.string "scope" "direct" ]
+
+        Teams ->
+            [ Builder.string "scope" "teams" ]
 
 
 type alias Inbox =
@@ -17,6 +51,7 @@ type alias Pull =
     { repository : RepositoryId
     , number : Int
     , title : String
+    , stage : Stage
     , author : Maybe String
     , updatedAt : Time.Posix
     , additions : Int
@@ -34,10 +69,22 @@ decoder =
 
 pullDecoder : Decoder Pull
 pullDecoder =
-    Decode.map7 Pull
+    Decode.map8 Pull
         (Decode.at [ "repository", "nameWithOwner" ] repositoryDecoder)
         (Decode.field "number" Decode.int)
         (Decode.field "title" Decode.string)
+        (Decode.field "isDraft"
+            (Decode.map
+                (\draft ->
+                    if draft then
+                        DraftPull
+
+                    else
+                        OpenPull
+                )
+                Decode.bool
+            )
+        )
         (Decode.field "author" (Decode.nullable (Decode.field "login" Decode.string)))
         (Decode.field "updatedAt" Hunker.Decode.posix)
         (Decode.field "additions" Decode.int)

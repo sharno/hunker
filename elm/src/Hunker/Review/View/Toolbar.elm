@@ -5,17 +5,17 @@ import Html.Attributes exposing (attribute, checked, class, classList, selected,
 import Html.Events exposing (onCheck, onClick, onInput)
 import Hunker.Domain.Settings as Settings exposing (Change, Settings, Toggle(..))
 import Hunker.Review.DiffView exposing (SearchMode(..))
+import Hunker.Route exposing (PullView(..))
 import Hunker.View.Icon as Icon
 import Hunker.View.Settings as SettingsView
 import Json.Decode as Decode
 
 
-{-| Only pull requests have a commits tab and GitHub review threads.
+{-| Files, description and commits share one pull request.
 -}
 type alias PullTabs msg =
-    { filesActive : Bool
-    , selectFiles : msg
-    , selectCommits : msg
+    { current : PullView
+    , select : PullView -> msg
     }
 
 
@@ -36,22 +36,57 @@ type alias Config msg =
 
 view : Config msg -> Html msg
 view config =
+    let
+        tabs =
+            div [ class "review-tab-picker" ]
+                (case config.pullTabs of
+                    Just pull ->
+                        [ segment (pull.current == PullDescription) (pull.select PullDescription) "Description"
+                        , segment (showsFiles pull.current) (pull.select (PullFiles Nothing)) "Files"
+                        , segment (pull.current == PullCommits) (pull.select PullCommits) "Commits"
+                        ]
+
+                    Nothing ->
+                        [ span [ class "segmented-button is-active" ] [ text "Files" ] ]
+                )
+    in
+    case config.pullTabs of
+        Just pull ->
+            if showsFiles pull.current then
+                diffToolbar config tabs
+
+            else
+                section [ class "compact-review-toolbar" ] [ tabs ]
+
+        Nothing ->
+            diffToolbar config tabs
+
+
+showsFiles : PullView -> Bool
+showsFiles current =
+    case current of
+        PullFiles _ ->
+            True
+
+        PullCommitFiles _ _ ->
+            True
+
+        PullDescription ->
+            False
+
+        PullCommits ->
+            False
+
+
+diffToolbar : Config msg -> Html msg -> Html msg
+diffToolbar config tabs =
     section [ classList [ ( "compact-review-toolbar", True ), ( "options-open", config.optionsOpen ) ] ]
-        [ if config.optionsOpen then
+        [ tabs
+        , if config.optionsOpen then
             button [ type_ "button", class "diff-options-backdrop", attribute "aria-label" "Close diff options", onClick config.closeOptions ] []
 
           else
             text ""
-        , div [ class "review-tab-picker" ]
-            (case config.pullTabs of
-                Just tabs ->
-                    [ segment tabs.filesActive tabs.selectFiles "Files"
-                    , segment (not tabs.filesActive) tabs.selectCommits "Commits"
-                    ]
-
-                Nothing ->
-                    [ span [ class "segmented-button is-active" ] [ text "Files" ] ]
-            )
         , label [ class "review-search" ]
             [ Icon.view Icon.Search
             , select [ onSearchMode config.selectSearchMode ]
@@ -126,7 +161,19 @@ toggle config control =
 
 segment : Bool -> msg -> String -> Html msg
 segment active message labelText =
-    button [ type_ "button", classList [ ( "segmented-button", True ), ( "is-active", active ) ], onClick message ] [ text labelText ]
+    button
+        [ type_ "button"
+        , classList [ ( "segmented-button", True ), ( "is-active", active ) ]
+        , attribute "aria-pressed"
+            (if active then
+                "true"
+
+             else
+                "false"
+            )
+        , onClick message
+        ]
+        [ text labelText ]
 
 
 onSearchMode : (SearchMode -> msg) -> Html.Attribute msg

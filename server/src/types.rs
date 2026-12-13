@@ -338,6 +338,7 @@ pub enum ReviewSource {
 #[serde(rename_all = "camelCase")]
 pub struct ReviewDocument {
     pub title: String,
+    pub description: Option<String>,
     pub author: String,
     pub base: String,
     pub head: String,

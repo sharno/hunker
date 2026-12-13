@@ -33,7 +33,7 @@ suite =
                         |> Expect.equal [ Nothing, Just (Global ToggleHelp) ]
             , test "every page binds each key sequence once" <|
                 \() ->
-                    [ ReviewPage, RepositoryPage, OtherPage ]
+                    [ ReviewPage, PullOverview, StandaloneDiff, RepositoryPage, OtherPage ]
                         |> List.map
                             (\page ->
                                 let
@@ -42,7 +42,11 @@ suite =
                                 in
                                 List.length keys - List.length (unique keys)
                             )
-                        |> Expect.equal [ 0, 0, 0 ]
+                        |> Expect.equal [ 0, 0, 0, 0, 0 ]
+            , test "description and commits only offer PR navigation, standalone diffs only offer diff controls" <|
+                \() ->
+                    ( press PullOverview [ "j", "f" ], press StandaloneDiff [ "j", "d" ] )
+                        |> Expect.equal ( [ Nothing, Just (Review ShowFiles) ], [ Just (Review NextFile), Nothing ] )
             ]
         , describe "key events"
             [ test "a plain key on the page is a shortcut" <|

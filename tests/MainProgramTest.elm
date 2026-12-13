@@ -50,7 +50,7 @@ suite =
             \() ->
                 greetingReview
                     |> pressKeys [ "g", "r" ]
-                    |> ProgramTest.ensureBrowserUrl (Expect.equal "http://localhost:8787/pulls/review-requested")
+                    |> ProgramTest.ensureBrowserUrl (Expect.equal "http://localhost:8787/pulls/reviews")
                     |> ProgramTest.simulateHttpOk "GET" "/api/review-requests" ContractFixtures.reviewRequests
                     |> ProgramTest.clickButton "Refresh"
                     |> ProgramTest.ensureViewHas [ text "Refreshing…", text "example/hunker#42" ]
@@ -68,6 +68,19 @@ suite =
                     |> ProgramTest.simulateHttpOk "GET" "/api/review-requests" """{"viewer":"alex","total":0,"pullRequests":[]}"""
                     |> ProgramTest.ensureViewHasNot [ text "example/hunker#42" ]
                     |> ProgramTest.expectViewHas [ text "No pull requests waiting for your review." ]
+        , test "switching review request scopes ignores a late response and preserves the filter" <|
+            \() ->
+                startedAt "/pulls/reviews"
+                    |> ProgramTest.simulateHttpOk "GET" "/api/settings" settingsJson
+                    |> ProgramTest.fillIn "review-request-filter" "Filter review requests" "hunker"
+                    |> ProgramTest.clickLink "Teams" "/pulls/reviews?scope=teams"
+                    |> ProgramTest.simulateHttpOk "GET" "/api/review-requests" """{"viewer":"alex","total":0,"pullRequests":[]}"""
+                    |> ProgramTest.ensureViewHas [ text "Loading review requests…" ]
+                    |> ProgramTest.simulateHttpOk "GET" "/api/review-requests?scope=teams" ContractFixtures.reviewRequests
+                    |> ProgramTest.ensureViewHas [ text "example/hunker#42", attribute (Html.Attributes.value "hunker") ]
+                    |> ProgramTest.clickLink "Direct" "/pulls/reviews?scope=direct"
+                    |> ProgramTest.ensureViewHasNot [ text "example/hunker#42" ]
+                    |> ProgramTest.expectHttpRequestWasMade "GET" "/api/review-requests?scope=direct"
         , test "a late review request list cannot replace a subsequent visit" <|
             \() ->
                 startedAt "/pulls/review-requested"
@@ -110,6 +123,26 @@ suite =
                     |> ProgramTest.clickButton "Mark reviewed"
                     |> ProgramTest.ensureBrowserUrl (Expect.equal (fileUrl "src/other.ts"))
                     |> ProgramTest.expectViewHas [ class "review-metric", text "1/2" ]
+        , test "description opens from the diff without losing review progress" <|
+            \() ->
+                greetingReview
+                    |> ProgramTest.clickButton "Mark reviewed"
+                    |> ProgramTest.clickButton "Description"
+                    |> ProgramTest.ensureBrowserUrl (Expect.equal "http://localhost:8787/example/hunker/pull/42/description")
+                    |> ProgramTest.ensureViewHas [ class "pr-description" ]
+                    |> ProgramTest.ensureViewHasNot [ class "diff-panel" ]
+                    |> pressKeys [ "f" ]
+                    |> ProgramTest.ensureViewHas [ text "1/2", class "diff-panel" ]
+                    |> pressKeys [ "d" ]
+                    |> ProgramTest.ensureViewHas [ class "pr-description" ]
+                    |> ProgramTest.expectHttpRequests "GET" reviewRequest (List.length >> Expect.equal 0)
+        , test "a deep-linked PR without a description stays on the description tab" <|
+            \() ->
+                startedAt "/example/hunker/pull/42/description"
+                    |> ProgramTest.simulateHttpOk "GET" "/api/settings" settingsJson
+                    |> ProgramTest.simulateHttpOk "GET" reviewRequest rolesReviewJson
+                    |> ProgramTest.ensureBrowserUrl (Expect.equal "http://localhost:8787/example/hunker/pull/42/description")
+                    |> ProgramTest.expectViewHas [ text "No description provided." ]
         , test "a commit inside a pull request is pinned: no head check, threads, or composer" <|
             \() ->
                 startedAt ("/example/hunker/pull/42/commits/" ++ headOid)
@@ -613,6 +646,7 @@ rolesReviewJson =
     Encode.encode 0 <|
         Encode.object
             [ ( "title", Encode.string "Classify review files" )
+            , ( "description", Encode.null )
             , ( "author", Encode.string "agent" )
             , ( "base", Encode.string "main" )
             , ( "head", Encode.string "feature/roles" )
@@ -953,6 +987,7 @@ reviewJson =
     Encode.encode 0 <|
         Encode.object
             [ ( "title", Encode.string "Improve the greeting" )
+            , ( "description", Encode.string "## Summary\n\nGreet the **reader**." )
             , ( "author", Encode.string "agent" )
             , ( "base", Encode.string "main" )
             , ( "head", Encode.string "feature/greeting" )

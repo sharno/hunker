@@ -78,6 +78,7 @@ type ReviewSource
 
 type alias ReviewDocument =
     { title : String
+    , description : Maybe String
     , author : String
     , base : String
     , head : String
@@ -302,6 +303,7 @@ reviewDecoder : Decoder ReviewDocument
 reviewDecoder =
     Decode.succeed ReviewDocument
         |> andMap (Decode.field "title" Decode.string)
+        |> andMap (Decode.field "description" (Decode.nullable Decode.string))
         |> andMap (Decode.field "author" Decode.string)
         |> andMap (Decode.field "base" Decode.string)
         |> andMap (Decode.field "head" Decode.string)

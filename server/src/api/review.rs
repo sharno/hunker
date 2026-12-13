@@ -13,6 +13,7 @@ use crate::{
     github::{
         GitHubTarget, InlineComment, MergeAction, PullStatus, PullTarget, ReviewComment,
         ReviewRequests, ReviewSubmission,
+        review_requests::RequestScope,
         reviews::{CommentId, ReviewAction},
     },
     revision::{Backing, RevisionKey, RevisionSnapshot},
@@ -36,10 +37,17 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/api/pull/land", post(post_land))
 }
 
+#[derive(Deserialize)]
+struct ReviewRequestsQuery {
+    #[serde(default)]
+    scope: RequestScope,
+}
+
 async fn get_review_requests(
     State(state): State<Arc<AppState>>,
+    Query(query): Query<ReviewRequestsQuery>,
 ) -> AppResult<Json<ReviewRequests>> {
-    state.github.review_requests().await.map(Json)
+    state.github.review_requests(query.scope).await.map(Json)
 }
 
 impl AppState {
@@ -159,6 +167,7 @@ async fn get_diff(
         });
     Ok(Json(ReviewDocument {
         title: metadata.title,
+        description: metadata.description,
         author: metadata.author,
         base: metadata.base,
         head: metadata.head,

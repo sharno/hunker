@@ -1,17 +1,19 @@
 module Hunker.Page.ReviewRequests exposing (Model, Msg, init, update, view)
 
-import Html exposing (Html, button, div, h1, header, input, main_, p, span, strong, text)
-import Html.Attributes exposing (attribute, class, disabled, placeholder, type_, value)
+import Html exposing (Html, a, button, div, h1, header, input, main_, nav, p, span, strong, text)
+import Html.Attributes exposing (attribute, class, disabled, href, placeholder, type_, value)
 import Html.Events exposing (onClick, onInput)
 import Hunker.Api as Api
 import Hunker.ApiError as ApiError exposing (ApiError)
-import Hunker.Domain.ReviewRequests exposing (Inbox)
+import Hunker.Domain.ReviewRequests exposing (Inbox, Scope(..))
 import Hunker.Effect as Effect exposing (Effect)
+import Hunker.Route as Route
 import Hunker.View.ReviewRequests as ListView
 
 
 type alias Model =
     { query : String
+    , scope : Scope
     , requests : Requests
     }
 
@@ -32,15 +34,15 @@ type Msg
     | Received Visit (Result ApiError Inbox)
 
 
-init : Int -> ( Model, Effect Msg )
-init visit =
-    load (Visit visit) "" Nothing
+init : Int -> Scope -> String -> ( Model, Effect Msg )
+init visit scope query =
+    load (Visit visit) scope query Nothing
 
 
-load : Visit -> String -> Maybe Inbox -> ( Model, Effect Msg )
-load visit query previous =
-    ( { query = query, requests = Loading visit previous }
-    , Api.fetchReviewRequests (Ok >> Received visit) (Err >> Received visit)
+load : Visit -> Scope -> String -> Maybe Inbox -> ( Model, Effect Msg )
+load visit scope query previous =
+    ( { scope = scope, query = query, requests = Loading visit previous }
+    , Api.fetchReviewRequests scope (Ok >> Received visit) (Err >> Received visit)
     )
 
 
@@ -51,10 +53,10 @@ update msg model =
             ( { model | query = query }, Effect.none )
 
         ( Refresh, Success visit inbox ) ->
-            load visit model.query (Just inbox)
+            load visit model.scope model.query (Just inbox)
 
         ( Refresh, Failure visit previous _ ) ->
-            load visit model.query previous
+            load visit model.scope model.query previous
 
         ( Refresh, Loading _ _ ) ->
             ( model, Effect.none )
@@ -123,6 +125,8 @@ view model =
                 , refresh
                 ]
             ]
+        , nav [ class "request-scopes", attribute "aria-label" "Review request filters" ]
+            (List.map (scopeLink model.scope) [ ( All, "All" ), ( Direct, "Direct" ), ( Teams, "Teams" ) ])
         , feedback
         , case snapshot of
             Nothing ->
@@ -131,6 +135,21 @@ view model =
             Just inbox ->
                 ListView.view model.query inbox
         ]
+
+
+scopeLink : Scope -> ( Scope, String ) -> Html Msg
+scopeLink active ( scope, label ) =
+    a
+        [ href (Route.toPath (Route.ReviewRequests scope))
+        , attribute "aria-current"
+            (if scope == active then
+                "page"
+
+             else
+                "false"
+            )
+        ]
+        [ text label ]
 
 
 refreshButton : Bool -> String -> Html Msg

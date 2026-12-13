@@ -31,7 +31,26 @@ suite =
             [ test "the global review requests URL is not a repository" <|
                 \() ->
                     Route.fromGithubString "https://github.com/pulls/review-requested"
-                        |> Expect.equal (Ok ReviewRequests)
+                        |> Expect.equal (Ok (ReviewRequests Requests.All))
+            , test "description is a separate screen on the same PR revision" <|
+                \() ->
+                    let
+                        repository =
+                            Git.repositoryId "example" "hunker"
+
+                        description =
+                            { repository = repository, subject = Route.PullRequest 42 PullDescription }
+
+                        files =
+                            Route.selectFile "src/main.rs" description
+                    in
+                    Expect.all
+                        [ \_ -> Expect.equal (Review description) (routeFrom ("http://localhost:8787" ++ Route.toPath (Review description)))
+                        , \_ -> Expect.equal True (Route.sameDiff description files)
+                        , \_ -> Expect.equal False (Route.sameScreen (Review description) (Review files))
+                        , \_ -> Expect.equal Nothing (Route.selectedPath description)
+                        ]
+                        ()
             , test "round trips a selected PR file" <|
                 \() ->
                     routeFrom "http://localhost:8787/oven-sh/bun/pull/36745/files/src/cli.ts"
@@ -269,6 +288,7 @@ suite =
                         \document ->
                             Expect.all
                                 [ \_ -> Expect.equal [ Review.FileModified, Review.FileRenamed "src/old.rs" ] (List.map .status document.files)
+                                , \_ -> Expect.equal (Just "## Summary\n\nVerify **typed** fixtures.") document.description
                                 , \_ -> Expect.equal (String.repeat 40 "2") (Git.oidToString document.revision.headOid)
                                 , \_ -> Expect.equal (Review.LocalSource "/Users/example/src/hunker") document.source
                                 ]

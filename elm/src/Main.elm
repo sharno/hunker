@@ -10,6 +10,7 @@ import Hunker.Api as Api
 import Hunker.ApiError as ApiError exposing (ApiError)
 import Hunker.Domain.Git as Git
 import Hunker.Domain.Repository as RepositoryDomain
+import Hunker.Domain.ReviewRequests as Requests
 import Hunker.Domain.Settings as Settings exposing (SettingsDocument, Visibility(..))
 import Hunker.Effect as Effect exposing (Effect)
 import Hunker.Keyboard as Keyboard
@@ -280,8 +281,25 @@ update msg model =
 keyboardPage : Page -> Keyboard.Page
 keyboardPage page =
     case page of
-        ReviewPage _ ->
-            Keyboard.ReviewPage
+        ReviewPage review ->
+            case (Review.location review).subject of
+                Route.PullRequest _ Route.PullDescription ->
+                    Keyboard.PullOverview
+
+                Route.PullRequest _ Route.PullCommits ->
+                    Keyboard.PullOverview
+
+                Route.PullRequest _ (Route.PullFiles _) ->
+                    Keyboard.ReviewPage
+
+                Route.PullRequest _ (Route.PullCommitFiles _ _) ->
+                    Keyboard.ReviewPage
+
+                Route.Commit _ _ ->
+                    Keyboard.StandaloneDiff
+
+                Route.Compare _ _ ->
+                    Keyboard.StandaloneDiff
 
         RepositoryPage _ ->
             Keyboard.RepositoryPage
@@ -361,7 +379,7 @@ runShortcut sync page command model =
             visit Route.Home
 
         Keyboard.Global Keyboard.GoReviewRequests ->
-            visit Route.ReviewRequests
+            visit (Route.ReviewRequests Requests.All)
 
         Keyboard.Global Keyboard.GoSettings ->
             visit Route.Settings
@@ -456,8 +474,8 @@ pageRoute page =
         HomePage _ ->
             Route.Home
 
-        ReviewRequestsPage _ ->
-            Route.ReviewRequests
+        ReviewRequestsPage requests ->
+            Route.ReviewRequests requests.scope
 
         SettingsPage _ ->
             Route.Settings
@@ -490,11 +508,15 @@ enterPage sync route current model =
         ( Route.Home, _ ) ->
             Home.init |> mapPage HomePage HomeMsg sync model
 
-        ( Route.ReviewRequests, Just (ReviewRequestsPage _) ) ->
-            unchanged model
+        ( Route.ReviewRequests scope, Just (ReviewRequestsPage previous) ) ->
+            if previous.scope == scope then
+                unchanged model
 
-        ( Route.ReviewRequests, _ ) ->
-            ReviewRequests.init model.visit |> mapPage ReviewRequestsPage ReviewRequestsMsg sync model
+            else
+                ReviewRequests.init model.visit scope previous.query |> mapPage ReviewRequestsPage ReviewRequestsMsg sync model
+
+        ( Route.ReviewRequests scope, _ ) ->
+            ReviewRequests.init model.visit scope "" |> mapPage ReviewRequestsPage ReviewRequestsMsg sync model
 
         ( Route.Settings, _ ) ->
             ( { model | state = Ready sync (SettingsPage SettingsPage.init) }, Effect.none )
@@ -612,7 +634,7 @@ topBarView model =
             appBar model
                 [ a
                     [ class "app-bar-button"
-                    , href (Route.toPath Route.ReviewRequests)
+                    , href (Route.toPath (Route.ReviewRequests Requests.All))
                     , attribute "aria-label" "Review requests"
                     , attribute "title" "Review requests (g r)"
                     , attribute "aria-current"

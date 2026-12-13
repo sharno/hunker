@@ -34,6 +34,7 @@ import Hunker.Review.FileIndex as FileIndex
 import Hunker.Review.Landing as Landing
 import Hunker.Review.Session as Session
 import Hunker.Review.View.Collaboration as CollaborationView
+import Hunker.Review.View.Description as Description
 import Hunker.Review.View.DiffPanel as DiffPanelView
 import Hunker.Review.View.FileTree as FileTreeView
 import Hunker.Review.View.Landing as LandingView
@@ -458,7 +459,18 @@ updateReady settings msg ready model =
         SelectedPullView pullView ->
             case model.location.subject of
                 PullRequest number _ ->
-                    push { repository = model.location.repository, subject = PullRequest number pullView }
+                    let
+                        next =
+                            { repository = model.location.repository, subject = PullRequest number pullView }
+                    in
+                    if Route.sameScreen (Route.Review model.location) (Route.Review next) then
+                        unchanged model
+
+                    else if pullView == PullFiles Nothing && Route.sameDiff model.location next then
+                        push (canonicalLocation (List.map FileIndex.change (navigableFiles ready)) next)
+
+                    else
+                        push next
 
                 Compare _ _ ->
                     unchanged model
@@ -817,10 +829,13 @@ runShortcut settings command ready model =
             ( model, Effect.Focus ToolbarView.filterId (ReadyMsg FocusSettled), [] )
 
         Keyboard.ShowCommits ->
-            onPull (SelectedPullView PullCommits)
+            again (SelectedPullView PullCommits)
+
+        Keyboard.ShowDescription ->
+            again (SelectedPullView PullDescription)
 
         Keyboard.ShowFiles ->
-            onPull (SelectedPullView (PullFiles Nothing))
+            again (SelectedPullView (PullFiles Nothing))
 
 
 opposite : Visibility -> Visibility
@@ -1082,6 +1097,9 @@ canonicalLocation files current =
             List.any (.path >> (==) path) files
     in
     case current.subject of
+        PullRequest _ PullDescription ->
+            current
+
         PullRequest _ PullCommits ->
             current
 
@@ -1262,13 +1280,16 @@ loadingView url =
 readyView : Settings -> ReviewLocation -> ReadyReview -> Html Msg
 readyView settings reviewLocation ready =
     let
-        workspace =
-            reviewWorkspace settings reviewLocation ready
+        workspace review =
+            div [] [ reviewStatus review, reviewWorkspace settings reviewLocation review ]
     in
     main_ [ class "review-page review-grid" ]
         [ reviewHeader settings reviewLocation ready
         , reviewToolbar settings reviewLocation ready
         , case reviewLocation.subject of
+            PullRequest _ PullDescription ->
+                Description.view ready.document.author ready.document.description
+
             PullRequest _ PullCommits ->
                 commitsView ready
 
@@ -1278,18 +1299,17 @@ readyView settings reviewLocation ready =
                         [ button [ type_ "button", onClick (ReadyMsg (SelectedPullView PullCommits)) ] [ text "← All commits" ]
                         , h1 [] [ text ("Commit " ++ String.left 12 sha) ]
                         ]
-                    , reviewStatus ready
-                    , workspace
+                    , workspace ready
                     ]
 
             PullRequest _ (PullFiles _) ->
-                div [] [ reviewStatus ready, workspace ]
+                workspace ready
 
             Compare _ _ ->
-                div [] [ reviewStatus ready, workspace ]
+                workspace ready
 
             Commit _ _ ->
-                div [] [ reviewStatus ready, workspace ]
+                workspace ready
         , case ready.kind of
             PullReview collaboration ->
                 Html.map ReadyMsg (CollaborationView.reviewComposer collaborationActions collaboration)
@@ -1412,6 +1432,9 @@ changeSummary reviewLocation document =
         PullRequest _ (PullFiles _) ->
             merge
 
+        PullRequest _ PullDescription ->
+            merge
+
         PullRequest _ PullCommits ->
             merge
 
@@ -1514,10 +1537,7 @@ reviewToolbar settings reviewLocation ready =
                 case reviewLocation.subject of
                     PullRequest _ pullView ->
                         Just
-                            { filesActive = pullView /= PullCommits
-                            , selectFiles = SelectedPullView (PullFiles Nothing)
-                            , selectCommits = SelectedPullView PullCommits
-                            }
+                            { current = pullView, select = SelectedPullView }
 
                     Compare _ _ ->
                         Nothing

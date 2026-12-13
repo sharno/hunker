@@ -909,6 +909,18 @@
     @apply btn shrink-0;
   }
 
+  .request-scopes {
+    @apply mb-4 inline-flex overflow-hidden rounded-md border border-line;
+  }
+
+  .request-scopes a {
+    @apply border-r border-line px-4 py-1.5 font-medium text-ink no-underline last:border-0 hover:bg-subtle;
+  }
+
+  .request-scopes a[aria-current="page"] {
+    @apply bg-accent text-white;
+  }
+
   .review-requests .page-state {
     @apply min-h-60;
   }
@@ -1675,6 +1687,83 @@
     @apply rounded-md bg-[#818b9833] px-1 py-0.5 text-[85%];
   }
 
+  .pr-description {
+    @apply mx-auto my-6 w-[calc(100%-2rem)] max-w-3xl overflow-hidden rounded-md border border-line;
+  }
+
+  .pr-description header {
+    @apply border-b border-line bg-subtle px-4 py-3 text-muted;
+  }
+
+  .pr-description header strong {
+    @apply text-ink;
+  }
+
+  .pr-description .github-markdown,
+  .description-empty {
+    @apply p-4 wrap-anywhere;
+  }
+
+  .description-empty {
+    @apply text-muted italic;
+  }
+
+  .pr-description .github-markdown > * + * {
+    @apply mt-4;
+  }
+
+  .pr-description :is(h1, h2, h3, h4, h5, h6) {
+    @apply mt-6 mb-2 text-base leading-tight font-semibold;
+  }
+
+  .pr-description :is(h1, h2) {
+    @apply border-b border-line-muted pb-2 text-xl;
+  }
+
+  .pr-description h1 {
+    @apply text-2xl;
+  }
+
+  .pr-description ul {
+    @apply list-disc pl-6;
+  }
+
+  .pr-description ol {
+    @apply list-decimal pl-6;
+  }
+
+  .pr-description li + li {
+    @apply mt-1;
+  }
+
+  .pr-description a {
+    @apply text-accent underline;
+  }
+
+  .pr-description blockquote {
+    @apply border-l-4 border-line pl-4 text-muted;
+  }
+
+  .pr-description pre {
+    @apply overflow-x-auto bg-subtle p-4;
+  }
+
+  .pr-description pre code {
+    @apply bg-transparent p-0 text-[100%];
+  }
+
+  .pr-description table {
+    @apply block w-fit max-w-full overflow-x-auto;
+  }
+
+  .pr-description :is(th, td) {
+    @apply border border-line px-3 py-1.5;
+  }
+
+  .pr-description tr:nth-child(even) {
+    @apply bg-subtle;
+  }
+
   .github-review-reply {
     @apply mt-3 border-t border-line pt-3;
   }
@@ -2082,7 +2171,11 @@
   }
 }
 
-@media (max-width: 480px) {
+@media (max-width: 540px) {
+  .compact-review-toolbar {
+    @apply gap-1 px-1;
+  }
+
   .app-bar,
   .app-bar-actions {
     gap: 6px;
@@ -2105,11 +2198,19 @@
   }
 
   .review-tab-picker .segmented-button {
-    @apply px-2;
+    @apply px-1.5 text-xs;
+  }
+
+  .review-search {
+    padding-left: 0;
+  }
+
+  .review-search .octicon {
+    display: none;
   }
 
   .review-search select {
-    @apply w-14 px-1;
+    @apply w-14 shrink-0 px-1;
   }
 }
 

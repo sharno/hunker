@@ -103,9 +103,9 @@ fetchRepositoryCommits revision =
     get [ "repository", "commits" ] (revisionParameters revision) Repository.commitsDecoder
 
 
-fetchReviewRequests : (ReviewRequests.Inbox -> msg) -> (ApiError -> msg) -> Effect msg
-fetchReviewRequests =
-    get [ "review-requests" ] [] ReviewRequests.decoder
+fetchReviewRequests : ReviewRequests.Scope -> (ReviewRequests.Inbox -> msg) -> (ApiError -> msg) -> Effect msg
+fetchReviewRequests scope =
+    get [ "review-requests" ] (ReviewRequests.scopeQuery scope) ReviewRequests.decoder
 
 
 fetchRepositoryPulls : RepositoryId -> PullRequestState -> Int -> (Repository.PullRequestsPage -> msg) -> (ApiError -> msg) -> Effect msg

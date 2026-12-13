@@ -65,6 +65,7 @@ type ReviewCommand
     | ToggleSidebar
     | FocusFilter
     | ShowCommits
+    | ShowDescription
     | ShowFiles
 
 
@@ -76,6 +77,8 @@ type RepositoryCommand
 -}
 type Page
     = ReviewPage
+    | PullOverview
+    | StandaloneDiff
     | RepositoryPage
     | OtherPage
 
@@ -137,7 +140,13 @@ reviewBindings =
     , { keys = Key "w", command = Review ToggleWhitespace, description = "Hide or show whitespace changes" }
     , { keys = Key "i", command = Review ToggleComments, description = "Hide or show GitHub comments" }
     , { keys = Key "b", command = Review ToggleSidebar, description = "Hide or show the file tree" }
-    , { keys = Key "c", command = Review ShowCommits, description = "Show the commits" }
+    ]
+
+
+pullBindings : List Binding
+pullBindings =
+    [ { keys = Key "c", command = Review ShowCommits, description = "Show the commits" }
+    , { keys = Key "d", command = Review ShowDescription, description = "Show the pull request description" }
     , { keys = Key "f", command = Review ShowFiles, description = "Show the changed files" }
     ]
 
@@ -154,6 +163,12 @@ sections page =
     { title = "Everywhere", bindings = globalBindings }
         :: (case page of
                 ReviewPage ->
+                    [ { title = "Reviewing a change", bindings = reviewBindings ++ pullBindings } ]
+
+                PullOverview ->
+                    [ { title = "Pull request", bindings = pullBindings } ]
+
+                StandaloneDiff ->
                     [ { title = "Reviewing a change", bindings = reviewBindings } ]
 
                 RepositoryPage ->

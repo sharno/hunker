@@ -22,6 +22,7 @@ type FileChange = {
 
 type ReviewDocument = {
   title: string;
+  description: string | null;
   author: string;
   base: string;
   head: string;
@@ -83,6 +84,7 @@ const headOid = "2222222222222222222222222222222222222222";
 const longLine = `export const description = "${"long review text ".repeat(18)}";`;
 const reviewResponse = {
   title: "Improve the greeting",
+  description: "## Summary\n\nGreet the **reader**.",
   author: "agent",
   base: "main",
   head: "feature/greeting",
@@ -305,6 +307,43 @@ async function openLongReview(page: Page) {
     page.getByRole("heading", { name: "Improve the greeting" }),
   ).toBeVisible();
 }
+
+test("renders sanitized PR Markdown and keeps the diff reachable on mobile", async ({
+  page,
+}) => {
+  const description = [
+    reviewResponse.description,
+    "| File | Status |\n| --- | --- |\n| main | Ready |",
+    "```js\n" + longLine + "\n```",
+    '<button id="raw-html">Raw HTML</button>',
+  ].join("\n\n");
+  await page.route("**/api/diff?**", (route) =>
+    fulfillJson(route, { ...reviewResponse, description }),
+  );
+  await mockReviewAnalysis(page);
+  await page.setViewportSize({ width: 360, height: 740 });
+  await page.goto("/example/hunker/pull/42/files/src/other.ts");
+  const tab = page.getByRole("button", { name: "Description", exact: true });
+  await tab.click();
+  await expect(page).toHaveURL("/example/hunker/pull/42/description");
+  await expect(tab).toBeFocused();
+  await expect(tab).toHaveAttribute("aria-pressed", "true");
+  const article = page.getByRole("article", {
+    name: "Pull request description",
+  });
+  await expect(article.getByRole("heading", { name: "Summary" })).toBeVisible();
+  await expect(article.locator(".github-markdown strong")).toHaveText("reader");
+  await expect(article.getByRole("cell", { name: "Ready" })).toBeVisible();
+  await expect(article.locator("pre code")).toContainText(longLine);
+  await expect(page.locator("#raw-html")).toHaveCount(0);
+  await expectNoHorizontalOverflow(page);
+  await page.reload();
+  await expect(article).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL("/example/hunker/pull/42/files/src/other.ts");
+  await expect(page.locator(".diff-panel")).toHaveCount(1);
+  await expectNoHorizontalOverflow(page);
+});
 
 test("shows loading instead of stale review data", async ({ page }) => {
   const reviewGate = deferred();
@@ -603,6 +642,7 @@ test("opens review requests from the app bar and keeps long PRs readable on mobi
         {
           repository: { nameWithOwner: "example/" + "b".repeat(80) },
           number: 42,
+          isDraft: true,
           title,
           author: null,
           updatedAt: 1793197825000,
@@ -614,9 +654,10 @@ test("opens review requests from the app bar and keeps long PRs readable on mobi
   );
   await page.goto("/settings");
   await page.getByRole("link", { name: "Review requests" }).click();
-  await expect(page).toHaveURL("/pulls/review-requested");
+  await expect(page).toHaveURL("/pulls/reviews");
   const row = page.getByRole("link", { name: title });
   await expect(row).toBeVisible();
+  await expect(row).toContainText("Draft");
   await page.reload();
   await page.setViewportSize({ width: 360, height: 740 });
   await expect(row).toBeVisible();

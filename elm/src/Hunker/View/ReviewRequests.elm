@@ -1,7 +1,8 @@
 module Hunker.View.ReviewRequests exposing (view)
 
 import Html exposing (Html, a, div, header, p, small, span, strong, text)
-import Html.Attributes exposing (attribute, class, href)
+import Html.Attributes exposing (attribute, class, classList, href)
+import Hunker.Domain.Landing exposing (Stage(..))
 import Hunker.Domain.ReviewRequests as Requests exposing (Inbox, Pull)
 import Hunker.Route as Route
 import Hunker.View.Icon as Icon
@@ -48,9 +49,17 @@ row pull =
         [ class "repository-pull-row"
         , href (Route.toPath (Route.Review { repository = pull.repository, subject = Route.PullRequest pull.number (Route.PullFiles Nothing) }))
         ]
-        [ span [ class "repository-pull-icon" ] [ Icon.view Icon.PullRequest ]
+        [ span [ classList [ ( "repository-pull-icon", True ), ( "is-draft", pull.stage == DraftPull ) ] ] [ Icon.view Icon.PullRequest ]
         , span [ class "repository-pull-copy" ]
-            [ span [ class "repository-pull-title" ] [ strong [] [ text pull.title ] ]
+            [ span [ class "repository-pull-title" ]
+                [ strong [] [ text pull.title ]
+                , case pull.stage of
+                    DraftPull ->
+                        span [ class "repository-pull-label" ] [ text "Draft" ]
+
+                    OpenPull ->
+                        text ""
+                ]
             , small []
                 [ text (Requests.reference pull)
                 , case pull.author of

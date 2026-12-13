@@ -164,6 +164,7 @@ fn range(start_line: usize, end_line: usize) -> SourceRange {
 fn review_document() -> ReviewDocument {
     ReviewDocument {
         title: "Keep Rust and Elm contracts aligned".to_owned(),
+        description: Some("## Summary\n\nVerify **typed** fixtures.".to_owned()),
         author: "agent".to_owned(),
         base: "main".to_owned(),
         head: "typed-contracts".to_owned(),
@@ -209,6 +210,7 @@ fn review_requests() -> ReviewRequests {
             },
             number: PullNumber::parse("42").expect("valid fixture PR number"),
             title: "Improve the greeting".to_owned(),
+            is_draft: false,
             author: Some(Account {
                 login: "agent".to_owned(),
             }),

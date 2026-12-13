@@ -16,6 +16,7 @@ const MAX_PAGES: usize = 100;
 #[derive(Debug, Clone)]
 pub struct ReviewMetadata {
     pub title: String,
+    pub description: Option<String>,
     pub author: String,
     pub base: String,
     pub head: String,
@@ -36,6 +37,7 @@ impl GitHub {
                     .await?;
                 Ok(ReviewMetadata {
                     title: value.title,
+                    description: value.body.filter(|body| !body.trim().is_empty()),
                     author: value
                         .user
                         .map_or_else(|| "GitHub".to_owned(), |user| user.login),
@@ -55,6 +57,7 @@ impl GitHub {
                 )?;
                 Ok(ReviewMetadata {
                     title: range.to_string(),
+                    description: None,
                     author: "GitHub".to_owned(),
                     base: range.base.clone(),
                     head: range.head.clone(),
@@ -76,6 +79,7 @@ impl GitHub {
                         AppError::bad_request("Root commits have no parent to compare against.")
                     })?;
                 Ok(ReviewMetadata {
+                    description: None,
                     title: value
                         .commit
                         .message
@@ -233,6 +237,7 @@ struct GitRef {
 #[derive(Deserialize)]
 struct PullMetadataResponse {
     title: String,
+    body: Option<String>,
     user: Option<User>,
     base: GitRef,
     head: GitRef,

@@ -26,13 +26,14 @@ module Hunker.Route exposing
 
 import Hunker.Domain.Git as Git exposing (Oid, RepositoryId)
 import Hunker.Domain.Repository as Repository exposing (PullRequestState(..), SearchMode(..))
+import Hunker.Domain.ReviewRequests as Requests
 import Url exposing (Url)
 import Url.Builder
 
 
 type Route
     = Home
-    | ReviewRequests
+    | ReviewRequests Requests.Scope
     | Settings
     | Repository RepositoryLocation
     | Review ReviewLocation
@@ -89,6 +90,7 @@ type ReviewSubject
 
 type PullView
     = PullFiles (Maybe String)
+    | PullDescription
     | PullCommits
     | PullCommitFiles String (Maybe String)
 
@@ -141,8 +143,8 @@ fromGithubString raw =
                     (Review _) as route ->
                         Ok route
 
-                    ReviewRequests ->
-                        Ok ReviewRequests
+                    (ReviewRequests _) as route ->
+                        Ok route
 
                     Home ->
                         Err UnsupportedLocation
@@ -177,7 +179,10 @@ parseSegments segments options =
             Just Settings
 
         [ "pulls", "review-requested" ] ->
-            Just ReviewRequests
+            Just (ReviewRequests options.requestScope)
+
+        [ "pulls", "reviews" ] ->
+            Just (ReviewRequests options.requestScope)
 
         [ "repo", owner, name ] ->
             repository owner name (files Nothing Nothing)
@@ -231,6 +236,9 @@ parsePull rest options =
         "files" :: ((_ :: _) as path) ->
             Just (PullFiles (Just (String.join "/" path)))
 
+        [ "description" ] ->
+            Just PullDescription
+
         [ "commits" ] ->
             Just PullCommits
 
@@ -247,8 +255,8 @@ toPath route =
         Home ->
             "/"
 
-        ReviewRequests ->
-            "/pulls/review-requested"
+        ReviewRequests scope ->
+            "/pulls/reviews" ++ Url.Builder.toQuery (Requests.scopeQuery scope)
 
         Settings ->
             "/settings"
@@ -335,6 +343,9 @@ reviewPath location =
                 PullFiles (Just path) ->
                     pull ++ "/files/" ++ encodePath path
 
+                PullDescription ->
+                    pull ++ "/description"
+
                 PullCommits ->
                     pull ++ "/commits"
 
@@ -403,7 +414,7 @@ screen route =
         Home ->
             route
 
-        ReviewRequests ->
+        ReviewRequests _ ->
             route
 
         Settings ->
@@ -420,6 +431,9 @@ deselect location =
             case location.subject of
                 PullRequest number (PullFiles _) ->
                     PullRequest number (PullFiles Nothing)
+
+                PullRequest number PullDescription ->
+                    PullRequest number PullDescription
 
                 PullRequest number PullCommits ->
                     PullRequest number PullCommits
@@ -443,6 +457,9 @@ pullRequest : ReviewLocation -> Maybe PullRequestRef
 pullRequest location =
     case location.subject of
         PullRequest number (PullFiles _) ->
+            Just { repository = location.repository, number = number }
+
+        PullRequest number PullDescription ->
             Just { repository = location.repository, number = number }
 
         PullRequest number PullCommits ->
@@ -487,6 +504,9 @@ selectedPath location =
         PullRequest _ (PullFiles path) ->
             path
 
+        PullRequest _ PullDescription ->
+            Nothing
+
         PullRequest _ PullCommits ->
             Nothing
 
@@ -500,8 +520,7 @@ selectedPath location =
             path
 
 
-{-| Selects a file within the diff the location already shows. The pull
-request commit list has no diff, so selecting there opens the files view.
+{-| Selecting a file from the description or commit list opens the files view.
 -}
 selectFile : String -> ReviewLocation -> ReviewLocation
 selectFile path location =
@@ -513,6 +532,9 @@ selectFile path location =
         | subject =
             case location.subject of
                 PullRequest number (PullFiles _) ->
+                    PullRequest number (PullFiles selected)
+
+                PullRequest number PullDescription ->
                     PullRequest number (PullFiles selected)
 
                 PullRequest number PullCommits ->
@@ -559,6 +581,7 @@ maybeToList maybe =
 type alias QueryOptions =
     { search : Search
     , pullState : PullRequestState
+    , requestScope : Requests.Scope
     , file : Maybe String
     , line : Maybe Int
     }
@@ -605,6 +628,10 @@ queryOptions query fragment =
         find "state"
             |> Maybe.andThen Repository.pullRequestStateFromString
             |> Maybe.withDefault OpenPulls
+    , requestScope =
+        find "scope"
+            |> Maybe.andThen Requests.scopeFromString
+            |> Maybe.withDefault Requests.All
     , file = find "file"
     , line = Maybe.andThen lineFragment fragment
     }
