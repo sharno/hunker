@@ -218,6 +218,10 @@
     @apply btn shrink-0;
   }
 
+  .app-bar-button[aria-current="page"] {
+    @apply border-accent-border bg-accent-muted text-accent;
+  }
+
   .app-bar-settings-icon {
     display: none;
   }
@@ -891,6 +895,63 @@
 
   .repository-pull-load-more {
     @apply btn;
+  }
+
+  .requests-controls {
+    @apply flex min-w-0 items-center gap-2;
+  }
+
+  .requests-controls input {
+    @apply min-w-0;
+  }
+
+  .requests-controls button {
+    @apply btn shrink-0;
+  }
+
+  .review-requests .page-state {
+    @apply min-h-60;
+  }
+
+  .requests-summary {
+    @apply flex flex-wrap items-center gap-2 border-b border-line bg-subtle px-4 py-3;
+  }
+
+  .requests-summary strong {
+    @apply wrap-anywhere;
+  }
+
+  .requests-summary > :last-child {
+    @apply ml-auto text-xs text-muted;
+  }
+
+  .requests-empty {
+    @apply flex items-center justify-center gap-2 px-4 py-12 text-muted;
+  }
+
+  .requests-error {
+    @apply mb-4 rounded-md border border-danger-border bg-danger-muted px-4 py-3;
+  }
+
+  .review-requests .repository-pull-row {
+    @apply py-3;
+  }
+
+  .review-requests .repository-pull-title strong,
+  .review-requests .repository-pull-copy small {
+    @apply whitespace-normal wrap-anywhere;
+  }
+
+  .review-requests .repository-pull-row:hover strong {
+    @apply text-accent;
+  }
+
+  .requests-size {
+    @apply flex flex-wrap justify-end gap-x-2 pt-1 font-mono text-xs font-semibold text-success-fg;
+  }
+
+  .requests-size > :last-child {
+    @apply text-danger;
   }
 
   .review-loading {
@@ -1856,7 +1917,7 @@
     @apply btn-icon grid size-8 place-items-center overflow-hidden p-0;
   }
 
-  .app-bar-settings-label {
+  .app-bar-label {
     display: none;
   }
 
@@ -2022,6 +2083,17 @@
 }
 
 @media (max-width: 480px) {
+  .app-bar,
+  .app-bar-actions {
+    gap: 6px;
+  }
+
+  .requests-size {
+    grid-column: 2;
+    justify-content: start;
+    padding-top: 0;
+  }
+
   .diff-options-trigger {
     @apply w-8 overflow-hidden px-0;
     font-size: 0;

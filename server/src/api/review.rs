@@ -12,7 +12,7 @@ use crate::{
     error::{AppError, AppResult},
     github::{
         GitHubTarget, InlineComment, MergeAction, PullStatus, PullTarget, ReviewComment,
-        ReviewSubmission,
+        ReviewRequests, ReviewSubmission,
         reviews::{CommentId, ReviewAction},
     },
     revision::{Backing, RevisionKey, RevisionSnapshot},
@@ -28,11 +28,18 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/api/file", get(get_file))
         .route("/api/analysis", get(get_analysis))
         .route("/api/reviews", get(get_reviews))
+        .route("/api/review-requests", get(get_review_requests))
         .route("/api/reviews/comment", post(post_comment))
         .route("/api/reviews/reply", post(post_reply))
         .route("/api/reviews/submit", post(post_review))
         .route("/api/pull/status", get(get_pull_status))
         .route("/api/pull/land", post(post_land))
+}
+
+async fn get_review_requests(
+    State(state): State<Arc<AppState>>,
+) -> AppResult<Json<ReviewRequests>> {
+    state.github.review_requests().await.map(Json)
 }
 
 impl AppState {

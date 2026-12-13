@@ -32,6 +32,7 @@ import Url.Builder
 
 type Route
     = Home
+    | ReviewRequests
     | Settings
     | Repository RepositoryLocation
     | Review ReviewLocation
@@ -115,7 +116,7 @@ fromUrl url =
                 |> Maybe.withDefault (NotFound url.path)
 
 
-{-| Accepts GitHub (or Hunker) URLs for repositories and reviews only.
+{-| Accepts GitHub (or Hunker) URLs for repositories, reviews and review requests.
 -}
 fromGithubString : String -> Result GithubInputError Route
 fromGithubString raw =
@@ -139,6 +140,9 @@ fromGithubString raw =
 
                     (Review _) as route ->
                         Ok route
+
+                    ReviewRequests ->
+                        Ok ReviewRequests
 
                     Home ->
                         Err UnsupportedLocation
@@ -171,6 +175,9 @@ parseSegments segments options =
 
         [ "settings" ] ->
             Just Settings
+
+        [ "pulls", "review-requested" ] ->
+            Just ReviewRequests
 
         [ "repo", owner, name ] ->
             repository owner name (files Nothing Nothing)
@@ -239,6 +246,9 @@ toPath route =
     case route of
         Home ->
             "/"
+
+        ReviewRequests ->
+            "/pulls/review-requested"
 
         Settings ->
             "/settings"
@@ -391,6 +401,9 @@ screen route =
             route
 
         Home ->
+            route
+
+        ReviewRequests ->
             route
 
         Settings ->

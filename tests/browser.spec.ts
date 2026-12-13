@@ -591,6 +591,47 @@ test("shows approval progress and success through real Fetch transport", async (
   ).toBeEnabled();
 });
 
+test("opens review requests from the app bar and keeps long PRs readable on mobile", async ({
+  page,
+}) => {
+  const title = "Fix " + "a".repeat(90);
+  await page.route("**/api/review-requests", (route) =>
+    fulfillJson(route, {
+      viewer: "alex",
+      total: 1,
+      pullRequests: [
+        {
+          repository: { nameWithOwner: "example/" + "b".repeat(80) },
+          number: 42,
+          title,
+          author: null,
+          updatedAt: 1793197825000,
+          additions: 12,
+          deletions: 3,
+        },
+      ],
+    }),
+  );
+  await page.goto("/settings");
+  await page.getByRole("link", { name: "Review requests" }).click();
+  await expect(page).toHaveURL("/pulls/review-requested");
+  const row = page.getByRole("link", { name: title });
+  await expect(row).toBeVisible();
+  await page.reload();
+  await page.setViewportSize({ width: 360, height: 740 });
+  await expect(row).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "Review requests" }),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Refresh" })).toBeVisible();
+  await expectNoHorizontalOverflow(page);
+  expect(
+    await row.evaluate((element) => element.scrollWidth - element.clientWidth),
+  ).toBeLessThanOrEqual(LAYOUT_TOLERANCE);
+  await page.goBack();
+  await expect(page).toHaveURL("/settings");
+});
+
 test("shows a clear empty state for a repository with no open pull requests", async ({
   page,
 }) => {

@@ -91,6 +91,9 @@
   test-only update function. Request bodies are `Effect.Body` values and
   responses go through `Effect.responseToMessage`, so tests exercise the same
   payloads and error decoding as the browser.
+- To test late responses after revisiting a URL, use
+  `ProgramTest.simulateHttpResponseAdvanced`. Pending requests to the same
+  method and URL are numbered newest first, starting at 1.
 - Elm evaluates eagerly: never use `Debug.todo` as a `withDefault` fallback,
   even in tests. Fail the test with `Expect.fail` instead.
 - Keep Playwright deliberately thin: history/deep-route fallback, real Fetch

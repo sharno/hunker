@@ -15,9 +15,10 @@ use crate::{
     error::{AppError, AppResult},
     file_role::FileRole,
     github::{
-        CommentAnchor, CommentSide, Landing, MergeMethod, MergeState, PullRequestState,
+        CommentAnchor, CommentSide, Landing, MergeMethod, MergeState, PullNumber, PullRequestState,
         PullRequestStatus, PullStage, PullStatus, PullsPage, Readiness, RepositoryPullRequest,
-        RepositoryPullsPage, ReviewComment, Stack, StackEntry,
+        RepositoryPullsPage, ReviewComment, ReviewRequests, Stack, StackEntry,
+        review_requests::{Account, Repository, RequestedPull},
     },
     hunks::{HunkKind, HunkNote},
     local::{
@@ -29,8 +30,8 @@ use crate::{
     settings::{self, SettingsDocument},
     source_presentation::{FilePresentation, SourcePresentationResult},
     types::{
-        BranchName, FileChange, FileStatus, Oid, PullCommit, RelativePath, ReviewDocument,
-        ReviewRevision, ReviewSource, SourceRange, Timestamp,
+        BranchName, FileChange, FileStatus, Oid, PullCommit, RelativePath, RepositorySlug,
+        ReviewDocument, ReviewRevision, ReviewSource, SourceRange, Timestamp,
     },
 };
 
@@ -93,6 +94,7 @@ const FIXTURES: &[Fixture] = &[
     ("repositoryPulls", || json(&repository_pulls())),
     ("reviewComments", || json(&review_comments())),
     ("reviewDocument", || json(&review_document())),
+    ("reviewRequests", || json(&review_requests())),
     ("revisionBehind", || json(&revision_behind())),
     ("settingsDocument", || {
         json(&SettingsDocument {
@@ -193,6 +195,27 @@ fn review_document() -> ReviewDocument {
         source: ReviewSource::Local {
             path: "/Users/example/src/hunker".to_owned(),
         },
+    }
+}
+
+fn review_requests() -> ReviewRequests {
+    ReviewRequests {
+        viewer: "alex".to_owned(),
+        total: 1,
+        pull_requests: vec![RequestedPull {
+            repository: Repository {
+                name_with_owner: RepositorySlug::parse("example/hunker")
+                    .expect("valid fixture repository"),
+            },
+            number: PullNumber::parse("42").expect("valid fixture PR number"),
+            title: "Improve the greeting".to_owned(),
+            author: Some(Account {
+                login: "agent".to_owned(),
+            }),
+            updated_at: timestamp("2026-10-28T14:30:25Z"),
+            additions: 12,
+            deletions: 3,
+        }],
     }
 }
 

@@ -1,6 +1,6 @@
 use percent_encoding::{NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
-use serde::Deserialize;
-use std::fmt;
+use serde::{Deserialize, Serialize};
+use std::{fmt, num::NonZeroU32};
 use url::Url;
 
 use crate::{
@@ -10,6 +10,7 @@ use crate::{
 
 mod landing;
 mod repository;
+pub(crate) mod review_requests;
 mod review_source;
 pub mod reviews;
 mod transport;
@@ -21,25 +22,25 @@ pub use landing::{
 pub use repository::{
     PullRequestState, PullRequestStatus, PullsPage, RepositoryPullRequest, RepositoryPullsPage,
 };
+pub use review_requests::ReviewRequests;
 pub(crate) use reviews::{CommentAnchor, CommentSide};
 pub use reviews::{InlineComment, ReviewComment, ReviewSubmission};
 pub use transport::GitHub;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct PullNumber(u32);
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize, Serialize)]
+#[serde(transparent)]
+pub struct PullNumber(NonZeroU32);
 
 impl PullNumber {
-    fn parse(value: &str) -> AppResult<Self> {
+    pub(crate) fn parse(value: &str) -> AppResult<Self> {
         value
-            .parse::<u32>()
-            .ok()
-            .filter(|number| *number > 0)
+            .parse::<NonZeroU32>()
             .map(Self)
-            .ok_or_else(|| AppError::bad_request("Choose a valid GitHub pull request number."))
+            .map_err(|_| AppError::bad_request("Choose a valid GitHub pull request number."))
     }
 
     pub fn as_u32(self) -> u32 {
-        self.0
+        self.0.get()
     }
 }
 

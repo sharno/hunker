@@ -24,6 +24,12 @@ http://127.0.0.1:5173/astral-sh/uv/pull/23628
 Private repositories use `GITHUB_TOKEN`, `GH_TOKEN`, or your `gh auth login`
 session. The token never reaches the browser.
 
+Open [Review requests](http://127.0.0.1:5173/pulls/review-requested) in the top
+bar or press `g r` to see open, non-draft PRs that request a review from you or
+your teams. The list excludes your own PRs and includes repositories you haven't
+cloned. Filter by repository, PR number, title, or author and select a row to
+open its diff.
+
 Homebrew works on macOS and Linux. Git must be on `PATH`.
 
 ## Open GitHub links in Hunker
@@ -102,6 +108,7 @@ Press `?` anywhere for the full list.
 | `c` / `f`                | Commits / changed files                                 |
 | `/`                      | Open a GitHub URL                                       |
 | `g c` / `g p`            | Repository code / pull requests                         |
+| `g r`                    | Review requests across repositories                     |
 | `⌘ Enter` / `Ctrl Enter` | Submit a comment                                        |
 
 URLs mirror GitHub's (`/:owner/:repo/pull/:number/files`, `/commit/:sha`,
@@ -178,7 +185,8 @@ agent and the binary.
 
 - `elm/src/Main.elm` — `Browser.application`, route transition, and runtime
   effect interpretation boundary
-- `elm/src/Hunker/Page/` — Home, Repository, Review, and Settings state machines
+- `elm/src/Hunker/Page/` — Home, Repository, Review, ReviewRequests, and
+  Settings state machines
 - `elm/src/Hunker/Domain/` — decoded API/domain ADTs
 - `elm/src/Hunker/Effect.elm` — testable application-effect ADT
 - `elm/src/Hunker/Diff.elm`, `FileTree.elm`, `SemanticMove.elm` — shared pure

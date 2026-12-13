@@ -126,6 +126,12 @@ impl GitHub {
         query: &'static str,
         variables: V,
     ) -> AppResult<T> {
+        if matches!(self.credential, Credential::Anonymous) {
+            return Err(AppError::new(
+                ErrorCode::Unauthorized,
+                "Run gh auth login or set GITHUB_TOKEN, then restart Hunker.",
+            ));
+        }
         let response: GraphQlResponse<T> = self
             .post(
                 "https://api.github.com/graphql",

@@ -1,4 +1,4 @@
-module Hunker.Generated.ContractFixtures exposing (analysisSnapshot, pullCommits, pullStatus, pullStatusAutoMerge, pullStatusQueued, pullStatusWaiting, repositoryCommits, repositoryPulls, reviewComments, reviewDocument, revisionBehind, settingsDocument, sourceControl, sourceControlNotChecked)
+module Hunker.Generated.ContractFixtures exposing (analysisSnapshot, pullCommits, pullStatus, pullStatusAutoMerge, pullStatusQueued, pullStatusWaiting, repositoryCommits, repositoryPulls, reviewComments, reviewDocument, reviewRequests, revisionBehind, settingsDocument, sourceControl, sourceControlNotChecked)
 
 
 analysisSnapshot : String
@@ -49,6 +49,11 @@ reviewComments =
 reviewDocument : String
 reviewDocument =
     "{\"title\":\"Keep Rust and Elm contracts aligned\",\"author\":\"agent\",\"base\":\"main\",\"head\":\"typed-contracts\",\"files\":[{\"path\":\"src/main.rs\",\"status\":\"modified\",\"additions\":1,\"deletions\":1,\"patch\":\"@@ -1 +1 @@\\n-old\\n+new\",\"role\":\"source\"},{\"path\":\"src/new.rs\",\"status\":\"renamed\",\"previousPath\":\"src/old.rs\",\"additions\":0,\"deletions\":0,\"patch\":\"\",\"role\":\"test\"}],\"revision\":{\"baseOid\":\"1111111111111111111111111111111111111111\",\"headOid\":\"2222222222222222222222222222222222222222\",\"headRef\":\"typed-contracts\"},\"source\":{\"_tag\":\"Local\",\"path\":\"/Users/example/src/hunker\"}}"
+
+
+reviewRequests : String
+reviewRequests =
+    "{\"viewer\":\"alex\",\"total\":1,\"pullRequests\":[{\"repository\":{\"nameWithOwner\":\"example/hunker\"},\"number\":42,\"title\":\"Improve the greeting\",\"author\":{\"login\":\"agent\"},\"updatedAt\":1793197825000,\"additions\":12,\"deletions\":3}]}"
 
 
 revisionBehind : String

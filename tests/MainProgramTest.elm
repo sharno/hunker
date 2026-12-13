@@ -34,6 +34,52 @@ suite =
                     |> ProgramTest.simulateHttpOk "GET" "/api/settings" settingsJson
                     |> ProgramTest.simulateHttpOk "GET" "/api/repositories" repositoriesJson
                     |> ProgramTest.expectViewHas [ text "Repositories", text "mohamed-rdr/hunker" ]
+        , test "review requests link to the diff without a local repository lookup" <|
+            \() ->
+                startedAt "/pulls/review-requested"
+                    |> ProgramTest.simulateHttpOk "GET" "/api/settings" settingsJson
+                    |> ProgramTest.ensureViewHas [ text "Loading review requests…" ]
+                    |> ProgramTest.simulateHttpOk "GET" "/api/review-requests" ContractFixtures.reviewRequests
+                    |> ProgramTest.ensureViewHas [ text "@alex", text "example/hunker#42", text "by @agent", text "+12", text "−3" ]
+                    |> ProgramTest.fillIn "review-request-filter" "Filter review requests" "missing"
+                    |> ProgramTest.ensureViewHas [ text "No review requests match this filter." ]
+                    |> ProgramTest.fillIn "review-request-filter" "Filter review requests" "Hunker"
+                    |> ProgramTest.clickLink "Improve the greeting" "/example/hunker/pull/42/files"
+                    |> ProgramTest.expectHttpRequestWasMade "GET" reviewRequest
+        , test "a failed refresh keeps the last list visible and retry replaces it" <|
+            \() ->
+                greetingReview
+                    |> pressKeys [ "g", "r" ]
+                    |> ProgramTest.ensureBrowserUrl (Expect.equal "http://localhost:8787/pulls/review-requested")
+                    |> ProgramTest.simulateHttpOk "GET" "/api/review-requests" ContractFixtures.reviewRequests
+                    |> ProgramTest.clickButton "Refresh"
+                    |> ProgramTest.ensureViewHas [ text "Refreshing…", text "example/hunker#42" ]
+                    |> ProgramTest.ensureView (Query.find [ tag "button", containing [ text "Refreshing…" ] ] >> Query.has [ disabled True ])
+                    |> ProgramTest.simulateHttpResponse "GET"
+                        "/api/review-requests"
+                        (TestHttp.httpResponse
+                            { statusCode = 401
+                            , headers = []
+                            , body = """{"code":"unauthorized","message":"Run gh auth login.","retryable":false}"""
+                            }
+                        )
+                    |> ProgramTest.ensureViewHas [ text "Run gh auth login.", text "example/hunker#42" ]
+                    |> ProgramTest.clickButton "Try again"
+                    |> ProgramTest.simulateHttpOk "GET" "/api/review-requests" """{"viewer":"alex","total":0,"pullRequests":[]}"""
+                    |> ProgramTest.ensureViewHasNot [ text "example/hunker#42" ]
+                    |> ProgramTest.expectViewHas [ text "No pull requests waiting for your review." ]
+        , test "a late review request list cannot replace a subsequent visit" <|
+            \() ->
+                startedAt "/pulls/review-requested"
+                    |> ProgramTest.simulateHttpOk "GET" "/api/settings" settingsJson
+                    |> pressKeys [ "g", "h", "g", "r" ]
+                    |> ProgramTest.simulateHttpResponseAdvanced "GET"
+                        "/api/review-requests"
+                        2
+                        (TestHttp.httpResponse { statusCode = 200, headers = [], body = ContractFixtures.reviewRequests })
+                    |> ProgramTest.ensureViewHas [ text "Loading review requests…" ]
+                    |> ProgramTest.simulateHttpOk "GET" "/api/review-requests" """{"viewer":"alex","total":0,"pullRequests":[]}"""
+                    |> ProgramTest.expectViewHas [ text "No pull requests waiting for your review." ]
         , test "keeps boot failure as an explicit state and can retry" <|
             \() ->
                 started

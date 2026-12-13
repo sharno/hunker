@@ -14,6 +14,7 @@ module Hunker.Api exposing
     , fetchRepositoryPulls
     , fetchReview
     , fetchReviewComments
+    , fetchReviewRequests
     , land
     , listRepositories
     , loadSettings
@@ -32,6 +33,7 @@ import Hunker.Domain.Git as Git exposing (BranchName, Oid, RepositoryId)
 import Hunker.Domain.Landing as Landing exposing (MergeAction, PullStatus)
 import Hunker.Domain.Repository as Repository exposing (PullRequestState, RepositoryRoot, SearchMode)
 import Hunker.Domain.Review as Review exposing (CommentSide, ReviewAction, ReviewRevision)
+import Hunker.Domain.ReviewRequests as ReviewRequests
 import Hunker.Domain.Settings as Settings exposing (AnalysisOptions, Feature(..), Whitespace(..))
 import Hunker.Effect as Effect exposing (Effect, Method(..))
 import Hunker.Repository.Revision as Revision exposing (Revision)
@@ -99,6 +101,11 @@ fetchRepositoryFiles revision =
 fetchRepositoryCommits : Revision -> (Repository.Commits -> msg) -> (ApiError -> msg) -> Effect msg
 fetchRepositoryCommits revision =
     get [ "repository", "commits" ] (revisionParameters revision) Repository.commitsDecoder
+
+
+fetchReviewRequests : (ReviewRequests.Inbox -> msg) -> (ApiError -> msg) -> Effect msg
+fetchReviewRequests =
+    get [ "review-requests" ] [] ReviewRequests.decoder
 
 
 fetchRepositoryPulls : RepositoryId -> PullRequestState -> Int -> (Repository.PullRequestsPage -> msg) -> (ApiError -> msg) -> Effect msg

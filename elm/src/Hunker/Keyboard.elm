@@ -45,6 +45,7 @@ type GlobalCommand
     | Dismiss
     | FocusLocation
     | GoHome
+    | GoReviewRequests
     | GoSettings
     | GoCode
     | GoPulls
@@ -115,6 +116,7 @@ globalBindings =
     , { keys = Key "/", command = Global FocusLocation, description = "Open a GitHub URL" }
     , { keys = Key "Escape", command = Global Dismiss, description = "Close dialogs and menus" }
     , { keys = Then "g" "h", command = Global GoHome, description = "Go to local repositories" }
+    , { keys = Then "g" "r", command = Global GoReviewRequests, description = "Go to review requests" }
     , { keys = Then "g" "c", command = Global GoCode, description = "Go to the repository's code" }
     , { keys = Then "g" "p", command = Global GoPulls, description = "Go to the repository's pull requests" }
     , { keys = Then "g" "s", command = Global GoSettings, description = "Go to settings" }

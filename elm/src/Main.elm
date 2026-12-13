@@ -16,6 +16,7 @@ import Hunker.Keyboard as Keyboard
 import Hunker.Page.Home as Home
 import Hunker.Page.Repository as Repository
 import Hunker.Page.Review as Review
+import Hunker.Page.ReviewRequests as ReviewRequests
 import Hunker.Page.Settings as SettingsPage
 import Hunker.Route as Route exposing (Route)
 import Hunker.Settings.Sync as SettingsSync
@@ -32,6 +33,7 @@ type AppState
 
 type Page
     = HomePage Home.Model
+    | ReviewRequestsPage ReviewRequests.Model
     | SettingsPage SettingsPage.Model
     | RepositoryPage Repository.Model
     | ReviewPage Review.Model
@@ -50,6 +52,7 @@ type alias Model =
     , githubInput : GithubInput
     , chord : Keyboard.Chord
     , help : Keyboard.Help
+    , visit : Int
     }
 
 
@@ -77,6 +80,7 @@ type Msg
     | ToggledHelp
     | ShortcutFocusSettled
     | HomeMsg Home.Msg
+    | ReviewRequestsMsg ReviewRequests.Msg
     | SettingsMsg SettingsPage.Msg
     | RepositoryMsg Repository.Msg
     | ReviewMsg Review.Msg
@@ -96,7 +100,7 @@ main =
 
 init : () -> Url -> ignoredKey -> ( Model, Effect Msg )
 init _ url _ =
-    ( { state = Booting (Route.fromUrl url), githubInput = Editing "", chord = Keyboard.idle, help = Keyboard.HelpHidden }
+    ( { state = Booting (Route.fromUrl url), githubInput = Editing "", chord = Keyboard.idle, help = Keyboard.HelpHidden, visit = 0 }
     , Api.loadSettings SettingsLoaded SettingsLoadFailed
     )
 
@@ -142,6 +146,9 @@ pageSubscriptions page =
             Sub.map ReviewMsg (Review.subscriptions review)
 
         HomePage _ ->
+            Sub.none
+
+        ReviewRequestsPage _ ->
             Sub.none
 
         SettingsPage _ ->
@@ -242,6 +249,9 @@ update msg model =
         ( HomeMsg message, Ready sync (HomePage home) ) ->
             Home.update message home |> mapPage HomePage HomeMsg sync model
 
+        ( ReviewRequestsMsg message, Ready sync (ReviewRequestsPage requests) ) ->
+            ReviewRequests.update message requests |> mapPage ReviewRequestsPage ReviewRequestsMsg sync model
+
         ( SettingsMsg message, Ready sync (SettingsPage settingsPage) ) ->
             let
                 ( updated, changes ) =
@@ -279,6 +289,9 @@ keyboardPage page =
         HomePage _ ->
             Keyboard.OtherPage
 
+        ReviewRequestsPage _ ->
+            Keyboard.OtherPage
+
         SettingsPage _ ->
             Keyboard.OtherPage
 
@@ -304,6 +317,9 @@ runShortcut sync page command model =
                     update (ReviewMsg message) closed
 
                 HomePage _ ->
+                    unchanged closed
+
+                ReviewRequestsPage _ ->
                     unchanged closed
 
                 SettingsPage _ ->
@@ -344,6 +360,9 @@ runShortcut sync page command model =
         Keyboard.Global Keyboard.GoHome ->
             visit Route.Home
 
+        Keyboard.Global Keyboard.GoReviewRequests ->
+            visit Route.ReviewRequests
+
         Keyboard.Global Keyboard.GoSettings ->
             visit Route.Settings
 
@@ -380,6 +399,9 @@ pageRepository page =
             Just (Review.location review).repository
 
         HomePage _ ->
+            Nothing
+
+        ReviewRequestsPage _ ->
             Nothing
 
         SettingsPage _ ->
@@ -424,7 +446,8 @@ enterRoute sync route current model =
         enterPage sync route current model
 
     else
-        enterPage sync route current model |> addEffect (Effect.ResetViewport ViewportReset)
+        -- A late response can belong to an earlier visit to the very same URL.
+        enterPage sync route current { model | visit = model.visit + 1 } |> addEffect (Effect.ResetViewport ViewportReset)
 
 
 pageRoute : Page -> Route
@@ -432,6 +455,9 @@ pageRoute page =
     case page of
         HomePage _ ->
             Route.Home
+
+        ReviewRequestsPage _ ->
+            Route.ReviewRequests
 
         SettingsPage _ ->
             Route.Settings
@@ -463,6 +489,12 @@ enterPage sync route current model =
 
         ( Route.Home, _ ) ->
             Home.init |> mapPage HomePage HomeMsg sync model
+
+        ( Route.ReviewRequests, Just (ReviewRequestsPage _) ) ->
+            unchanged model
+
+        ( Route.ReviewRequests, _ ) ->
+            ReviewRequests.init model.visit |> mapPage ReviewRequestsPage ReviewRequestsMsg sync model
 
         ( Route.Settings, _ ) ->
             ( { model | state = Ready sync (SettingsPage SettingsPage.init) }, Effect.none )
@@ -546,6 +578,9 @@ documentTitle model =
         Ready _ (HomePage _) ->
             "Local repositories · Hunker"
 
+        Ready _ (ReviewRequestsPage _) ->
+            "Review requests · Hunker"
+
         Ready _ (NotFoundPage _) ->
             "Not found · Hunker"
 
@@ -575,7 +610,24 @@ topBarView model =
 
         Just Expanded ->
             appBar model
-                [ button
+                [ a
+                    [ class "app-bar-button"
+                    , href (Route.toPath Route.ReviewRequests)
+                    , attribute "aria-label" "Review requests"
+                    , attribute "title" "Review requests (g r)"
+                    , attribute "aria-current"
+                        (case model.state of
+                            Ready _ (ReviewRequestsPage _) ->
+                                "page"
+
+                            _ ->
+                                "false"
+                        )
+                    ]
+                    [ Icon.view Icon.PullRequest
+                    , span [ class "app-bar-label" ] [ text "Review requests" ]
+                    ]
+                , button
                     [ type_ "button"
                     , class "app-bar-button app-bar-help"
                     , attribute "aria-label" "Keyboard shortcuts"
@@ -584,7 +636,7 @@ topBarView model =
                     ]
                     [ text "?" ]
                 , a [ class "app-bar-button", href "/settings", attribute "aria-label" "Settings", attribute "title" "Settings" ]
-                    [ span [ class "app-bar-settings-label" ] [ text "Settings" ]
+                    [ span [ class "app-bar-label" ] [ text "Settings" ]
                     , span [ class "app-bar-settings-icon", attribute "aria-hidden" "true" ] [ Icon.view Icon.Gear ]
                     ]
                 , button
@@ -772,6 +824,9 @@ pageView model =
             case page of
                 HomePage home ->
                     Html.map HomeMsg (Home.view home)
+
+                ReviewRequestsPage requests ->
+                    Html.map ReviewRequestsMsg (ReviewRequests.view requests)
 
                 SettingsPage settingsPage ->
                     Html.map SettingsMsg (SettingsPage.view (SettingsSync.status sync) settings settingsPage)

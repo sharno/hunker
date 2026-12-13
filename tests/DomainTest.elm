@@ -8,6 +8,7 @@ import Hunker.Domain.Git as Git
 import Hunker.Domain.Landing as Landing exposing (Landing(..), MergeMethod(..), MergeState(..), Readiness(..))
 import Hunker.Domain.Repository as Repository exposing (PullRequestState(..), SearchMode(..))
 import Hunker.Domain.Review as Review exposing (MovedBlock)
+import Hunker.Domain.ReviewRequests as Requests
 import Hunker.Domain.Settings as Settings
 import Hunker.Domain.Source as Source
 import Hunker.FileTree as FileTree exposing (Tree(..))
@@ -27,7 +28,11 @@ suite : Test
 suite =
     describe "Hunker Elm domain"
         [ describe "GitHub-shaped routes"
-            [ test "round trips a selected PR file" <|
+            [ test "the global review requests URL is not a repository" <|
+                \() ->
+                    Route.fromGithubString "https://github.com/pulls/review-requested"
+                        |> Expect.equal (Ok ReviewRequests)
+            , test "round trips a selected PR file" <|
                 \() ->
                     routeFrom "http://localhost:8787/oven-sh/bun/pull/36745/files/src/cli.ts"
                         |> Expect.equal
@@ -319,6 +324,13 @@ suite =
 
                                 Review.GitHubRevision ->
                                     Expect.fail "Expected a local revision"
+            , test "review request filters match repository, PR number, title and author" <|
+                \() ->
+                    expectDecodes Requests.decoder ContractFixtures.reviewRequests <|
+                        \inbox ->
+                            [ " Example/ ", "#42", "greeting", "@Agent", "unrelated" ]
+                                |> List.map (\query -> Requests.filter query inbox.pullRequests |> List.map .number)
+                                |> Expect.equal [ [ 42 ], [ 42 ], [ 42 ], [ 42 ], [] ]
             , test "decodes a mergeable pull request and its stack" <|
                 \() ->
                     expectDecodes Landing.pullStatusDecoder ContractFixtures.pullStatus <|
