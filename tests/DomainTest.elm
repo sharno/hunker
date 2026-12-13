@@ -98,14 +98,14 @@ suite =
                             )
             , test "represents repository commits and branch paths without UI state" <|
                 \() ->
-                    Route.toPath (Repository { repository = Git.repositoryId "mohamed-rdr" "hunker", view = CommitsView (Just "feature/elm") })
-                        |> Expect.equal "/mohamed-rdr/hunker/commits/feature/elm"
+                    Route.toPath (Repository { repository = Git.repositoryId "sharno" "hunker", view = CommitsView (Just "feature/elm") })
+                        |> Expect.equal "/sharno/hunker/commits/feature/elm"
             , test "round trips a repository search with its mode" <|
                 \() ->
                     let
                         route =
                             Repository
-                                { repository = Git.repositoryId "mohamed-rdr" "hunker"
+                                { repository = Git.repositoryId "sharno" "hunker"
                                 , view = FilesView { ref = Just "main", file = Nothing, search = Search "fn main" RegexSearch }
                                 }
                     in
@@ -129,13 +129,13 @@ suite =
                 \() ->
                     let
                         route =
-                            Review { repository = Git.repositoryId "mohamed-rdr" "hunker", target = Nothing, subject = Route.Commit "6b0dfa8" (Just "elm/src/Hunker/Page/Review.elm") }
+                            Review { repository = Git.repositoryId "sharno" "hunker", target = Nothing, subject = Route.Commit "6b0dfa8" (Just "elm/src/Hunker/Page/Review.elm") }
 
                         path =
                             Route.toPath route
                     in
                     Expect.all
-                        [ \_ -> Expect.equal "/mohamed-rdr/hunker/commit/6b0dfa8?file=elm%2Fsrc%2FHunker%2FPage%2FReview.elm" path
+                        [ \_ -> Expect.equal "/sharno/hunker/commit/6b0dfa8?file=elm%2Fsrc%2FHunker%2FPage%2FReview.elm" path
                         , \_ -> Expect.equal route (routeFrom ("http://localhost:8787" ++ path))
                         ]
                         ()
@@ -168,7 +168,7 @@ suite =
                 \() ->
                     let
                         route =
-                            Review { repository = Git.repositoryId "mohamed-rdr" "hunker", target = Nothing, subject = Route.Compare "main...feature/elm" (Just "server/src/main.rs") }
+                            Review { repository = Git.repositoryId "sharno" "hunker", target = Nothing, subject = Route.Compare "main...feature/elm" (Just "server/src/main.rs") }
                     in
                     Expect.equal route (routeFrom ("http://localhost:8787" ++ Route.toPath route))
             , test "accepts only repository and review locations from pasted URLs" <|

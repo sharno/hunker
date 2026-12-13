@@ -33,7 +33,7 @@ suite =
                 started
                     |> ProgramTest.simulateHttpOk "GET" "/api/settings" settingsJson
                     |> ProgramTest.simulateHttpOk "GET" "/api/repositories" repositoriesJson
-                    |> ProgramTest.expectViewHas [ text "Repositories", text "mohamed-rdr/hunker" ]
+                    |> ProgramTest.expectViewHas [ text "Repositories", text "sharno/hunker" ]
         , test "review requests link to the diff without a local repository lookup" <|
             \() ->
                 startedAt "/pulls/review-requested"
@@ -300,7 +300,7 @@ suite =
                     |> ProgramTest.expectViewHas [ text "Improve the greeting" ]
         , test "keeps pull disabled until a separate Git status refresh replaces the stale count" <|
             \() ->
-                startedAt "/mohamed-rdr/hunker"
+                startedAt "/sharno/hunker"
                     |> ProgramTest.simulateHttpOk "GET" "/api/settings" settingsJson
                     |> ProgramTest.simulateHttpOk "GET" sourceControlRequest (sourceControlJson 2)
                     |> ProgramTest.simulateHttpOk "GET" repositoryFilesRequest repositoryFilesJson
@@ -334,7 +334,7 @@ suite =
                         ]
         , test "opens the file tree from local Git while origin is fetched in the background" <|
             \() ->
-                startedAt "/mohamed-rdr/hunker"
+                startedAt "/sharno/hunker"
                     |> ProgramTest.simulateHttpOk "GET" "/api/settings" settingsJson
                     |> ProgramTest.simulateHttpOk "GET" sourceControlRequest (sourceControlWith "main" repositoryOid 0 remoteNotChecked)
                     |> ProgramTest.simulateHttpOk "GET" repositoryFilesRequest repositoryFilesJson
@@ -359,7 +359,7 @@ suite =
                     |> ProgramTest.expectViewHas [ text "Origin unreachable", text "README.md" ]
         , test "opens a repository file without reloading the tree or Git status" <|
             \() ->
-                startedAt "/mohamed-rdr/hunker"
+                startedAt "/sharno/hunker"
                     |> ProgramTest.simulateHttpOk "GET" "/api/settings" settingsJson
                     |> ProgramTest.simulateHttpOk "GET" sourceControlRequest (sourceControlJson 2)
                     |> ProgramTest.simulateHttpOk "GET" repositoryFilesRequest repositoryFilesJson
@@ -380,22 +380,22 @@ suite =
                         ]
         , test "opens a content search hit at its matched line" <|
             \() ->
-                startedAt "/mohamed-rdr/hunker/tree/main?q=Local"
+                startedAt "/sharno/hunker/tree/main?q=Local"
                     |> ProgramTest.simulateHttpOk "GET" "/api/settings" settingsJson
                     |> ProgramTest.simulateHttpOk "GET" sourceControlRequest (sourceControlJson 0)
                     |> ProgramTest.simulateHttpOk "GET" repositoryFilesRequest repositoryFilesJson
                     |> ProgramTest.simulateHttpOk "POST" fetchRequest (sourceControlJson 0)
                     |> ProgramTest.simulateHttpOk "GET"
-                        ("/api/repository/search?repository=mohamed-rdr%2Fhunker&oid=" ++ repositoryOid ++ "&query=Local&mode=literal")
+                        ("/api/repository/search?repository=sharno%2Fhunker&oid=" ++ repositoryOid ++ "&query=Local&mode=literal")
                         """{"files":[],"matches":[{"path":"README.md","line":1,"column":3,"lineContent":"# Local file contents","contextBefore":[],"contextAfter":[],"ranges":[[2,7]]}]}"""
                     |> ProgramTest.ensureViewHas [ tag "mark", containing [ text "Local" ] ]
                     |> ProgramTest.clickButton ":1"
-                    |> ProgramTest.ensureBrowserUrl (Expect.equal "http://localhost:8787/mohamed-rdr/hunker/blob/main/README.md?q=Local#L1")
+                    |> ProgramTest.ensureBrowserUrl (Expect.equal "http://localhost:8787/sharno/hunker/blob/main/README.md?q=Local#L1")
                     |> ProgramTest.simulateHttpOk "GET" repositoryFileRequest repositoryFileJson
                     |> ProgramTest.expectView (Query.find [ class "is-target" ] >> Query.has [ text "# Local file contents" ])
         , test "a background status poll keeps the open file and its tree" <|
             \() ->
-                startedAt "/mohamed-rdr/hunker/blob/main/README.md"
+                startedAt "/sharno/hunker/blob/main/README.md"
                     |> ProgramTest.simulateHttpOk "GET" "/api/settings" settingsJson
                     |> ProgramTest.simulateHttpOk "GET" sourceControlRequest (sourceControlJson 0)
                     |> ProgramTest.simulateHttpOk "GET" repositoryFilesRequest repositoryFilesJson
@@ -407,7 +407,7 @@ suite =
                     |> ProgramTest.expectViewHas [ text "# Local file contents" ]
         , test "a refused branch switch keeps the checkout controls" <|
             \() ->
-                startedAt "/mohamed-rdr/hunker"
+                startedAt "/sharno/hunker"
                     |> ProgramTest.simulateHttpOk "GET" "/api/settings" settingsJson
                     |> ProgramTest.simulateHttpOk "GET" sourceControlRequest (sourceControlJson 0)
                     |> ProgramTest.simulateHttpOk "GET" repositoryFilesRequest repositoryFilesJson
@@ -442,7 +442,7 @@ suite =
                     |> ProgramTest.expectViewHas [ text "Could not save settings: Could not write the settings file." ]
         , test "reloads the immutable file snapshot after switching branches" <|
             \() ->
-                startedAt "/mohamed-rdr/hunker"
+                startedAt "/sharno/hunker"
                     |> ProgramTest.simulateHttpOk "GET" "/api/settings" settingsJson
                     |> ProgramTest.simulateHttpOk "GET" sourceControlRequest (sourceControlJson 0)
                     |> ProgramTest.simulateHttpOk "GET" repositoryFilesRequest repositoryFilesJson
@@ -454,7 +454,7 @@ suite =
                     |> ProgramTest.expectViewHas [ text "feature.txt", text "Switched to feature." ]
         , test "shows the structured server message for a repository conflict" <|
             \() ->
-                startedAt "/mohamed-rdr/hunker"
+                startedAt "/sharno/hunker"
                     |> ProgramTest.simulateHttpOk "GET" "/api/settings" settingsJson
                     |> ProgramTest.simulateHttpResponse "GET"
                         sourceControlRequest
@@ -481,7 +481,7 @@ suite =
                     |> ProgramTest.expectViewHas [ text "Clone to /tmp", text "Clone to repos root" ]
         , test "does not render a stale commits response after returning to files" <|
             \() ->
-                startedAt "/mohamed-rdr/hunker"
+                startedAt "/sharno/hunker"
                     |> ProgramTest.simulateHttpOk "GET" "/api/settings" settingsJson
                     |> ProgramTest.simulateHttpOk "GET" sourceControlRequest (sourceControlJson 0)
                     |> ProgramTest.simulateHttpOk "GET" repositoryFilesRequest repositoryFilesJson
@@ -861,7 +861,7 @@ settingsSemanticAndWhitespaceOffJson =
 
 repositoriesJson : String
 repositoriesJson =
-    """{"configuredRoot":"/Users/mohamed/src","temporaryRoot":"/tmp/hunker/repositories","repositories":[{"owner":"mohamed-rdr","name":"hunker","path":"/Users/mohamed/src/hunker","source":"configured"}]}"""
+    """{"configuredRoot":"/Users/mohamed/src","temporaryRoot":"/tmp/hunker/repositories","repositories":[{"owner":"sharno","name":"hunker","path":"/Users/mohamed/src/hunker","source":"configured"}]}"""
 
 
 repositoryFilesJson : String
@@ -876,7 +876,7 @@ repositoryOid =
 
 repositoryFilesRequest : String
 repositoryFilesRequest =
-    "/api/repository/files?repository=mohamed-rdr%2Fhunker&oid=" ++ repositoryOid
+    "/api/repository/files?repository=sharno%2Fhunker&oid=" ++ repositoryOid
 
 
 featureOid : String
@@ -886,7 +886,7 @@ featureOid =
 
 featureFilesRequest : String
 featureFilesRequest =
-    "/api/repository/files?repository=mohamed-rdr%2Fhunker&oid=" ++ featureOid
+    "/api/repository/files?repository=sharno%2Fhunker&oid=" ++ featureOid
 
 
 featureFilesJson : String
@@ -896,7 +896,7 @@ featureFilesJson =
 
 repositoryFileRequest : String
 repositoryFileRequest =
-    "/api/repository/file?repository=mohamed-rdr%2Fhunker&oid=" ++ repositoryOid ++ "&path=README.md"
+    "/api/repository/file?repository=sharno%2Fhunker&oid=" ++ repositoryOid ++ "&path=README.md"
 
 
 repositoryFileJson : String
@@ -922,7 +922,7 @@ repositoryCommitsJson =
 
 repositoryCommitsRequest : String
 repositoryCommitsRequest =
-    "/api/repository/commits?repository=mohamed-rdr%2Fhunker&oid=" ++ repositoryOid
+    "/api/repository/commits?repository=sharno%2Fhunker&oid=" ++ repositoryOid
 
 
 repositoryPullsJson : String
@@ -932,7 +932,7 @@ repositoryPullsJson =
 
 sourceControlRequest : String
 sourceControlRequest =
-    "/api/repository/source-control?repository=mohamed-rdr%2Fhunker"
+    "/api/repository/source-control?repository=sharno%2Fhunker"
 
 
 sourceControlJson : Int -> String
