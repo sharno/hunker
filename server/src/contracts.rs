@@ -166,11 +166,10 @@ const FIXTURES: &[Fixture] = &[
 ];
 
 fn render() -> AppResult<String> {
-    let exposing = FIXTURES
-        .iter()
-        .map(|(name, _)| *name)
-        .collect::<Vec<_>>()
-        .join(", ");
+    // elm-format sorts exports independently of the order of definitions.
+    let mut names = FIXTURES.iter().map(|(name, _)| *name).collect::<Vec<_>>();
+    names.sort_unstable();
+    let exposing = names.join(", ");
     let definitions = FIXTURES
         .iter()
         .map(|(name, fixture)| {
@@ -637,11 +636,9 @@ mod tests {
     #[test]
     fn renders_an_elm_module_from_rust_domain_values() {
         let source = render().unwrap();
-        assert!(
-            source.starts_with(
-                "module Hunker.Generated.ContractFixtures exposing (analysisSnapshot, "
-            )
-        );
+        assert!(source.starts_with(
+            "module Hunker.Generated.ContractFixtures exposing (activity, analysisSnapshot, "
+        ));
         assert!(source.contains("reviewDocument : String"));
         assert!(source.contains("\\\"status\\\":\\\"renamed\\\""));
         assert!(source.ends_with("\"\n"));

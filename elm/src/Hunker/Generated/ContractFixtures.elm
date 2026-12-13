@@ -1,4 +1,4 @@
-module Hunker.Generated.ContractFixtures exposing (analysisSnapshot, pullCommits, pullStatus, pullStatusAutoMerge, pullStatusQueued, pullStatusWaiting, repositoryCommits, repositoryPulls, threadStatus, viewResult, activity, reviewComments, reviewDocument, reviewRequests, revisionBehind, settingsDocument, sourceControl, sourceControlNotChecked)
+module Hunker.Generated.ContractFixtures exposing (activity, analysisSnapshot, pullCommits, pullStatus, pullStatusAutoMerge, pullStatusQueued, pullStatusWaiting, repositoryCommits, repositoryPulls, reviewComments, reviewDocument, reviewRequests, revisionBehind, settingsDocument, sourceControl, sourceControlNotChecked, threadStatus, viewResult)
 
 
 analysisSnapshot : String

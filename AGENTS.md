@@ -364,12 +364,18 @@
   strict types, Oxlint type-aware checks, and Oxfmt. Do not add Prettier.
 - Do not add lint-disable or suppression comments to hide first-party design or
   type problems.
-- Hunker ships as one `hunker` binary with every asset embedded; runtime
-  dependencies stay limited to `git` (and optionally `gh`). Release by bumping
-  the version in `server/Cargo.toml`, `extension/manifest.json`, and
-  `package.json` and pushing a matching `vX.Y.Z` tag. The release workflow's
-  target matrix and the target table in `scripts/homebrew-formula.ts` must list
-  the same platforms.
+- Hunker ships as one `hunker` binary with every asset embedded. Runtime
+  dependencies stay limited to `git` (and optionally `gh`).
+- Cut a release whenever a substantial user-facing change or batch of features
+  lands on main. Check the changes since the latest release and include a short
+  summary for users in the release notes.
+- Bump the version in `server/Cargo.toml`, `extension/manifest.json`, and
+  `package.json`, update Hunker's entry in `Cargo.lock`, run the checks below,
+  and push the release commit and matching `vX.Y.Z` tag. Verify that the GitHub
+  release contains all four binaries and the extension ZIP and that the Homebrew
+  formula points to the new archives with matching checksums. The release
+  workflow's target matrix and the target table in `scripts/homebrew-formula.ts`
+  must list the same platforms.
 - The Chrome extension (`extension/`) redirects GitHub links with
   `declarativeNetRequest` rules generated from one route table in
   `extension/src/model.ts`. List only GitHub paths `Hunker.Route` parses. Rule
