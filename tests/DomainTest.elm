@@ -39,14 +39,14 @@ suite =
                 \() ->
                     Route.fromGithubString "https://github.com/pulls/review-requested"
                         |> Expect.equal (Ok (ReviewRequests Requests.All))
-            , test "description is a separate screen on the same PR revision" <|
+            , test "conversation and files share one PR revision" <|
                 \() ->
                     let
                         repository =
                             Git.repositoryId "example" "hunker"
 
                         description =
-                            { repository = repository, target = Nothing, subject = Route.PullRequest 42 PullDescription }
+                            { repository = repository, target = Nothing, subject = Route.PullRequest 42 (PullConversation Nothing) }
 
                         files =
                             Route.selectFile "src/main.rs" description
@@ -72,7 +72,7 @@ suite =
                             , ( "pull/7/changes#r4902107544", "pull/7/files#discussion_r4902107544" )
                             , ( "pull/7#issuecomment-5000001234", "pull/7/conversation#issuecomment-5000001234" )
                             , ( "pull/7#pullrequestreview-321", "pull/7/conversation#pullrequestreview-321" )
-                            , ( "pull/7#issue-928", "pull/7/description" )
+                            , ( "pull/7#issue-928", "pull/7/conversation" )
                             , ( "pull/7/changes#" ++ hash, "pull/7/files#" ++ hash )
                             , ( "pull/7/commits/abc#" ++ hash ++ "L5", "pull/7/commits/abc#" ++ hash ++ "L5" )
                             , ( "commit/abc#" ++ hash ++ "L5-R10", "commit/abc#" ++ hash ++ "L5-R10" )
@@ -111,7 +111,7 @@ suite =
                             (Review
                                 { repository = Git.repositoryId "oven-sh" "bun"
                                 , target = Nothing
-                                , subject = Route.PullRequest 36745 (PullFiles (Just "src/cli.ts"))
+                                , subject = Route.PullRequest 36745 (PullFiles (Route.DiffFiles (Just "src/cli.ts")))
                                 }
                             )
             , test "reads GitHub's changes tab as the files view" <|
@@ -121,7 +121,7 @@ suite =
                             (Review
                                 { repository = Git.repositoryId "oven-sh" "bun"
                                 , target = Nothing
-                                , subject = Route.PullRequest 36745 (PullFiles Nothing)
+                                , subject = Route.PullRequest 36745 (PullFiles (Route.DiffFiles Nothing))
                                 }
                             )
             , test "represents repository commits and branch paths without UI state" <|
@@ -157,7 +157,7 @@ suite =
                 \() ->
                     let
                         route =
-                            Review { repository = Git.repositoryId "sharno" "hunker", target = Nothing, subject = Route.Commit "6b0dfa8" (Just "elm/src/Hunker/Page/Review.elm") }
+                            Review { repository = Git.repositoryId "sharno" "hunker", target = Nothing, subject = Route.Commit "6b0dfa8" (Route.DiffFiles (Just "elm/src/Hunker/Page/Review.elm")) }
 
                         path =
                             Route.toPath route
@@ -167,15 +167,39 @@ suite =
                         , \_ -> Expect.equal route (routeFrom ("http://localhost:8787" ++ path))
                         ]
                         ()
+            , test "overviews round trip, preserve the selected revision and have their own history entry" <|
+                \() ->
+                    let
+                        check route =
+                            case routeFrom ("http://localhost:8787/org/repo/" ++ route) of
+                                Review location ->
+                                    let
+                                        diff =
+                                            Route.selectFile "src/main.rs" location
+                                    in
+                                    Expect.all
+                                        [ \_ -> Expect.equal ("/org/repo/" ++ route) (Route.toPath (Review location))
+                                        , \_ -> Expect.equal Nothing (Route.selectedPath location)
+                                        , \_ -> Expect.equal True (Route.sameDiff location diff)
+                                        , \_ -> Expect.equal False (Route.sameScreen (Review location) (Review diff))
+                                        ]
+                                        ()
+
+                                _ ->
+                                    Expect.fail route
+                    in
+                    Expect.all
+                        (List.map (\path _ -> check path) [ "pull/7/highlights", "pull/7/highlights/ai", "pull/7/outline", "pull/7/commits/abc1234?view=outline", "commit/abc1234?view=highlights", "compare/main...next?view=highlights/ai" ])
+                        ()
             , test "keeps a selected file inside a pull request commit" <|
                 \() ->
                     let
                         location =
                             Route.selectFile "src/a.rs"
-                                { repository = Git.repositoryId "acme" "demo", target = Nothing, subject = Route.PullRequest 7 (PullCommitFiles "abc1234" Nothing) }
+                                { repository = Git.repositoryId "acme" "demo", target = Nothing, subject = Route.PullRequest 7 (PullCommitFiles "abc1234" (Route.DiffFiles Nothing)) }
                     in
                     Expect.all
-                        [ \_ -> Expect.equal (Route.PullRequest 7 (PullCommitFiles "abc1234" (Just "src/a.rs"))) location.subject
+                        [ \_ -> Expect.equal (Route.PullRequest 7 (PullCommitFiles "abc1234" (Route.DiffFiles (Just "src/a.rs")))) location.subject
                         , \_ -> Expect.equal (Review location) (routeFrom ("http://localhost:8787" ++ Route.toPath (Review location)))
                         ]
                         ()
@@ -186,9 +210,9 @@ suite =
                             Review { repository = Git.repositoryId "acme" "demo", target = Nothing, subject = Route.PullRequest 7 view }
                     in
                     Expect.all
-                        [ \_ -> Expect.equal True (Route.sameScreen (pull (PullFiles (Just "a.rs"))) (pull (PullFiles (Just "b.rs"))))
-                        , \_ -> Expect.equal False (Route.sameScreen (pull (PullFiles (Just "a.rs"))) (pull PullCommits))
-                        , \_ -> Expect.equal False (Route.sameScreen (pull (PullCommitFiles "abc1234" Nothing)) (pull (PullCommitFiles "def5678" Nothing)))
+                        [ \_ -> Expect.equal True (Route.sameScreen (pull (PullFiles (Route.DiffFiles (Just "a.rs")))) (pull (PullFiles (Route.DiffFiles (Just "b.rs")))))
+                        , \_ -> Expect.equal False (Route.sameScreen (pull (PullFiles (Route.DiffFiles (Just "a.rs")))) (pull PullCommits))
+                        , \_ -> Expect.equal False (Route.sameScreen (pull (PullCommitFiles "abc1234" (Route.DiffFiles Nothing))) (pull (PullCommitFiles "def5678" (Route.DiffFiles Nothing))))
                         , \_ -> Expect.equal False (Route.sameScreen Home Route.Settings)
                         ]
                         ()
@@ -196,7 +220,7 @@ suite =
                 \() ->
                     let
                         route =
-                            Review { repository = Git.repositoryId "sharno" "hunker", target = Nothing, subject = Route.Compare "main...feature/elm" (Just "server/src/main.rs") }
+                            Review { repository = Git.repositoryId "sharno" "hunker", target = Nothing, subject = Route.Compare "main...feature/elm" (Route.DiffFiles (Just "server/src/main.rs")) }
                     in
                     Expect.equal route (routeFrom ("http://localhost:8787" ++ Route.toPath route))
             , test "accepts only repository and review locations from pasted URLs" <|

@@ -38,12 +38,14 @@ import Hunker.Review.DiffView as DiffView exposing (SearchMode)
 import Hunker.Review.FileIndex as FileIndex
 import Hunker.Review.Highlights as Highlights
 import Hunker.Review.Landing as Landing
+import Hunker.Review.Outline as Outline
 import Hunker.Review.Session as Session
 import Hunker.Review.View.Collaboration as CollaborationView
 import Hunker.Review.View.Conversation as Conversation
 import Hunker.Review.View.Description as Description
 import Hunker.Review.View.DiffPanel as DiffPanelView
 import Hunker.Review.View.FileTree as FileTreeView
+import Hunker.Review.View.Highlights as HighlightsView
 import Hunker.Review.View.Landing as LandingView
 import Hunker.Review.View.Navigator as Navigator
 import Hunker.Review.View.Toolbar as ToolbarView
@@ -91,6 +93,7 @@ type alias ReadyReview =
     , definition : Definition.State Session.Id
     , sidebar : Navigator.Mode
     , highlights : Highlights.State
+    , outline : Outline.Model
     , hunkCursor : Maybe HunkPosition
     }
 
@@ -161,6 +164,10 @@ type ReadyMsg
     | SetHunkVisibility String String Visibility
     | ToggledSourceFold String String
     | SelectedSidebar Navigator.Mode
+    | SelectedSurface Route.Surface
+    | ToggleOutline Navigation.Symbol
+    | CollapseOutline
+    | OutlineLoaded Outline.Request (Result ApiError FullFile)
     | GenerateHighlights
     | HighlightsCompleted Highlights.Request (Result ApiError Highlights.Report)
     | SelectedThread ReviewComment
@@ -757,6 +764,36 @@ updateReady settings msg ready model =
             in
             ( { model | review = ReviewReady updated }, Effect.batch [ analysisEffect, commentsEffect ], [ change ] )
 
+        SelectedSurface surface ->
+            let
+                next =
+                    Route.selectSurface surface model.location
+            in
+            if Route.sameScreen (Route.Review model.location) (Route.Review next) then
+                unchanged model
+
+            else
+                push (canonicalLocation (List.map FileIndex.change (navigableFiles ready)) next)
+
+        ToggleOutline symbol ->
+            let
+                ( outline, request ) =
+                    Outline.toggle symbol ready.outline
+
+                load current =
+                    Api.fetchFullFile
+                        { diffUrl = Session.diffUrl ready.session, revision = ready.document.revision, path = Outline.path current }
+                        (ReadyMsg << OutlineLoaded current << Ok)
+                        (ReadyMsg << OutlineLoaded current << Err)
+            in
+            withEffect ( { ready | outline = outline }, Maybe.map load request |> Maybe.withDefault Effect.none )
+
+        CollapseOutline ->
+            set { ready | outline = Outline.collapse ready.outline }
+
+        OutlineLoaded request result ->
+            set { ready | outline = Outline.settle request result ready.outline }
+
         SelectedPullView pullView ->
             case model.location.subject of
                 PullRequest number _ ->
@@ -767,7 +804,7 @@ updateReady settings msg ready model =
                     if Route.sameScreen (Route.Review model.location) (Route.Review next) then
                         unchanged model
 
-                    else if pullView == PullFiles Nothing && Route.sameDiff model.location next then
+                    else if pullView == PullFiles (Route.DiffFiles Nothing) && Route.sameDiff model.location next then
                         push (canonicalLocation (List.map FileIndex.change (navigableFiles ready)) next)
 
                     else
@@ -1393,7 +1430,13 @@ runShortcut settings command ready model =
             change (Settings.toggleChange control (not (Settings.toggleIsOn control settings)))
 
         Keyboard.ShowHighlights ->
-            again (SelectedSidebar Navigator.Highlights)
+            again (SelectedSurface (Route.Overview Route.Deterministic))
+
+        Keyboard.ShowAi ->
+            again (SelectedSurface (Route.Overview Route.Ai))
+
+        Keyboard.ShowOutline ->
+            again (SelectedSurface (Route.Overview Route.Outline))
 
         Keyboard.ShowSymbols ->
             again (SelectedSidebar (Navigator.Symbols ""))
@@ -1485,10 +1528,15 @@ runShortcut settings command ready model =
             again (SelectedPullView PullCommits)
 
         Keyboard.ShowDescription ->
-            again (SelectedPullView PullDescription)
+            case model.location.subject of
+                PullRequest _ (PullConversation _) ->
+                    ( model, scroll "pr-description", [] )
+
+                _ ->
+                    again (SelectedPullView (PullConversation Nothing))
 
         Keyboard.ShowFiles ->
-            again (SelectedPullView (PullFiles Nothing))
+            again (SelectedSurface (Route.DiffFiles Nothing))
 
 
 opposite : Visibility -> Visibility
@@ -1712,6 +1760,7 @@ startReady settings document model =
             , definition = NotAsked
             , sidebar = Navigator.Files
             , highlights = NotAsked
+            , outline = Outline.init session
             , hunkCursor = Nothing
             }
 
@@ -1798,30 +1847,12 @@ canonicalLocation files current =
         exists path =
             List.any (.path >> (==) path) files
     in
-    case current.subject of
-        PullRequest _ (PullSince _ _ _) ->
+    case Route.surface current.subject of
+        Just (Route.DiffFiles _) ->
             selectFirst exists files current
 
-        PullRequest _ (PullConversation _) ->
+        _ ->
             current
-
-        PullRequest _ PullDescription ->
-            current
-
-        PullRequest _ PullCommits ->
-            current
-
-        PullRequest _ (PullFiles _) ->
-            selectFirst exists files current
-
-        PullRequest _ (PullCommitFiles _ _) ->
-            selectFirst exists files current
-
-        Compare _ _ ->
-            selectFirst exists files current
-
-        Commit _ _ ->
-            selectFirst exists files current
 
 
 selectFirst : (String -> Bool) -> List FileChange -> ReviewLocation -> ReviewLocation
@@ -2016,7 +2047,32 @@ readyView : Settings -> ReviewLocation -> ReadyReview -> Html Msg
 readyView settings reviewLocation ready =
     let
         workspace review =
-            div [] [ reviewStatus review, DefinitionView.view (ReadyMsg ClosedDiffOptions) (ReadyMsg << ChooseDefinition) review.definition, reviewWorkspace settings reviewLocation review ]
+            div []
+                [ reviewStatus review
+                , DefinitionView.view (ReadyMsg ClosedDiffOptions) (ReadyMsg << ChooseDefinition) review.definition
+                , case Route.surface reviewLocation.subject of
+                    Just (Route.Overview mode) ->
+                        Html.map ReadyMsg
+                            (HighlightsView.view
+                                { jump = \item -> SelectedLine item.path item.side item.line
+                                , generate = GenerateHighlights
+                                , change = ChangedSetting
+                                , select = SelectedSurface << Route.Overview
+                                , toggle = ToggleOutline
+                                , collapse = CollapseOutline
+                                , definition = FindDefinition
+                                }
+                                settings
+                                mode
+                                (Analysis.status review.analysis)
+                                (Analysis.files review.analysis)
+                                review.highlights
+                                review.outline
+                            )
+
+                    _ ->
+                        reviewWorkspace settings reviewLocation review
+                ]
     in
     main_ [ class "review-page review-grid" ]
         [ reviewHeader settings reviewLocation ready
@@ -2027,7 +2083,7 @@ readyView settings reviewLocation ready =
                     [ Description.view ready.document.author ready.document.description
                     , case ready.kind of
                         PullReview collaboration ->
-                            Conversation.view (\oid -> ReadyMsg (SelectedPullView (PullCommitFiles (Git.oidToString oid) Nothing))) anchor (Collaboration.activity collaboration)
+                            Conversation.view (\oid -> ReadyMsg (SelectedPullView (PullCommitFiles (Git.oidToString oid) (Route.DiffFiles Nothing)))) anchor (Collaboration.activity collaboration)
 
                         ChangeReview ->
                             text ""
@@ -2036,7 +2092,7 @@ readyView settings reviewLocation ready =
             PullRequest _ (PullSince from _ _) ->
                 div [ class "commit-diff-view" ]
                     [ div [ class "commit-detail" ]
-                        [ button [ type_ "button", onClick (ReadyMsg (SelectedPullView (PullFiles Nothing))) ] [ text "All files" ]
+                        [ button [ type_ "button", onClick (ReadyMsg (SelectedPullView (PullFiles (Route.DiffFiles Nothing)))) ] [ text "All files" ]
                         , h1 []
                             [ text
                                 (if ready.document.revision.baseOid == from then
@@ -2053,9 +2109,6 @@ readyView settings reviewLocation ready =
                       else
                         workspace ready
                     ]
-
-            PullRequest _ PullDescription ->
-                Description.view ready.document.author ready.document.description
 
             PullRequest _ PullCommits ->
                 commitsView ready
@@ -2135,7 +2188,7 @@ reviewHeader settings reviewLocation ready =
                                         span [ class "inbox-activity" ] [ text "Reviewed latest" ]
 
                                     else
-                                        button [ type_ "button", onClick (ReadyMsg (SelectedPullView (PullSince oid data.head Nothing))) ] [ text "Changes since your last review" ]
+                                        button [ type_ "button", onClick (ReadyMsg (SelectedPullView (PullSince oid data.head (Route.DiffFiles Nothing)))) ] [ text "Changes since your last review" ]
 
                         Failure _ error ->
                             span [ class "form-error", attribute "role" "alert" ] [ text (ApiError.message error) ]
@@ -2200,7 +2253,7 @@ landingActions =
 -}
 stackPath : ReviewLocation -> Int -> String
 stackPath reviewLocation number =
-    Route.toPath (Route.Review { repository = reviewLocation.repository, target = Nothing, subject = PullRequest number (PullFiles Nothing) })
+    Route.toPath (Route.Review { repository = reviewLocation.repository, target = Nothing, subject = PullRequest number (PullFiles (Route.DiffFiles Nothing)) })
 
 
 {-| Describes the change the way GitHub does for its subject.
@@ -2227,9 +2280,6 @@ changeSummary reviewLocation document =
 
         PullRequest _ (PullSince from head _) ->
             [ text "Comparing ", code [] [ text (Git.shortOid from) ], text " to ", code [] [ text (Git.shortOid head) ] ]
-
-        PullRequest _ PullDescription ->
-            merge
 
         PullRequest _ PullCommits ->
             merge
@@ -2330,6 +2380,9 @@ reviewToolbar settings reviewLocation ready =
     Html.map ReadyMsg
         (ToolbarView.view
             { settings = settings
+            , surface = Route.surface reviewLocation.subject
+            , selectSurface = SelectedSurface
+            , highlightCount = List.length (FileIndex.navigation (Analysis.files ready.analysis)).highlights
             , pullTabs =
                 case reviewLocation.subject of
                     PullRequest _ pullView ->
@@ -2418,9 +2471,7 @@ reviewWorkspace settings reviewLocation ready =
                     [ header [] [ strong [] [ text "Changed files" ], span [ class "count-badge" ] [ text (String.fromInt (List.length ready.document.files)) ] ]
                     , Html.map ReadyMsg
                         (Navigator.view
-                            { select = SelectedSidebar, jump = \location_ -> SelectedLine location_.path location_.side location_.line, comment = SelectedThread, generate = GenerateHighlights, change = ChangedSetting }
-                            settings
-                            ready.highlights
+                            { select = SelectedSidebar, jump = \location_ -> SelectedLine location_.path location_.side location_.line, comment = SelectedThread }
                             ready.sidebar
                             (Analysis.status ready.analysis)
                             (FileIndex.navigation (Analysis.files ready.analysis))
@@ -2562,7 +2613,10 @@ commitsView ready =
                         div [ class "page-state is-error" ] [ text (ApiError.message error) ]
 
                     Success _ commits ->
-                        div [ class "commit-list" ] (List.map commitRow commits)
+                        div [ class "pr-commits" ]
+                            [ header [ class "overview-heading" ] [ Icon.view Icon.Commit, text "Commits", span [ class "count-badge" ] [ text (String.fromInt (List.length commits)) ] ]
+                            , div [ class "pr-commit-list" ] (List.map commitRow commits)
+                            ]
 
                     NotAsked ->
                         pageState "Loading commits…"
@@ -2574,25 +2628,48 @@ commitsView ready =
 
 commitRow : PullCommit -> Html Msg
 commitRow commit =
-    button [ type_ "button", class "commit-row", onClick (ReadyMsg (SelectedPullView (PullCommitFiles (Git.oidToString commit.sha) Nothing))) ]
-        [ case commit.avatarUrl of
-            Just avatar ->
-                Html.img [ class "commit-avatar", Html.Attributes.src avatar ] []
+    let
+        lines =
+            String.lines commit.message
 
-            Nothing ->
+        subject =
+            List.head lines |> Maybe.withDefault ""
+
+        body =
+            String.join "\n" (List.drop 1 lines) |> String.trim
+
+        open =
+            ReadyMsg (SelectedPullView (PullCommitFiles (Git.oidToString commit.sha) (Route.DiffFiles Nothing)))
+    in
+    Html.article [ class "pr-commit-row" ]
+        [ div [ class "pr-commit-copy" ]
+            [ button [ type_ "button", class "pr-commit-subject", Html.Attributes.title subject, onClick open ] [ text subject ]
+            , if String.isEmpty body then
                 text ""
-        , div []
-            [ strong [] [ text commit.message ]
-            , span []
-                (case commit.authoredAt of
-                    Just authoredAt ->
-                        [ text (commit.author ++ " · "), TimeView.view authoredAt ]
+
+              else
+                Html.details [ class "pr-commit-message" ]
+                    [ Html.summary [ attribute "aria-label" ("Commit message for " ++ Git.shortOid commit.sha) ] [ text "…" ]
+                    , Html.pre [] [ text body ]
+                    ]
+            , div [ class "pr-commit-author" ]
+                [ case commit.avatarUrl of
+                    Just avatar ->
+                        Html.img [ Html.Attributes.src avatar, Html.Attributes.alt "" ] []
 
                     Nothing ->
-                        [ text commit.author ]
-                )
+                        Icon.view Icon.Commit
+                , span [] [ text commit.author ]
+                , case commit.authoredAt of
+                    Just authoredAt ->
+                        span [] [ text "committed ", TimeView.view authoredAt ]
+
+                    Nothing ->
+                        text ""
+                ]
             ]
-        , code [] [ text (Git.shortOid commit.sha) ]
+        , button [ type_ "button", class "pr-commit-sha", onClick open, Html.Attributes.title (Git.oidToString commit.sha) ]
+            [ code [] [ text (Git.shortOid commit.sha) ], Icon.view Icon.Code ]
         ]
 
 

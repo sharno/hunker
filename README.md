@@ -167,23 +167,30 @@ macros can leave a name unresolved.
 
 ### Review highlights
 
-Open **Highlights** in the file sidebar or press `h` on a PR, commit or
-comparison. With semantic analysis enabled, each badged function appears once.
-Safety and error-handling changes come first, followed by other code changes and
-examples. Click a row to jump to its diff.
+Open the **Highlights** tab or press `h` on a PR, commit or comparison. With
+semantic analysis enabled, each badged function appears once. Safety and
+error-handling changes come first, followed by other code changes and examples.
+Click a row to jump to its diff.
 
-**AI highlights** is off by default. To use it, start Ollama locally, run
-`ollama pull qwen3.5:2b` or `ollama pull qwen3.5:4b`, and select that model in
-Highlights or Settings. Click **Generate** to ask up to three review questions.
-Opening a diff never starts inference.
+Choose **AI** or press `Shift+H` to switch to local summaries. Inference is off
+by default. To use it, start Ollama locally, run `ollama pull qwen3.5:2b` or
+`ollama pull qwen3.5:4b`, and select that model in Highlights or Settings. Click
+**Generate** to summarize the selected functions. Opening a diff never starts
+inference.
 
 Hunker sends excerpts from up to three changed functions to Ollama on
 `127.0.0.1:11434`. It skips test functions and unchanged moves and gives
-priority to badged code. The panel shows the sample size. Hunker keeps a
-question only if its quoted line matches an added line in the selected function.
-Click to jump to that line in the pinned revision. Verify model suggestions
-against the diff before acting on them. They don't change the badges or post to
-GitHub.
+priority to badged code. The panel shows the sample size. Hunker keeps a summary
+only if its quoted line matches an added line in the selected function. Click to
+jump to that line in the pinned revision. Verify model suggestions against the
+diff before acting on them. They don't change the badges or post to GitHub.
+
+### Outline
+
+Press `Shift+O` on a PR, commit or comparison to see changed types and function
+signatures grouped by file. Expand a signature to read its implementation.
+Select the line number on the right to open the diff. File groups follow your
+file visibility preferences. Expanding a body leaves the diff folds alone.
 
 ### Keyboard shortcuts
 
@@ -200,7 +207,8 @@ buttons include Shift.
 | `.` / `,`                   | Next / previous unresolved thread                       |
 | `}` / `{`                   | Next / previous changed function                        |
 | `'` / `;`                   | Next / previous matching diff line                      |
-| `h`                         | Show review highlights                                  |
+| `h` / `H`                   | Deterministic / local AI highlights                     |
+| `O`                         | Outline of changed types and functions                  |
 | `s` / `o`                   | Find a symbol / open Conversation                       |
 | `v`                         | Mark the file reviewed and open the next unreviewed one |
 | `x` / `e`                   | Collapse the file / show the full file                  |
@@ -209,7 +217,7 @@ buttons include Shift.
 | `T` / `I` / `F` / `M` / `G` | Fold tests / imports / formatting / moves / generated   |
 | `g u`                       | Open Hunker updates                                     |
 | `t`                         | Filter changed files                                    |
-| `d` / `c` / `f`             | PR description / commits / changed files                |
+| `d` / `c` / `f`             | Description in Conversation / commits / changed files   |
 | `/`                         | Open a GitHub URL                                       |
 | `g c` / `g p`               | Repository code / pull requests                         |
 | `g r`                       | Review requests across repositories                     |

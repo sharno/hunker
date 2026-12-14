@@ -7,7 +7,7 @@ import Hunker.View.GitHubMarkdown as GitHubMarkdown
 
 view : String -> Maybe String -> Html msg
 view author description =
-    article [ class "pr-description", attribute "aria-label" "Pull request description" ]
+    article [ Html.Attributes.id "pr-description", class "pr-description", attribute "aria-label" "Pull request description" ]
         [ header [] [ strong [] [ text author ], text " · Description" ]
         , case description of
             Just body ->

@@ -26,6 +26,10 @@ type Icon
     | MergeQueue
     | Stack
     | Commit
+    | Discussion
+    | Diff
+    | Outline
+    | Star
     | Search
     | Gear
     | LinkExternal
@@ -113,6 +117,18 @@ name icon =
 
         Stack ->
             "stack"
+
+        Discussion ->
+            "comment-discussion"
+
+        Diff ->
+            "diff"
+
+        Outline ->
+            "list-unordered"
+
+        Star ->
+            "star"
 
         Commit ->
             "git-commit"

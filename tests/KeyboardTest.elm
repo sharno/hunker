@@ -34,7 +34,7 @@ suite =
                         |> Expect.equal [ Nothing, Just (Global ToggleHelp) ]
             , test "every page binds each key sequence once" <|
                 \() ->
-                    [ ReviewPage, PullOverview, StandaloneDiff, RepositoryPage, InboxPage, OtherPage ]
+                    [ ReviewPage, PullOverview, StandaloneDiff, StandaloneOverview, RepositoryPage, InboxPage, OtherPage ]
                         |> List.map
                             (\page ->
                                 let
@@ -43,7 +43,7 @@ suite =
                                 in
                                 List.length keys - List.length (unique keys)
                             )
-                        |> Expect.equal [ 0, 0, 0, 0, 0, 0 ]
+                        |> Expect.equal [ 0, 0, 0, 0, 0, 0, 0 ]
             , test "description and commits only offer PR navigation, standalone diffs only offer diff controls" <|
                 \() ->
                     ( press PullOverview [ "j", "f" ], press StandaloneDiff [ "j", "d" ] )

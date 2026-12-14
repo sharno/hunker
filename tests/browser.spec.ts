@@ -391,9 +391,9 @@ test("renders sanitized PR Markdown and keeps the diff reachable on mobile", asy
   await mockReviewAnalysis(page);
   await page.setViewportSize({ width: 360, height: 740 });
   await page.goto("/example/hunker/pull/42/files/src/other.ts");
-  const tab = page.getByRole("button", { name: "Description", exact: true });
+  const tab = page.getByRole("button", { name: "Conversation", exact: true });
   await tab.click();
-  await expect(page).toHaveURL("/example/hunker/pull/42/description");
+  await expect(page).toHaveURL("/example/hunker/pull/42/conversation");
   await expect(tab).toBeFocused();
   await expect(tab).toHaveAttribute("aria-pressed", "true");
   const article = page.getByRole("article", {
@@ -1852,8 +1852,8 @@ test("finds and runs commands, keeps focus in the palette and shows the matching
   await mockReviewAnalysis(page);
   await page.setViewportSize({ width: 1440, height: 850 });
   await page.goto("/example/hunker/pull/42/files/src/long.ts");
-  const tab = page.getByRole("button", { name: "Description", exact: true });
-  await expect(tab.locator("kbd")).toHaveAttribute("data-keys", "d");
+  const tab = page.getByRole("button", { name: "Conversation", exact: true });
+  await expect(tab.locator("kbd")).toHaveAttribute("data-keys", "o");
   const search = page.getByRole("combobox", { name: "Search commands" });
   const trigger = page.getByRole("button", { name: "Command palette" });
   await trigger.click();
@@ -1874,7 +1874,7 @@ test("finds and runs commands, keeps focus in the palette and shows the matching
   await expect(page.getByRole("option", { name: "Next hunk" })).toHaveCount(1);
   await search.fill("description");
   await search.press("Enter");
-  await expect(page).toHaveURL("/example/hunker/pull/42/description");
+  await expect(page).toHaveURL("/example/hunker/pull/42/conversation");
   await expect(search).toBeHidden();
   await page.setViewportSize({ width: 360, height: 720 });
   await page.keyboard.press("Control+k");
@@ -2144,6 +2144,12 @@ test("jumps to changed symbols, references, edit exceptions and matching lines",
             kind: "Function",
             label: "load",
             name: "load",
+            declaration: {
+              header: "function load(input: string)",
+              previous: "function load()",
+              firstLine: 1,
+              lastLine: 3,
+            },
             signals: [{ _tag: "Added", construct: "Unsafe", count: 1 }],
           },
           {
@@ -2151,6 +2157,7 @@ test("jumps to changed symbols, references, edit exceptions and matching lines",
             kind: "Function",
             label: "fetch",
             name: "fetch",
+            declaration: null,
             signals: [],
           },
         ],
@@ -2168,7 +2175,7 @@ test("jumps to changed symbols, references, edit exceptions and matching lines",
   await page.goto("/example/hunker/pull/42/files/src/other.ts");
   await expect(page.getByRole("button", { name: "Edits (1)" })).toBeVisible();
   await page.keyboard.press("h");
-  await expect(page.locator(".highlights-tab .count-badge")).toHaveText("1");
+  await expect(page.locator(".review-tab-picker .count-badge")).toHaveText("1");
   const firstHighlight = page
     .locator(".highlight-group .highlight-row")
     .first();
@@ -2205,6 +2212,120 @@ test("jumps to changed symbols, references, edit exceptions and matching lines",
   );
 });
 
+test("keeps long commit messages and hashes inside rows with or without avatars", async ({
+  page,
+}) => {
+  await page.route("**/api/diff?**", (route) =>
+    fulfillJson(route, reviewResponse),
+  );
+  await mockReviewAnalysis(page);
+  const subject = "Keep the subject visible " + "x".repeat(95);
+  const body = "Details " + "y".repeat(180);
+  await page.route("**/api/commits?**", (route) =>
+    fulfillJson(route, {
+      commits: [
+        null,
+        "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E",
+      ].map((avatarUrl, i) => ({
+        sha: String(i + 1).repeat(40),
+        message: subject + "\n\n" + body,
+        avatarUrl,
+        author: "reviewer",
+        authoredAt: 1,
+        htmlUrl: "https://github.com/example/hunker",
+      })),
+    }),
+  );
+  await page.goto("/example/hunker/pull/42/commits");
+  const rows = page.locator(".pr-commit-row");
+  await expect(rows).toHaveCount(2);
+  await expect(rows.first().locator(".pr-commit-subject")).toHaveText(subject);
+  await expect(rows.first().locator("pre")).toBeHidden();
+  await rows.first().locator("summary").click();
+  await expect(rows.first().locator("pre")).toHaveText(body);
+  const checkRows = async (width: number) => {
+    await page.setViewportSize({ width, height: 720 });
+    await expectNoHorizontalOverflow(page);
+    await expect(rows.locator(".pr-commit-sha:visible")).toHaveCount(2);
+    const overflow = await rows.evaluateAll((elements) =>
+      elements.map((el) => el.scrollWidth - el.clientWidth),
+    );
+    expect(Math.max(...overflow)).toBeLessThanOrEqual(LAYOUT_TOLERANCE);
+  };
+  await checkRows(1280);
+  await checkRows(360);
+  await rows.first().locator(".pr-commit-sha").click();
+  await expect(page).toHaveURL(/\/commits\/1{40}/);
+});
+
+test("outline shows signatures, lazily expands one body and jumps into the same diff", async ({
+  page,
+}) => {
+  await page.route("**/api/diff?**", (route) =>
+    fulfillJson(route, reviewResponse),
+  );
+  await mockReviewSupport(page);
+  const path = "src/long.ts";
+  let requests = 0;
+  const plain = sourcePresentation("TypeScript", []);
+  await page.route("**/api/file?**", (route) => {
+    requests++;
+    return fulfillJson(route, {
+      oldText: "",
+      newText: "function load() {\n  return 42;\n}\nconst hidden = true;",
+      presentation: { old: plain, new: plain },
+    });
+  });
+  await page.route("**/api/analysis?**", (route) =>
+    fulfillJson(route, {
+      files: [],
+      moves: [],
+      navigation: {
+        references: {},
+        groups: [],
+        symbols: [
+          {
+            name: "load",
+            label: "load",
+            kind: "Function",
+            location: { path, side: "New", line: 1 },
+            signals: [],
+            declaration: {
+              header: "function load()",
+              previous: "function load(arg)",
+              firstLine: 1,
+              lastLine: 3,
+            },
+          },
+        ],
+      },
+    }),
+  );
+  await page.setViewportSize({ width: 360, height: 720 });
+  await page.goto("/example/hunker/pull/42/outline");
+  await expect(page.locator(".decl-before")).toContainText("load(arg)");
+  await expect(page.locator(".decl-after")).toContainText("load()");
+  await expect(page.locator(".diff-panel")).toHaveCount(0);
+  expect(requests).toBe(0);
+  const expand = page.getByRole("button", { name: "Expand load" });
+  await expand.click();
+  await expect(page.locator(".outline-code")).toContainText("return 42;");
+  await expect(page.locator(".outline-code")).not.toContainText("hidden");
+  await expectNoHorizontalOverflow(page);
+  await page.getByRole("button", { name: "Collapse all" }).click();
+  await expand.click();
+  await expect(page.locator(".outline-code")).toBeVisible();
+  expect(requests).toBe(1);
+  await page.getByRole("button", { name: "View diff for load" }).click();
+  await expect(page).toHaveURL(new RegExp(diffAnchor(path) + "R1$"));
+  await page.goBack();
+  await expect(page.locator(".outline-code")).toBeVisible();
+  await page.keyboard.press("h");
+  await expect(page).toHaveURL(/\/highlights$/);
+  await page.keyboard.press("Shift+KeyO");
+  await expect(page).toHaveURL(/\/outline$/);
+});
+
 test("local highlights are on demand on a standalone commit and keep their code targets", async ({
   page,
 }) => {
@@ -2230,7 +2351,7 @@ test("local highlights are on demand on a standalone commit and keep their code 
           label: "check",
           location: { path, side: "New", line: 1 },
           change: "return true;",
-          question: "Should the caller handle missing input?",
+          summary: "Missing input now returns true.",
         },
       ],
     });
@@ -2238,6 +2359,8 @@ test("local highlights are on demand on a standalone commit and keep their code 
   await page.goto("/example/hunker/commit/" + headOid);
   await expect(page.locator(".diff-panel")).toBeVisible();
   await page.keyboard.press("h");
+  await page.getByRole("button", { name: "AI", exact: true }).click();
+  await expect(page).toHaveURL(/\?view=highlights\/ai$/);
   const selector = page.getByLabel("Local AI highlights");
   await expect(selector).toHaveValue("off");
   await expect(page.locator(".highlight-generate")).toHaveCount(0);
@@ -2250,10 +2373,14 @@ test("local highlights are on demand on a standalone commit and keep their code 
   await expect(page.locator(".highlight-ai")).toContainText("3 of 12");
   await page.setViewportSize({ width: 360, height: 720 });
   await expectNoHorizontalOverflow(page);
-  await page.getByRole("button", { name: /Should the caller/ }).click();
+  await page.getByRole("button", { name: /Missing input now/ }).click();
   await expect(page).toHaveURL(new RegExp(diffAnchor(path) + "R1$"));
+  await page.goBack();
+  await expect(page.locator(".highlight-summary")).toHaveText(
+    "Missing input now returns true.",
+  );
   await selector.selectOption("off");
-  await expect(page.locator(".highlight-question")).toHaveCount(0);
+  await expect(page.locator(".highlight-summary")).toHaveCount(0);
 });
 
 test("submits an inline comment with Ctrl+Enter", async ({ page }) => {

@@ -153,8 +153,8 @@ suite =
             \() ->
                 greetingReview
                     |> ProgramTest.clickButton "Mark reviewed"
-                    |> ProgramTest.clickButton "Description"
-                    |> ProgramTest.ensureBrowserUrl (Expect.equal "http://localhost:8787/example/hunker/pull/42/description")
+                    |> ProgramTest.clickButton "Conversation"
+                    |> ProgramTest.ensureBrowserUrl (Expect.equal "http://localhost:8787/example/hunker/pull/42/conversation")
                     |> ProgramTest.ensureViewHas [ class "pr-description" ]
                     |> ProgramTest.ensureViewHasNot [ class "diff-panel" ]
                     |> pressKeys [ "f" ]
@@ -162,7 +162,7 @@ suite =
                     |> pressKeys [ "d" ]
                     |> ProgramTest.ensureViewHas [ class "pr-description" ]
                     |> ProgramTest.expectHttpRequests "GET" reviewRequest (List.length >> Expect.equal 0)
-        , test "a deep-linked PR without a description stays on the description tab" <|
+        , test "a deep-linked PR without a description opens the combined conversation" <|
             \() ->
                 startedAt "/example/hunker/pull/42/description"
                     |> ProgramTest.simulateHttpOk "GET" "/api/settings" settingsJson
@@ -208,7 +208,9 @@ suite =
                 greetingReview
                     |> ProgramTest.simulateHttpOk "GET" analysisRequest analysisJson
                     |> pressKeys [ "h" ]
-                    |> ProgramTest.ensureViewHas [ text "AI highlights", text "No function badges in this change." ]
+                    |> ProgramTest.ensureViewHas [ text "Deterministic", text "No function badges in this change." ]
+                    |> pressKeys [ "H" ]
+                    |> ProgramTest.ensureViewHas [ text "Local model" ]
                     |> ProgramTest.ensureViewHasNot [ class "highlight-generate" ]
                     |> ProgramTest.update (Main.ReviewMsg (Review.ReadyMsg Review.GenerateHighlights))
                     |> ProgramTest.expectHttpRequests "POST" highlightsRequest (List.length >> Expect.equal 0)
@@ -217,7 +219,7 @@ suite =
                 greetingReview
                     |> ProgramTest.simulateHttpOk "GET" analysisRequest analysisJson
                     |> ProgramTest.update (reviewSetting (Settings.SetHighlightModel (Just Settings.Qwen2B)))
-                    |> pressKeys [ "h" ]
+                    |> pressKeys [ "H" ]
                     |> ProgramTest.clickButton "Generate"
                     |> ProgramTest.ensureViewHas [ text "Reading changed functions locally…" ]
                     |> ProgramTest.update (Main.ReviewMsg (Review.ReadyMsg Review.GenerateHighlights))
@@ -225,10 +227,10 @@ suite =
                     |> ProgramTest.ensureViewHas [ text "Start Ollama." ]
                     |> ProgramTest.clickButton "Retry"
                     |> ProgramTest.simulateHttpOk "POST" highlightsRequest ContractFixtures.highlights
-                    |> pressKeys [ "s", "h" ]
-                    |> ProgramTest.ensureViewHas [ text "let guard = writer.lock();", text "Does the new lock span the read?" ]
+                    |> pressKeys [ "h", "H" ]
+                    |> ProgramTest.ensureViewHas [ text "let guard = writer.lock();", text "The writer now acquires a lock." ]
                     |> ProgramTest.update (reviewSetting (Settings.SetHighlightModel (Just Settings.Qwen4B)))
-                    |> ProgramTest.expectViewHasNot [ text "Does the new lock span the read?" ]
+                    |> ProgramTest.expectViewHasNot [ text "The writer now acquires a lock." ]
         , test "collapses resolved GitHub review threads by default" <|
             \() ->
                 startedAt "/example/hunker/pull/42/files/src/greet.ts"

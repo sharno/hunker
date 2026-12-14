@@ -1,16 +1,21 @@
-module Hunker.Review.View.Highlights exposing (Actions, tab, view)
+module Hunker.Review.View.Highlights exposing (Actions, view)
 
-import Html exposing (Html, a, button, code, div, p, select, span, strong, text)
-import Html.Attributes exposing (attribute, class, disabled, href, title, type_)
+import Html exposing (Html, a, button, code, div, h1, header, p, section, select, span, strong, text)
+import Html.Attributes exposing (attribute, class, classList, disabled, href, type_)
 import Html.Events exposing (onClick)
 import Hunker.ApiError as ApiError
+import Hunker.Domain.Definition as Definition
 import Hunker.Domain.Navigation as Nav
 import Hunker.Domain.Settings as Settings exposing (Feature(..), Settings)
 import Hunker.Keyboard as Keyboard
 import Hunker.Remote exposing (Remote(..))
 import Hunker.Review.Analysis as Analysis
+import Hunker.Review.FileIndex as FileIndex exposing (FileIndex)
 import Hunker.Review.Highlights as Highlights
+import Hunker.Review.Outline as Outline
+import Hunker.Review.View.Outline as OutlineView
 import Hunker.Review.View.Signals as Signals
+import Hunker.Route exposing (OverviewMode(..))
 import Hunker.View.Settings as SettingsView
 
 
@@ -18,85 +23,103 @@ type alias Actions msg =
     { jump : Nav.Location -> msg
     , generate : msg
     , change : Settings.Change -> msg
+    , select : OverviewMode -> msg
+    , toggle : Nav.Symbol -> msg
+    , collapse : msg
+    , definition : Definition.Origin -> msg
     }
 
 
-tab : msg -> Bool -> Nav.Index -> Html msg
-tab open active index =
+view : Actions msg -> Settings -> OverviewMode -> Analysis.Status -> FileIndex -> Highlights.State -> Outline.Model -> Html msg
+view actions settings mode status files state outline =
     let
-        count =
-            List.length index.highlights
+        index =
+            FileIndex.navigation files
+
+        switch target label command =
+            button
+                [ type_ "button"
+                , classList [ ( "mode-choice", True ), ( "is-active", mode == target ) ]
+                , attribute "aria-pressed"
+                    (if mode == target then
+                        "true"
+
+                     else
+                        "false"
+                    )
+                , onClick (actions.select target)
+                ]
+                [ text label, Keyboard.hint (Keyboard.Review command) ]
+
+        heading =
+            if mode == Outline then
+                header [ class "overview-heading" ] [ h1 [] [ text "Outline" ], button [ type_ "button", class "outline-collapse", onClick actions.collapse ] [ text "Collapse all" ] ]
+
+            else
+                header [ class "overview-heading" ]
+                    [ h1 [] [ text "Highlights" ]
+                    , div [ class "highlight-switch" ]
+                        [ switch Deterministic "Deterministic" Keyboard.ShowHighlights, switch Ai "AI" Keyboard.ShowAi ]
+                    ]
+
+        content =
+            case mode of
+                Deterministic ->
+                    facts actions.jump index
+
+                Ai ->
+                    summaries actions settings state
+
+                Outline ->
+                    OutlineView.view actions settings outline (FileIndex.changes files) index.symbols
     in
-    button
-        [ type_ "button"
-        , class "highlights-tab"
-        , onClick open
-        , attribute "aria-pressed"
-            (if active then
-                "true"
+    section [ class "review-overview" ]
+        [ heading
+        , case ( settings.semantic, status ) of
+            ( Disabled, _ ) ->
+                div [ class "overview-empty" ]
+                    [ p [] [ text "Semantic analysis is off." ], button [ type_ "button", class "overview-enable", onClick (actions.change (Settings.SetSemantic Enabled)) ] [ text "Enable semantic analysis" ] ]
 
-             else
-                "false"
-            )
+            ( Enabled, Analysis.AnalysisDisabled ) ->
+                p [ class "overview-empty" ] [ text "Semantic analysis is disabled." ]
+
+            ( Enabled, Analysis.AnalysisInFlight ) ->
+                text ""
+
+            ( Enabled, Analysis.AnalysisFailure _ ) ->
+                text ""
+
+            ( Enabled, Analysis.AnalysisComplete ) ->
+                content
         ]
-        [ text "Highlights"
-        , if count > 0 then
-            span [ class "count-badge" ] [ text (String.fromInt count) ]
-
-          else
-            text ""
-        , Keyboard.hint (Keyboard.Review Keyboard.ShowHighlights)
-        ]
 
 
-view : Actions msg -> Settings -> Analysis.Status -> Nav.Index -> Highlights.State -> Html msg
-view actions settings status index state =
+facts : (Nav.Location -> msg) -> Nav.Index -> Html msg
+facts jump index =
     let
-        notice message =
-            p [ class "review-nav-empty" ] [ text message ]
-
         group label symbols =
             if List.isEmpty symbols then
                 text ""
 
             else
-                div [ class "highlight-group" ]
-                    (strong [ class "highlight-heading" ] [ text label ] :: List.map (row actions.jump) symbols)
+                section [ class "overview-box highlight-group" ]
+                    (header [ class "overview-caption" ] [ text label, span [ class "count-badge" ] [ text (String.fromInt (List.length symbols)) ] ] :: List.map (row jump) symbols)
 
         ( examples, production ) =
-            index.highlights |> List.partition (\item -> List.member "examples" (String.split "/" item.location.path))
+            List.partition (\item -> List.member "examples" (String.split "/" item.location.path)) index.highlights
 
         ( attention, rest ) =
             List.partition (\item -> List.any (Signals.tone >> (==) Signals.Attention) item.signals) production
     in
-    div [ class "review-highlights" ]
-        (case ( settings.semantic, status ) of
-            ( Disabled, _ ) ->
-                [ notice "Turn on semantic analysis to see changed functions."
-                , button [ type_ "button", class "nav-link", onClick (actions.change (Settings.SetSemantic Enabled)) ] [ text "Enable semantic analysis" ]
-                ]
+    if List.isEmpty index.highlights then
+        p [ class "overview-empty" ] [ text "No function badges in this change." ]
 
-            ( Enabled, Analysis.AnalysisDisabled ) ->
-                [ notice "Semantic analysis is disabled." ]
-
-            ( Enabled, Analysis.AnalysisFailure _ ) ->
-                [ notice "Analysis unavailable." ]
-
-            ( Enabled, Analysis.AnalysisInFlight ) ->
-                [ notice "Finding changed functions…" ]
-
-            ( Enabled, Analysis.AnalysisComplete ) ->
-                [ questions actions settings state
-                , if List.isEmpty index.highlights then
-                    notice "No function badges in this change."
-
-                  else
-                    text ""
-                , group "Review first" attention
-                , group "Other code changes" rest
-                , group "Examples" examples
-                ]
-        )
+    else
+        div [ class "overview-groups" ]
+            [ group "Review first" attention
+            , group "Other code changes" rest
+            , group "Examples" examples
+            ]
 
 
 row : (Nav.Location -> msg) -> Nav.Symbol -> Html msg
@@ -105,20 +128,22 @@ row jump item =
         [ strong [] [ text item.label ]
         , Signals.view (List.map (Tuple.pair item.label) item.signals)
         , source item.location
+        , case item.declaration of
+            Just decl ->
+                OutlineView.signature item.location.side decl
+
+            Nothing ->
+                text ""
         ]
 
 
 source : Nav.Location -> Html msg
 source location =
-    let
-        path =
-            location.path ++ ":" ++ String.fromInt location.line
-    in
-    span [ class "highlight-source", title path ] [ text path ]
+    span [ class "highlight-source" ] [ text (location.path ++ ":" ++ String.fromInt location.line) ]
 
 
-questions : Actions msg -> Settings -> Highlights.State -> Html msg
-questions actions settings state =
+summaries : Actions msg -> Settings -> Highlights.State -> Html msg
+summaries actions settings state =
     let
         busy =
             case state of
@@ -131,15 +156,14 @@ questions actions settings state =
         generate label =
             button [ type_ "button", class "highlight-generate", disabled busy, onClick actions.generate ] [ text label ]
 
-        question item =
+        summary item =
             button [ class "highlight-row", type_ "button", onClick (actions.jump item.location) ]
-                [ strong [] [ text item.label ], code [ class "highlight-change" ] [ text item.change ], span [ class "highlight-question" ] [ text item.question ], source item.location ]
+                [ strong [] [ text item.label ], source item.location, span [ class "highlight-summary" ] [ text item.summary ], code [ class "highlight-change" ] [ text item.change ] ]
 
         controls =
             div [ class "highlight-controls" ]
-                [ strong [] [ text "AI highlights" ]
-                , select [ attribute "aria-label" Settings.highlightSelect.title, disabled busy, SettingsView.onSelect Settings.highlightSelect actions.change ]
-                    (SettingsView.options Settings.highlightSelect .label settings)
+                [ strong [] [ text "Local model" ]
+                , select [ attribute "aria-label" Settings.highlightSelect.title, disabled busy, SettingsView.onSelect Settings.highlightSelect actions.change ] (SettingsView.options Settings.highlightSelect .label settings)
                 , case ( settings.highlightModel, state ) of
                     ( Nothing, _ ) ->
                         text ""
@@ -157,14 +181,14 @@ questions actions settings state =
                         generate "Generate"
                 ]
     in
-    div [ class "highlight-ai" ]
+    section [ class "overview-box highlight-ai" ]
         [ controls
         , case ( settings.highlightModel, state ) of
             ( Nothing, _ ) ->
-                text ""
+                p [] [ text "Choose a model to summarize changes locally with Ollama. ", a [ href "/settings" ] [ text "Setup" ] ]
 
             ( Just _, NotAsked ) ->
-                p [] [ text "Uses local Ollama on demand. ", a [ href "/settings" ] [ text "Setup" ] ]
+                p [] [ text "Generate summaries for up to three changed functions using local Ollama. ", a [ href "/settings" ] [ text "Setup" ] ]
 
             ( Just _, Loading _ ) ->
                 p [ attribute "role" "status" ] [ text "Reading changed functions locally…" ]
@@ -177,10 +201,10 @@ questions actions settings state =
                     (p [ attribute "role" "status" ]
                         [ text
                             ((if List.isEmpty report.items then
-                                "No questions matched added lines. "
+                                "No summaries matched added lines. "
 
                               else
-                                "Review questions · "
+                                "AI summaries · "
                              )
                                 ++ String.fromInt report.sampled
                                 ++ " of "
@@ -188,6 +212,6 @@ questions actions settings state =
                                 ++ " eligible functions sampled"
                             )
                         ]
-                        :: List.map question report.items
+                        :: List.map summary report.items
                     )
         ]

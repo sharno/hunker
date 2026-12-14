@@ -2,6 +2,7 @@ module Hunker.Route exposing
     ( FilesLocation
     , GithubInputError(..)
     , OpenFile
+    , OverviewMode(..)
     , PullRequestRef
     , PullView(..)
     , RepositoryLocation
@@ -10,6 +11,7 @@ module Hunker.Route exposing
     , ReviewSubject(..)
     , Route(..)
     , Search(..)
+    , Surface(..)
     , blobUrl
     , diffUrl
     , fromGithubString
@@ -20,7 +22,9 @@ module Hunker.Route exposing
     , sameDiff
     , sameScreen
     , selectFile
+    , selectSurface
     , selectedPath
+    , surface
     , toPath
     )
 
@@ -86,17 +90,27 @@ type alias ReviewLocation =
 -}
 type ReviewSubject
     = PullRequest Int PullView
-    | Compare String (Maybe String)
-    | Commit String (Maybe String)
+    | Compare String Surface
+    | Commit String Surface
 
 
 type PullView
-    = PullFiles (Maybe String)
+    = PullFiles Surface
     | PullConversation (Maybe String)
-    | PullSince Oid Oid (Maybe String)
-    | PullDescription
+    | PullSince Oid Oid Surface
     | PullCommits
-    | PullCommitFiles String (Maybe String)
+    | PullCommitFiles String Surface
+
+
+type Surface
+    = DiffFiles (Maybe String)
+    | Overview OverviewMode
+
+
+type OverviewMode
+    = Deterministic
+    | Ai
+    | Outline
 
 
 type alias PullRequestRef =
@@ -182,16 +196,25 @@ parseSegments segments options =
                         ( PullRequest _ (PullConversation _), _ ) ->
                             Nothing
 
-                        ( PullRequest _ PullDescription, _ ) ->
-                            Nothing
-
                         ( PullRequest _ PullCommits, _ ) ->
                             Nothing
 
                         _ ->
                             options.target
             in
-            Just (Review { repository = Git.repositoryId owner name, subject = subject, target = target })
+            Just
+                (Review
+                    { repository = Git.repositoryId owner name
+                    , subject = subject
+                    , target =
+                        case surface subject of
+                            Just (Overview _) ->
+                                Nothing
+
+                            _ ->
+                                target
+                    }
+                )
 
         files ref path =
             FilesView { ref = ref, file = Maybe.map (\filePath -> { path = filePath, line = options.line }) path, search = options.search }
@@ -218,10 +241,10 @@ parseSegments segments options =
                 |> Maybe.andThen (review owner name)
 
         owner :: name :: "compare" :: ((_ :: _) as range) ->
-            review owner name (Compare (String.join "/" range) options.file)
+            review owner name (Compare (String.join "/" range) options.surface)
 
         [ owner, name, "commit", sha ] ->
-            review owner name (Commit sha options.file)
+            review owner name (Commit sha options.surface)
 
         owner :: name :: "blob" :: reference :: ((_ :: _) as filePath) ->
             repository owner name (files (Just reference) (Just (String.join "/" filePath)))
@@ -253,35 +276,44 @@ parsePull rest options =
                 Just (PullConversation options.conversation)
 
             else if options.description then
-                Just PullDescription
+                Just (PullConversation Nothing)
 
             else
-                Just (PullFiles options.file)
+                Just (PullFiles options.surface)
+
+        [ "highlights" ] ->
+            Just (PullFiles (Overview Deterministic))
+
+        [ "highlights", "ai" ] ->
+            Just (PullFiles (Overview Ai))
+
+        [ "outline" ] ->
+            Just (PullFiles (Overview Outline))
 
         [ "files" ] ->
-            Just (PullFiles options.file)
+            Just (PullFiles options.surface)
 
         -- GitHub's newer pull request page calls the files tab `changes`.
         [ "changes" ] ->
-            Just (PullFiles options.file)
+            Just (PullFiles options.surface)
 
         "files" :: ((_ :: _) as path) ->
-            Just (PullFiles (Just (String.join "/" path)))
+            Just (PullFiles (DiffFiles (Just (String.join "/" path))))
 
         [ "conversation" ] ->
             Just (PullConversation options.conversation)
 
         [ "since", from, head ] ->
-            Maybe.map2 (\base tip -> PullSince base tip options.file) (Git.oidFromString from) (Git.oidFromString head)
+            Maybe.map2 (\base tip -> PullSince base tip options.surface) (Git.oidFromString from) (Git.oidFromString head)
 
         [ "description" ] ->
-            Just PullDescription
+            Just (PullConversation Nothing)
 
         [ "commits" ] ->
             Just PullCommits
 
         [ "commits", sha ] ->
-            Just (PullCommitFiles sha options.file)
+            Just (PullCommitFiles sha options.surface)
 
         _ ->
             Nothing
@@ -365,8 +397,13 @@ reviewPath location =
         prefix =
             repositoryPrefix location.repository
 
-        withFile file path =
-            path ++ Url.Builder.toQuery (List.map (Url.Builder.string "file") (maybeToList file))
+        withFile viewMode path =
+            case viewMode of
+                DiffFiles file ->
+                    path ++ Url.Builder.toQuery (List.map (Url.Builder.string "file") (maybeToList file))
+
+                Overview mode ->
+                    path ++ "?view=" ++ overviewPath mode
     in
     case location.subject of
         PullRequest number view ->
@@ -375,10 +412,13 @@ reviewPath location =
                     prefix ++ "/pull/" ++ String.fromInt number
             in
             case view of
-                PullFiles Nothing ->
+                PullFiles (Overview mode) ->
+                    pull ++ "/" ++ overviewPath mode
+
+                PullFiles (DiffFiles Nothing) ->
                     pull ++ "/files"
 
-                PullFiles (Just path) ->
+                PullFiles (DiffFiles (Just path)) ->
                     pull ++ "/files/" ++ encodePath path
 
                 PullConversation anchor ->
@@ -386,9 +426,6 @@ reviewPath location =
 
                 PullSince from head file ->
                     withFile file (pull ++ "/since/" ++ Git.oidToString from ++ "/" ++ Git.oidToString head)
-
-                PullDescription ->
-                    pull ++ "/description"
 
                 PullCommits ->
                     pull ++ "/commits"
@@ -473,34 +510,17 @@ screen route =
 
 deselect : ReviewLocation -> ReviewLocation
 deselect location =
-    { location
-        | target = Nothing
-        , subject =
-            case location.subject of
-                PullRequest number (PullFiles _) ->
-                    PullRequest number (PullFiles Nothing)
+    case location.subject of
+        PullRequest number (PullConversation _) ->
+            { location | subject = PullRequest number (PullConversation Nothing), target = Nothing }
 
-                PullRequest number (PullConversation _) ->
-                    PullRequest number (PullConversation Nothing)
+        _ ->
+            case surface location.subject of
+                Just (DiffFiles _) ->
+                    selectSurface (DiffFiles Nothing) location
 
-                PullRequest number (PullSince from head _) ->
-                    PullRequest number (PullSince from head Nothing)
-
-                PullRequest number PullDescription ->
-                    PullRequest number PullDescription
-
-                PullRequest number PullCommits ->
-                    PullRequest number PullCommits
-
-                PullRequest number (PullCommitFiles sha _) ->
-                    PullRequest number (PullCommitFiles sha Nothing)
-
-                Compare range _ ->
-                    Compare range Nothing
-
-                Commit sha _ ->
-                    Commit sha Nothing
-    }
+                _ ->
+                    location
 
 
 {-| The pull request whose own head this location shows. A commit selected
@@ -518,9 +538,6 @@ pullRequest location =
 
         PullRequest _ (PullSince _ _ _) ->
             Nothing
-
-        PullRequest number PullDescription ->
-            Just { repository = location.repository, number = number }
 
         PullRequest number PullCommits ->
             Just { repository = location.repository, number = number }
@@ -558,63 +575,62 @@ reviewLabel location =
             String.left 7 sha
 
 
-selectedPath : ReviewLocation -> Maybe String
-selectedPath location =
-    case location.subject of
-        PullRequest _ (PullFiles path) ->
-            path
+surface : ReviewSubject -> Maybe Surface
+surface subject =
+    case subject of
+        PullRequest _ (PullFiles view) ->
+            Just view
 
         PullRequest _ (PullConversation _) ->
             Nothing
 
-        PullRequest _ (PullSince _ _ path) ->
-            path
-
-        PullRequest _ PullDescription ->
-            Nothing
+        PullRequest _ (PullSince _ _ view) ->
+            Just view
 
         PullRequest _ PullCommits ->
             Nothing
 
-        PullRequest _ (PullCommitFiles _ path) ->
+        PullRequest _ (PullCommitFiles _ view) ->
+            Just view
+
+        Compare _ view ->
+            Just view
+
+        Commit _ view ->
+            Just view
+
+
+selectedPath : ReviewLocation -> Maybe String
+selectedPath location =
+    case surface location.subject of
+        Just (DiffFiles path) ->
             path
 
-        Compare _ path ->
-            path
-
-        Commit _ path ->
-            path
+        _ ->
+            Nothing
 
 
-{-| Selecting a file from the description or commit list opens the files view.
--}
 selectFile : String -> ReviewLocation -> ReviewLocation
-selectFile path location =
-    let
-        selected =
-            Just path
-    in
+selectFile path =
+    selectSurface (DiffFiles (Just path))
+
+
+{-| Keep the pinned revision when switching tabs inside a commit or comparison.
+-}
+selectSurface : Surface -> ReviewLocation -> ReviewLocation
+selectSurface selected location =
     { location
         | target = Nothing
         , subject =
             case location.subject of
-                PullRequest number (PullFiles _) ->
-                    PullRequest number (PullFiles selected)
-
-                PullRequest number (PullConversation _) ->
-                    PullRequest number (PullFiles selected)
-
                 PullRequest number (PullSince from head _) ->
                     PullRequest number (PullSince from head selected)
 
-                PullRequest number PullDescription ->
-                    PullRequest number (PullFiles selected)
-
-                PullRequest number PullCommits ->
-                    PullRequest number (PullFiles selected)
-
                 PullRequest number (PullCommitFiles sha _) ->
                     PullRequest number (PullCommitFiles sha selected)
+
+                PullRequest number _ ->
+                    PullRequest number (PullFiles selected)
 
                 Compare range _ ->
                     Compare range selected
@@ -622,6 +638,19 @@ selectFile path location =
                 Commit sha _ ->
                     Commit sha selected
     }
+
+
+overviewPath : OverviewMode -> String
+overviewPath mode =
+    case mode of
+        Deterministic ->
+            "highlights"
+
+        Ai ->
+            "highlights/ai"
+
+        Outline ->
+            "outline"
 
 
 decodedSegments : String -> Maybe (List String)
@@ -659,6 +688,7 @@ type alias QueryOptions =
     , conversation : Maybe String
     , description : Bool
     , file : Maybe String
+    , surface : Surface
     , line : Maybe Target.BlobRange
     }
 
@@ -709,6 +739,19 @@ queryOptions query fragment =
             |> Maybe.andThen Requests.scopeFromString
             |> Maybe.withDefault Requests.All
     , file = find "file"
+    , surface =
+        case find "view" of
+            Just "highlights" ->
+                Overview Deterministic
+
+            Just "highlights/ai" ->
+                Overview Ai
+
+            Just "outline" ->
+                Overview Outline
+
+            _ ->
+                DiffFiles (find "file")
     , line = Maybe.andThen Target.parseBlob fragment
     , target = Maybe.andThen Target.parse fragment
     , conversation =

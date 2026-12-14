@@ -95,9 +95,6 @@ reviewUrl location =
                     Route.pullRequestUrl { repository = location.repository, number = number }
             in
             case view of
-                PullDescription ->
-                    pull
-
                 PullConversation anchor ->
                     pull ++ (anchor |> Maybe.map ((++) "#") |> Maybe.withDefault "")
 

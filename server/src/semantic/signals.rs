@@ -288,6 +288,56 @@ fn construct_changes(
         .collect()
 }
 
+/// Keep type layouts visible, but never copy method implementations into
+/// an outline. An arrow function can have an expression as its entire body.
+pub(super) fn declaration(parsed: &Parsed, unit: &AstUnit) -> Option<String> {
+    let version = Version { unit, parsed };
+    let node = version.node()?;
+    if unit.callable
+        || matches!(
+            unit.kind.as_str(),
+            "class_definition"
+                | "class_declaration"
+                | "abstract_class_declaration"
+                | "decorated_definition"
+                | "trait_item"
+        )
+    {
+        let end = Version::body_start(node).unwrap_or(unit.node.end);
+        return parsed
+            .source
+            .get(unit.node.start..end)
+            .map(|s| s.trim().to_owned());
+    }
+
+    // A type's fields are part of its public shape. Leave documentation
+    // for the expanded view, using grammar spans so literals stay intact.
+    let source = &parsed.source;
+    let (tail, mut layout) = preorder(node)
+        .into_iter()
+        .filter(|n| n.kind().contains("comment"))
+        .fold(
+            (unit.node.start, String::new()),
+            |(start, mut text), comment| {
+                if comment.start_byte() < start {
+                    return (start, text);
+                }
+                text.push_str(&source[start..comment.start_byte()]);
+                text.push(' ');
+                (comment.end_byte(), text)
+            },
+        );
+    layout.push_str(&source[tail..unit.node.end]);
+    Some(
+        layout
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>()
+            .join(" "),
+    )
+}
+
 impl<'a> Version<'a> {
     /// The unit's own node; its attributes are siblings outside it.
     fn node(self) -> Option<tree_sitter::Node<'a>> {
@@ -390,6 +440,24 @@ impl<'a> Version<'a> {
         }
     }
 
+    fn body_start(node: tree_sitter::Node<'a>) -> Option<usize> {
+        let definition = if node.kind() == "decorated_definition" {
+            node.child_by_field_name("definition")?
+        } else {
+            node
+        };
+        let body = match definition.kind() {
+            "lexical_declaration" | "variable_declaration" => preorder(definition)
+                .into_iter()
+                .filter(|candidate| {
+                    matches!(candidate.kind(), "arrow_function" | "function_expression")
+                })
+                .find_map(|candidate| candidate.child_by_field_name("body")),
+            _ => definition.child_by_field_name("body"),
+        };
+        body.map(|body| body.start_byte())
+    }
+
     /// The declaration's tokens before its body, without comments or the
     /// visibility that `visibility` reports on its own.
     fn signature(self, node: tree_sitter::Node<'a>) -> Vec<&'a str> {
@@ -398,10 +466,7 @@ impl<'a> Version<'a> {
         } else {
             node
         };
-        let body = preorder(definition)
-            .into_iter()
-            .find_map(|candidate| candidate.child_by_field_name("body"))
-            .map_or(definition.end_byte(), |body| body.start_byte());
+        let body = Self::body_start(definition).unwrap_or(definition.end_byte());
         preorder(definition)
             .into_iter()
             .filter(|leaf| leaf.child_count() == 0 && leaf.end_byte() <= body)

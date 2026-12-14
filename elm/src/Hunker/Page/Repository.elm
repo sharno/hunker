@@ -698,7 +698,7 @@ update msg model =
 
         SelectedCommit commit ->
             ( model
-            , Effect.PushUrl (Route.toPath (Route.Review { repository = model.repository, target = Nothing, subject = Route.Commit (Git.oidToString commit.sha) Nothing }))
+            , Effect.PushUrl (Route.toPath (Route.Review { repository = model.repository, target = Nothing, subject = Route.Commit (Git.oidToString commit.sha) (Route.DiffFiles Nothing) }))
             )
 
         PollSourceControl _ ->

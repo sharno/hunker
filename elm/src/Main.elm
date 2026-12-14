@@ -368,30 +368,27 @@ keyboardPage : Page -> Keyboard.Page
 keyboardPage page =
     case page of
         ReviewPage review ->
-            case (Review.location review).subject of
-                Route.PullRequest _ Route.PullDescription ->
-                    Keyboard.PullOverview
+            let
+                subject =
+                    (Review.location review).subject
 
-                Route.PullRequest _ (Route.PullConversation _) ->
-                    Keyboard.PullOverview
+                forSurface diff overview =
+                    case Route.surface subject of
+                        Just (Route.DiffFiles _) ->
+                            diff
 
-                Route.PullRequest _ (Route.PullSince _ _ _) ->
-                    Keyboard.ReviewPage
-
-                Route.PullRequest _ Route.PullCommits ->
-                    Keyboard.PullOverview
-
-                Route.PullRequest _ (Route.PullFiles _) ->
-                    Keyboard.ReviewPage
-
-                Route.PullRequest _ (Route.PullCommitFiles _ _) ->
-                    Keyboard.ReviewPage
+                        _ ->
+                            overview
+            in
+            case subject of
+                Route.PullRequest _ _ ->
+                    forSurface Keyboard.ReviewPage Keyboard.PullOverview
 
                 Route.Commit _ _ ->
-                    Keyboard.StandaloneDiff
+                    forSurface Keyboard.StandaloneDiff Keyboard.StandaloneOverview
 
                 Route.Compare _ _ ->
-                    Keyboard.StandaloneDiff
+                    forSurface Keyboard.StandaloneDiff Keyboard.StandaloneOverview
 
         RepositoryPage _ ->
             Keyboard.RepositoryPage

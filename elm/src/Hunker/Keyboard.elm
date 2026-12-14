@@ -76,6 +76,8 @@ type ReviewCommand
     | ToggleInline
     | ToggleOption Settings.Toggle
     | ShowHighlights
+    | ShowOutline
+    | ShowAi
     | ShowSymbols
     | ShowConversation
     | NextUnreviewed
@@ -111,6 +113,7 @@ type Page
     = ReviewPage
     | PullOverview
     | StandaloneDiff
+    | StandaloneOverview
     | RepositoryPage
     | InboxPage
     | OtherPage
@@ -165,6 +168,15 @@ globalBindings =
     ]
 
 
+surfaceBindings : List Binding
+surfaceBindings =
+    [ { keys = Key "f", command = Review ShowFiles, description = "Show the changed files" }
+    , { keys = Key "h", command = Review ShowHighlights, description = "Show deterministic highlights" }
+    , { keys = Key "H", command = Review ShowAi, description = "Show AI highlights" }
+    , { keys = Key "O", command = Review ShowOutline, description = "Show the outline" }
+    ]
+
+
 reviewBindings : List Binding
 reviewBindings =
     [ { keys = Key "j", command = Review NextFile, description = "Next file" }
@@ -175,7 +187,6 @@ reviewBindings =
     , { keys = Then "g" "e", command = Review ShowEdits, description = "Show repeated edits" }
     , { keys = Key "a", command = Review ToggleScope, description = "Switch between one file and full diff" }
     , { keys = Key "l", command = Review ToggleInline, description = "Cycle inline diff mode" }
-    , { keys = Key "h", command = Review ShowHighlights, description = "Show review highlights" }
     , { keys = Key "s", command = Review ShowSymbols, description = "Find a changed symbol" }
     , { keys = Key "]", command = Review NextUnreviewed, description = "Next unreviewed file" }
     , { keys = Key "[", command = Review PreviousUnreviewed, description = "Previous unreviewed file" }
@@ -246,7 +257,6 @@ pullBindings =
     , { keys = Key ",", command = Review PreviousThread, description = "Previous unresolved thread" }
     , { keys = Key "c", command = Review ShowCommits, description = "Show the commits" }
     , { keys = Key "d", command = Review ShowDescription, description = "Show the pull request description" }
-    , { keys = Key "f", command = Review ShowFiles, description = "Show the changed files" }
     ]
 
 
@@ -277,13 +287,16 @@ sections page =
     { title = "Everywhere", bindings = List.filter available globalBindings }
         :: (case page of
                 ReviewPage ->
-                    [ { title = "Reviewing a change", bindings = refresh :: (reviewBindings ++ pullBindings ++ pullDiffBindings) } ]
+                    [ { title = "Reviewing a change", bindings = refresh :: (surfaceBindings ++ reviewBindings ++ pullBindings ++ pullDiffBindings) } ]
 
                 PullOverview ->
-                    [ { title = "Pull request", bindings = refresh :: pullBindings } ]
+                    [ { title = "Pull request", bindings = refresh :: (surfaceBindings ++ pullBindings) } ]
 
                 StandaloneDiff ->
-                    [ { title = "Reviewing a change", bindings = refresh :: reviewBindings } ]
+                    [ { title = "Reviewing a change", bindings = refresh :: (surfaceBindings ++ reviewBindings) } ]
+
+                StandaloneOverview ->
+                    [ { title = "Reviewing a change", bindings = refresh :: surfaceBindings } ]
 
                 RepositoryPage ->
                     [ { title = "Browsing a repository", bindings = repositoryBindings } ]
@@ -465,7 +478,7 @@ label key =
 
 allBindings : List Binding
 allBindings =
-    globalBindings ++ [ refresh ] ++ reviewBindings ++ pullBindings ++ pullDiffBindings ++ repositoryBindings ++ inboxBindings
+    globalBindings ++ [ refresh ] ++ surfaceBindings ++ reviewBindings ++ pullBindings ++ pullDiffBindings ++ repositoryBindings ++ inboxBindings
 
 
 bindingFor : Command -> List Binding -> Maybe Binding

@@ -7,13 +7,13 @@ import Hunker.Domain.FileRole as FileRole
 import Hunker.Domain.Settings as Settings exposing (Change, Settings, Toggle(..))
 import Hunker.Keyboard as Keyboard
 import Hunker.Review.DiffView exposing (SearchMode(..))
-import Hunker.Route exposing (PullView(..))
+import Hunker.Route exposing (OverviewMode(..), PullView(..), Surface(..))
 import Hunker.View.Icon as Icon
 import Hunker.View.Settings as SettingsView
 import Json.Decode as Decode
 
 
-{-| Files, description and commits share one pull request.
+{-| Files, conversation and commits share one pull request.
 -}
 type alias PullTabs msg =
     { current : PullView
@@ -23,6 +23,9 @@ type alias PullTabs msg =
 
 type alias Config msg =
     { settings : Settings
+    , surface : Maybe Surface
+    , selectSurface : Surface -> msg
+    , highlightCount : Int
     , pullTabs : Maybe (PullTabs msg)
     , filter : String
     , searchMode : SearchMode
@@ -39,30 +42,44 @@ type alias Config msg =
 view : Config msg -> Html msg
 view config =
     let
+        filesActive =
+            case config.surface of
+                Just (DiffFiles _) ->
+                    True
+
+                _ ->
+                    False
+
+        files =
+            segment Icon.Diff Keyboard.ShowFiles filesActive (config.selectSurface (DiffFiles Nothing)) "Files"
+
+        primary =
+            case config.pullTabs of
+                Just pull ->
+                    [ segment Icon.Discussion Keyboard.ShowConversation (isConversation pull.current) (pull.select (PullConversation Nothing)) "Conversation"
+                    , files
+                    , segment Icon.Commit Keyboard.ShowCommits (pull.current == PullCommits) (pull.select PullCommits) "Commits"
+                    ]
+
+                Nothing ->
+                    [ files ]
+
+        highlighted =
+            List.member config.surface [ Just (Overview Deterministic), Just (Overview Ai) ]
+
         tabs =
             div [ class "review-tab-picker" ]
-                (case config.pullTabs of
-                    Just pull ->
-                        [ segment Keyboard.ShowDescription (pull.current == PullDescription) (pull.select PullDescription) "Description"
-                        , segment Keyboard.ShowConversation (isConversation pull.current) (pull.select (PullConversation Nothing)) "Conversation"
-                        , segment Keyboard.ShowFiles (showsFiles pull.current) (pull.select (PullFiles Nothing)) "Files"
-                        , segment Keyboard.ShowCommits (pull.current == PullCommits) (pull.select PullCommits) "Commits"
-                        ]
-
-                    Nothing ->
-                        [ span [ class "segmented-button is-active" ] [ text "Files" ] ]
+                (primary
+                    ++ [ tab Icon.Star Keyboard.ShowHighlights highlighted (config.selectSurface (Overview Deterministic)) "Highlights" config.highlightCount
+                       , segment Icon.Outline Keyboard.ShowOutline (config.surface == Just (Overview Outline)) (config.selectSurface (Overview Outline)) "Outline"
+                       ]
                 )
     in
-    case config.pullTabs of
-        Just pull ->
-            if showsFiles pull.current then
-                diffToolbar config tabs
+    if filesActive then
+        diffToolbar config tabs
 
-            else
-                section [ class "compact-review-toolbar" ] [ tabs ]
-
-        Nothing ->
-            diffToolbar config tabs
+    else
+        section [ class "compact-review-toolbar" ] [ tabs ]
 
 
 isConversation : PullView -> Bool
@@ -72,28 +89,6 @@ isConversation current =
             True
 
         _ ->
-            False
-
-
-showsFiles : PullView -> Bool
-showsFiles current =
-    case current of
-        PullFiles _ ->
-            True
-
-        PullCommitFiles _ _ ->
-            True
-
-        PullSince _ _ _ ->
-            True
-
-        PullConversation _ ->
-            False
-
-        PullDescription ->
-            False
-
-        PullCommits ->
             False
 
 
@@ -237,8 +232,13 @@ shortToggle control =
             "Top bar"
 
 
-segment : Keyboard.ReviewCommand -> Bool -> msg -> String -> Html msg
-segment command active message labelText =
+segment : Icon.Icon -> Keyboard.ReviewCommand -> Bool -> msg -> String -> Html msg
+segment icon command active message labelText =
+    tab icon command active message labelText 0
+
+
+tab : Icon.Icon -> Keyboard.ReviewCommand -> Bool -> msg -> String -> Int -> Html msg
+tab icon command active message labelText count =
     button
         [ type_ "button"
         , classList [ ( "segmented-button", True ), ( "is-active", active ) ]
@@ -251,7 +251,15 @@ segment command active message labelText =
             )
         , onClick message
         ]
-        [ text labelText, Keyboard.hint (Keyboard.Review command) ]
+        [ Icon.view icon
+        , text labelText
+        , if count > 0 then
+            span [ class "count-badge", attribute "aria-hidden" "true" ] [ text (String.fromInt count) ]
+
+          else
+            text ""
+        , Keyboard.hint (Keyboard.Review command)
+        ]
 
 
 onSearchMode : (SearchMode -> msg) -> Html.Attribute msg

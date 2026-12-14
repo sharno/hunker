@@ -2,7 +2,7 @@
 //! matches are candidates, not type resolution. They never hide a change.
 use super::{
     Parsed, PreparedFile, PreparedReview, TreeState, identifier,
-    signals::{Signal, Signals},
+    signals::{Signal, Signals, declaration},
 };
 use crate::{
     file_role::FileRole,
@@ -25,6 +25,16 @@ pub struct Symbol {
     pub kind: Kind,
     pub location: Location,
     pub signals: Vec<Signal>,
+    pub declaration: Option<Declaration>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Declaration {
+    pub header: String,
+    pub previous: Option<String>,
+    pub first_line: usize,
+    pub last_line: usize,
 }
 #[derive(Debug, Serialize, PartialEq, Eq)]
 pub enum Kind {
@@ -168,6 +178,8 @@ impl Source<'_> {
                         "struct_item"
                             | "trait_item"
                             | "type_item"
+                            | "associated_type"
+                            | "decorated_definition"
                             | "enum_item"
                             | "union_item"
                             | "class_definition"
@@ -184,7 +196,19 @@ impl Source<'_> {
                         Kind::Value
                     };
                     let label = unit.qualified();
+                    let declaration = match kind {
+                        Kind::Value => None,
+                        Kind::Type | Kind::Function => {
+                            declaration(parsed, unit).map(|header| Declaration {
+                                header,
+                                previous: None,
+                                first_line: unit.range.start_line,
+                                last_line: unit.range.end_line,
+                            })
+                        }
+                    };
                     Some(Symbol {
+                        declaration,
                         signals: signals.of(self.path, side, &label),
                         name: unit.label.clone(),
                         label,
@@ -199,18 +223,47 @@ impl Source<'_> {
                 .collect::<Vec<_>>()
         };
         let new = changed(Side::New, self.after);
-        let present = self
-            .after
-            .units
+        let old = changed(Side::Old, self.before);
+        // Pair only unambiguous declarations. An edit that only deletes
+        // lines has no new-side jump target, so keep its base-side row.
+        let count = |symbols: &[Symbol]| {
+            symbols.iter().fold(BTreeMap::new(), |mut counts, symbol| {
+                *counts.entry(symbol.label.clone()).or_insert(0usize) += 1;
+                counts
+            })
+        };
+        let current = count(&new);
+        let prior = count(&old);
+        let headers = old
             .iter()
-            .map(super::AstUnit::qualified)
-            .collect::<BTreeSet<_>>();
-        new.into_iter()
-            .chain(
-                changed(Side::Old, self.before)
-                    .into_iter()
-                    .filter(|s| !present.contains(&s.label)),
-            )
+            .filter_map(|symbol| {
+                let header = &symbol.declaration.as_ref()?.header;
+                Some((symbol.label.as_str(), header))
+            })
+            .collect::<BTreeMap<_, _>>();
+        let paired = new
+            .into_iter()
+            .map(|symbol| {
+                let declaration = symbol.declaration.map(|decl| {
+                    let previous = headers
+                        .get(symbol.label.as_str())
+                        .filter(|header| {
+                            current.get(&symbol.label) == Some(&1)
+                                && prior.get(&symbol.label) == Some(&1)
+                                && **header != &decl.header
+                        })
+                        .map(|header| (*header).clone());
+                    Declaration { previous, ..decl }
+                });
+                Symbol {
+                    declaration,
+                    ..symbol
+                }
+            })
+            .collect::<Vec<_>>();
+        paired
+            .into_iter()
+            .chain(old.into_iter().filter(|s| !current.contains_key(&s.label)))
             .collect()
     }
 
@@ -364,6 +417,42 @@ fn call_change(left: &str, right: &str) -> Option<(String, String)> {
 mod tests {
     use super::*;
     use crate::types::{FilePair, FileStatus};
+
+    #[test]
+    fn outline_keeps_types_and_multiline_signatures_without_function_bodies() {
+        let headers = |name: &str, source: &str| {
+            let parsed = super::super::parse_units(
+                crate::language::LanguageSpec::for_path(name).unwrap(),
+                source,
+            );
+            parsed
+                .units
+                .iter()
+                .filter_map(|unit| declaration(&parsed, unit))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            headers(
+                "file.rs",
+                "struct Row {\n/// stable ID\nid: u32,\n}\npub async fn read(\n id: u32\n) -> Row { lookup(id) }"
+            ),
+            [
+                "struct Row { id: u32, }",
+                "pub async fn read(\n id: u32\n) -> Row"
+            ]
+        );
+        assert_eq!(
+            headers("file.ts", "const read = (id: number) => lookup(id);"),
+            ["const read = (id: number) =>"]
+        );
+        assert_eq!(
+            headers(
+                "file.py",
+                "@external\ndef read(key):\n    return lookup(key)"
+            ),
+            ["@external\ndef read(key):"]
+        );
+    }
 
     #[test]
     fn ignores_declarations_and_ambiguous_edits() {

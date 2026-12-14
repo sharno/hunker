@@ -19,6 +19,7 @@ import Hunker.Review.DiffView as DiffView
 import Hunker.Review.FileIndex as FileIndex
 import Hunker.Review.Highlights as Highlights
 import Hunker.Review.Landing as Landing
+import Hunker.Review.Outline as Outline
 import Hunker.Review.Session as Session
 import Hunker.Route as Route
 import Hunker.SemanticMove exposing (Endpoint(..))
@@ -64,6 +65,67 @@ suite =
                                                     , \_ -> Expect.equal (Just request) (Highlights.begin first Qwen2B loaded)
                                                     ]
                                                     ()
+        , test "outline shares a file, discards stale results and keeps a closed body closed when the response arrives" <|
+            \() ->
+                withSessions <|
+                    \first second ->
+                        let
+                            symbol name =
+                                { label = name
+                                , name = name
+                                , kind = Navigation.Function
+                                , signals = []
+                                , declaration = Nothing
+                                , location = { path = "a.ts", side = Diff.NewSide, line = 1 }
+                                }
+
+                            a =
+                                symbol "a"
+
+                            b =
+                                symbol "b"
+
+                            ( pending, request ) =
+                                Outline.toggle a (Outline.init first)
+
+                            ( another, shared ) =
+                                Outline.toggle b pending
+
+                            ( other, _ ) =
+                                Outline.toggle a (Outline.init second)
+
+                            full =
+                                { oldText = "old", newText = "new", presentation = Source.filePresentation Source.unsupported Source.unsupported }
+                        in
+                        expectJust "outline request" request <|
+                            \started ->
+                                let
+                                    loaded =
+                                        Outline.settle started (Ok full) (Outline.collapse another)
+
+                                    ( reopened, repeat ) =
+                                        Outline.toggle b loaded
+
+                                    failed =
+                                        Outline.settle started (Err (ApiError.transport "offline")) pending
+                                in
+                                Expect.all
+                                    [ \_ -> Expect.equal Nothing shared
+                                    , \_ -> Expect.equal NotAsked (Outline.content b pending)
+                                    , \_ -> Expect.equal other (Outline.settle started (Ok full) other)
+                                    , \_ -> Expect.equal NotAsked (Outline.content b loaded)
+                                    , \_ -> Expect.equal Nothing repeat
+                                    , \_ -> Expect.equal NotAsked (Outline.content a reopened)
+                                    , \_ -> Expect.equal (Just started) (Tuple.second (Outline.toggle a failed))
+                                    , \_ ->
+                                        case Outline.content b reopened of
+                                            Success _ _ ->
+                                                Expect.pass
+
+                                            _ ->
+                                                Expect.fail "missing cached source"
+                                    ]
+                                    ()
         , test "viewed writes ignore late loads and other sessions, reject duplicates and roll back on failure" <|
             \() ->
                 withSessions <|

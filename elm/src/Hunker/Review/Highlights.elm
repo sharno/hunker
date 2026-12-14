@@ -17,7 +17,7 @@ type alias Report =
 
 
 type alias Item =
-    { label : String, location : Navigation.Location, change : String, question : String }
+    { label : String, location : Navigation.Location, change : String, summary : String }
 
 
 type alias State =
@@ -65,7 +65,7 @@ decoder =
                     (Decode.field "label" Decode.string)
                     (Decode.field "location" Navigation.locationDecoder)
                     (Decode.field "change" Decode.string)
-                    (Decode.field "question" Decode.string)
+                    (Decode.field "summary" Decode.string)
                 )
             )
         )

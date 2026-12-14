@@ -6,18 +6,14 @@ import Html.Attributes exposing (attribute, class, id, type_, value)
 import Html.Events exposing (onClick, onInput)
 import Hunker.Domain.Navigation as Nav exposing (Usage(..))
 import Hunker.Domain.Review exposing (ReviewComment)
-import Hunker.Domain.Settings as Settings exposing (Settings)
 import Hunker.Keyboard as Keyboard
 import Hunker.Review.Analysis as Analysis
-import Hunker.Review.Highlights as Model
-import Hunker.Review.View.Highlights as HighlightsView
 import Hunker.Review.View.Signals as Signals
 import Hunker.View.Time as TimeView
 
 
 type Mode
     = Files
-    | Highlights
     | Symbols String
     | References String String
     | Threads
@@ -28,8 +24,6 @@ type alias Actions msg =
     { select : Mode -> msg
     , jump : Nav.Location -> msg
     , comment : ReviewComment -> msg
-    , generate : msg
-    , change : Settings.Change -> msg
     }
 
 
@@ -38,8 +32,8 @@ symbolFilterId =
     "symbol-filter"
 
 
-view : Actions msg -> Settings -> Model.State -> Mode -> Analysis.Status -> Nav.Index -> Maybe (List ReviewComment) -> Html msg -> Html msg
-view actions settings highlights mode status index discussions tree =
+view : Actions msg -> Mode -> Analysis.Status -> Nav.Index -> Maybe (List ReviewComment) -> Html msg -> Html msg
+view actions mode status index discussions tree =
     let
         tab command target active label =
             button
@@ -147,9 +141,6 @@ view actions settings highlights mode status index discussions tree =
                 Files ->
                     tree
 
-                Highlights ->
-                    HighlightsView.view { jump = actions.jump, generate = actions.generate, change = actions.change } settings status index highlights
-
                 Symbols query ->
                     div []
                         [ Html.input [ id symbolFilterId, type_ "search", attribute "placeholder" "Find a changed symbol", attribute "aria-label" "Find a changed symbol", value query, onInput (Symbols >> actions.select) ] []
@@ -180,4 +171,4 @@ view actions settings highlights mode status index discussions tree =
                 Patterns ->
                     div [] [ empty "Repeated call changes", results "No repeated edits found." (List.map group index.groups) ]
     in
-    div [ class "review-navigation" ] [ tabs, HighlightsView.tab (actions.select Highlights) (mode == Highlights) index, div [ class "file-sidebar-tree" ] [ content ] ]
+    div [ class "review-navigation" ] [ tabs, div [ class "file-sidebar-tree" ] [ content ] ]

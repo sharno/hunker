@@ -133,7 +133,7 @@ const FIXTURES: &[Fixture] = &[
                     line: 4,
                 },
                 change: crate::types::NonEmptyText::parse("let guard = writer.lock();").unwrap(),
-                question: crate::types::NonEmptyText::parse("Does the new lock span the read?")
+                summary: crate::types::NonEmptyText::parse("The writer now acquires a lock.")
                     .unwrap(),
             }],
         })
@@ -558,6 +558,12 @@ fn analysis_snapshot() -> AnalysisSnapshot {
     AnalysisSnapshot {
         navigation: Navigation {
             symbols: vec![Symbol {
+                declaration: Some(crate::semantic::navigation::Declaration {
+                    header: "fn run()".into(),
+                    previous: Some("fn run(x: i32)".into()),
+                    first_line: 36,
+                    last_line: 39,
+                }),
                 name: "run".into(),
                 label: "run".into(),
                 kind: Kind::Function,
