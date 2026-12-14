@@ -1,6 +1,9 @@
 //! Navigation hints from the same revision forest as hunk folding. Name
 //! matches are candidates, not type resolution. They never hide a change.
-use super::{Parsed, PreparedFile, PreparedReview, TreeState, identifier};
+use super::{
+    Parsed, PreparedFile, PreparedReview, TreeState, identifier,
+    signals::{Signal, Signals},
+};
 use crate::{
     file_role::FileRole,
     hunks,
@@ -21,6 +24,7 @@ pub struct Symbol {
     pub label: String,
     pub kind: Kind,
     pub location: Location,
+    pub signals: Vec<Signal>,
 }
 #[derive(Debug, Serialize, PartialEq, Eq)]
 pub enum Kind {
@@ -63,7 +67,7 @@ struct Source<'a> {
 }
 
 impl PreparedReview {
-    pub fn navigation(&self, changes: &[FileChange]) -> Navigation {
+    pub fn navigation(&self, changes: &[FileChange], signals: &Signals) -> Navigation {
         let patches = changes
             .iter()
             .map(|c| (&c.path, &c.patch))
@@ -94,7 +98,10 @@ impl PreparedReview {
                 PreparedFile::Supported { .. } | PreparedFile::Unsupported { .. } => None,
             })
             .collect::<Vec<_>>();
-        let symbols = files.iter().flat_map(Source::symbols).collect::<Vec<_>>();
+        let symbols = files
+            .iter()
+            .flat_map(|file| file.symbols(signals))
+            .collect::<Vec<_>>();
         let names = symbols
             .iter()
             .map(|s| s.name.as_str())
@@ -136,7 +143,7 @@ fn groups(edits: Edits) -> Vec<Group> {
 }
 
 impl Source<'_> {
-    fn symbols(&self) -> Vec<Symbol> {
+    fn symbols(&self, signals: &Signals) -> Vec<Symbol> {
         let changed = |side, parsed: &Parsed| {
             let lines = self
                 .hunks
@@ -176,9 +183,11 @@ impl Source<'_> {
                     } else {
                         Kind::Value
                     };
+                    let label = unit.qualified();
                     Some(Symbol {
+                        signals: signals.of(self.path, side, &label),
                         name: unit.label.clone(),
-                        label: unit.qualified(),
+                        label,
                         kind,
                         location: Location {
                             path: self.path.clone(),
@@ -384,14 +393,17 @@ mod tests {
         let unified = similar::TextDiff::from_lines(old, &new)
             .unified_diff()
             .to_string();
-        let result = prepared.navigation(&[FileChange {
-            path,
-            status: FileStatus::Modified,
-            role: FileRole::Source,
-            patch: unified,
-            additions: 4,
-            deletions: 4,
-        }]);
+        let result = prepared.navigation(
+            &[FileChange {
+                path,
+                status: FileStatus::Modified,
+                role: FileRole::Source,
+                patch: unified,
+                additions: 4,
+                deletions: 4,
+            }],
+            &Signals::default(),
+        );
         assert!(
             result
                 .symbols

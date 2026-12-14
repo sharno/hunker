@@ -481,6 +481,84 @@ test("sizes diff rows like GitHub: 20px per line and 28px hunk headers", async (
   expect(new Set(heights.hunks)).toEqual(new Set([28]));
 });
 
+test("keeps a hunk header with many signal badges on one 28px line", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 900, height: 700 });
+  await page.route("**/api/diff?**", (route) =>
+    fulfillJson(route, reviewResponse),
+  );
+  const added = (construct: string, count: number) => ({
+    _tag: "Added",
+    construct,
+    count,
+  });
+  const signals = [
+    { _tag: "SignatureChanged" },
+    { _tag: "VisibilityChanged", from: "Public", to: "Private" },
+    added("Unsafe", 1),
+    added("Unwrap", 2),
+  ];
+  const disabled = { _tag: "Disabled" };
+  await page.route("**/api/analysis?**", (route) =>
+    fulfillJson(route, {
+      files: reviewResponse.files.map(({ path }) => ({
+        path,
+        semantic: disabled,
+        syntax: disabled,
+        wordDiff: disabled,
+        dependencies: disabled,
+        hunks: {
+          _tag: "Complete",
+          value: [
+            {
+              oldStart: 1,
+              newStart: 1,
+              kind: { _tag: "Code" },
+              functions: [
+                {
+                  label: "aVeryLongFunctionNameThatWouldWrapTheHeader",
+                  side: "New",
+                  line: 1,
+                  signals,
+                },
+              ],
+            },
+          ],
+        },
+      })),
+      navigation: { symbols: [], references: {}, groups: [] },
+      moves: [],
+    }),
+  );
+  await mockReviewSupport(page);
+  await page.goto("/example/hunker/pull/42/files/src/other.ts");
+  const header = page.locator(".hunk-header").first();
+  // Safety facts come first; the rest fold into one badge that names them.
+  await expect(header.locator(".signal")).toHaveText([
+    "unsafe +1",
+    "unwrap +2",
+    "+2",
+  ]);
+  await expect(header.locator(".signal-attention")).toHaveCount(2);
+  await expect(header.locator(".signal-more")).toHaveAttribute(
+    "title",
+    /signature[\s\S]*public → private/,
+  );
+  const layout = await page.evaluate(() => ({
+    hunks: [...document.querySelectorAll(".hunk-header")].map(
+      (element) => element.getBoundingClientRect().height,
+    ),
+    badges: [...document.querySelectorAll(".signal")].map(
+      (element) => element.getBoundingClientRect().height,
+    ),
+    overflow: document.documentElement.scrollWidth - window.innerWidth,
+  }));
+  expect(new Set(layout.hunks)).toEqual(new Set([28]));
+  expect(Math.max(...layout.badges)).toBeLessThanOrEqual(20);
+  expect(layout.overflow).toBeLessThanOrEqual(0);
+});
+
 test("wraps long split diff lines and keeps the sidebar header aligned", async ({
   page,
 }) => {
@@ -1161,7 +1239,9 @@ test("follows GitHub ranges, linked replies and history through folded files", a
                 oldStart: 0,
                 newStart: 1,
                 kind: { _tag: "Tests" },
-                functions: [{ label: "check", side: "New", line: 54 }],
+                functions: [
+                  { label: "check", side: "New", line: 54, signals: [] },
+                ],
               },
             ],
           },
@@ -1967,8 +2047,20 @@ test("jumps to changed symbols, references, edit exceptions and matching lines",
       moves: [],
       navigation: {
         symbols: [
-          { location: first, kind: "Function", label: "load", name: "load" },
-          { location: second, kind: "Function", label: "fetch", name: "fetch" },
+          {
+            location: first,
+            kind: "Function",
+            label: "load",
+            name: "load",
+            signals: [{ _tag: "Added", construct: "Unsafe", count: 1 }],
+          },
+          {
+            location: second,
+            kind: "Function",
+            label: "fetch",
+            name: "fetch",
+            signals: [],
+          },
         ],
         references: { load: [call, exception] },
         groups: [
@@ -1989,6 +2081,9 @@ test("jumps to changed symbols, references, edit exceptions and matching lines",
   await expect(search).toBeFocused();
   await search.fill("load");
   await expect(page.locator(".nav-symbol")).toHaveCount(1);
+  await expect(page.locator(".nav-symbol .signal-attention")).toHaveText(
+    "unsafe +1",
+  );
   await page.getByRole("button", { name: "References to load" }).click();
   await page.getByRole("button", { name: /Test · fetch/ }).click();
   await expect(page).toHaveURL(new RegExp(diffAnchor(second.path) + "R1$"));

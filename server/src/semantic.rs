@@ -1,4 +1,5 @@
 pub mod navigation;
+pub mod signals;
 use std::{
     collections::{BTreeMap, HashMap, HashSet, VecDeque},
     sync::OnceLock,
@@ -15,6 +16,7 @@ use crate::{
     file_role::FileRole,
     hunks::{self, FileSides, FunctionTarget, HunkKind, HunkNote, PatchHunk, Regions},
     language::{self, LanguageSpec, UnitKinds},
+    semantic::signals::{Signal, Signals},
     source_presentation::{self, FilePresentation, FoldSeed, SourcePresentationResult},
     types::{FileChange, FilePair, RelativePath, Side, SourceRange},
 };
@@ -25,6 +27,8 @@ struct AstUnit {
     label: String,
     owner: String,
     bytes: std::ops::Range<usize>,
+    /// The unit's own node, without the annotations `bytes` includes.
+    node: std::ops::Range<usize>,
     callable: bool,
     range: SourceRange,
     exact_fingerprint: String,
@@ -65,7 +69,12 @@ struct Parsed {
 }
 
 impl Parsed {
-    fn functions(&self, side: Side, lines: &[usize]) -> Vec<FunctionTarget> {
+    fn functions(
+        &self,
+        side: Side,
+        lines: &[usize],
+        signals: impl Fn(&str) -> Vec<Signal>,
+    ) -> Vec<FunctionTarget> {
         let Some((&first, rest)) = lines.split_first() else {
             return Vec::new();
         };
@@ -77,10 +86,14 @@ impl Parsed {
             .filter_map(|unit| {
                 let index = lines.partition_point(|line| *line < unit.range.start_line);
                 let line = *lines.get(index)?;
-                (line <= unit.range.end_line).then(|| FunctionTarget {
-                    label: unit.qualified(),
-                    side,
-                    line,
+                (line <= unit.range.end_line).then(|| {
+                    let label = unit.qualified();
+                    FunctionTarget {
+                        signals: signals(&label),
+                        label,
+                        side,
+                        line,
+                    }
                 })
             })
             .collect()
@@ -218,6 +231,7 @@ impl PreparedReview {
         &self,
         changes: &[FileChange],
         moves: &[MovedBlock],
+        signals: &Signals,
         include: impl Fn(&hunks::HunkKind) -> bool,
     ) -> HashMap<RelativePath, Vec<HunkNote>> {
         let by_path = changes
@@ -250,7 +264,9 @@ impl PreparedReview {
                         .filter_map(|(hunk, kind)| {
                             let header = hunk.header;
                             let functions = if include(&HunkKind::Code) {
-                                changed_functions(before, after, &hunk)
+                                changed_functions(before, after, &hunk, |side, label| {
+                                    signals.of(path, side, label)
+                                })
                             } else {
                                 Vec::new()
                             };
@@ -295,13 +311,22 @@ impl PreparedReview {
     }
 }
 
-fn changed_functions(before: &Parsed, after: &Parsed, hunk: &PatchHunk) -> Vec<FunctionTarget> {
-    let new = after.functions(Side::New, &hunk.lines.added);
+fn changed_functions(
+    before: &Parsed,
+    after: &Parsed,
+    hunk: &PatchHunk,
+    signals: impl Fn(Side, &str) -> Vec<Signal>,
+) -> Vec<FunctionTarget> {
+    let new = after.functions(Side::New, &hunk.lines.added, |label| {
+        signals(Side::New, label)
+    });
     let names = new
         .iter()
         .map(|target| &target.label)
         .collect::<HashSet<_>>();
-    let old = before.functions(Side::Old, &hunk.lines.removed);
+    let old = before.functions(Side::Old, &hunk.lines.removed, |label| {
+        signals(Side::Old, label)
+    });
     let deleted = old
         .into_iter()
         .filter(|target| !names.contains(&target.label));
@@ -498,6 +523,7 @@ fn collect_units(root: &SgNode<'_>, kinds: &UnitKinds) -> Vec<AstUnit> {
                 callable,
                 owner: owner.to_owned(),
                 bytes: annotations.first().unwrap_or(node).range().start..node.range().end,
+                node: node.range(),
                 label_fingerprint: format!("{kind}|{label}"),
                 label,
                 range: source_range(annotations.first().unwrap_or(node), node),
@@ -1061,7 +1087,12 @@ mod tests {
         };
         assert!(patch.contains("-fn uses_cache(&self) -> bool { self.cached }"));
         assert!(patch.contains("+fn uses_cache(&self) -> bool { self.query.cached }"));
-        let notes = prepared.hunk_notes(std::slice::from_ref(&change), &moves, |_| true);
+        let notes = prepared.hunk_notes(
+            std::slice::from_ref(&change),
+            &moves,
+            &Signals::default(),
+            |_| true,
+        );
         let targets = notes[&change.path]
             .iter()
             .flat_map(|note| {
@@ -1151,8 +1182,12 @@ mod tests {
                 deletions: old.lines().count(),
                 patch,
             };
-            let notes = PreparedReview::new(&[file])
-                .hunk_notes(&[change], &[], |kind| kind == &HunkKind::Formatting);
+            let notes = PreparedReview::new(&[file]).hunk_notes(
+                &[change],
+                &[],
+                &Signals::default(),
+                |kind| kind == &HunkKind::Formatting,
+            );
             assert_eq!(
                 notes
                     .values()

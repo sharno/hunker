@@ -9,7 +9,7 @@ use serde::Serialize;
 use crate::{
     diff::HunkHeader,
     language::Language,
-    semantic::{MoveMatch, MovedBlock},
+    semantic::{MoveMatch, MovedBlock, signals::Signal},
     types::{RelativePath, Side},
 };
 
@@ -199,6 +199,7 @@ pub struct FunctionTarget {
     pub label: String,
     pub side: Side,
     pub line: usize,
+    pub signals: Vec<Signal>,
 }
 
 /// A hunk with a fold reason or changed functions to navigate to.

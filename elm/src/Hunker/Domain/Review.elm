@@ -46,6 +46,7 @@ import Hunker.Diff as Diff
 import Hunker.Domain.FileRole as FileRole exposing (FileRole)
 import Hunker.Domain.Git as Git exposing (Oid)
 import Hunker.Domain.Navigation as Navigation
+import Hunker.Domain.Signal as Signal exposing (Signal)
 import Hunker.Domain.Source as Source exposing (FilePresentation)
 import Hunker.Target as Target
 import Json.Decode as Decode exposing (Decoder)
@@ -185,7 +186,7 @@ type alias HunkNote =
 
 
 type alias FunctionTarget =
-    { label : String, side : Diff.Side, line : Int }
+    { label : String, side : Diff.Side, line : Int, signals : List Signal }
 
 
 type HunkKind
@@ -511,10 +512,11 @@ hunkNoteDecoder =
 
 functionTargetDecoder : Decoder FunctionTarget
 functionTargetDecoder =
-    Decode.map3 FunctionTarget
+    Decode.map4 FunctionTarget
         (Decode.field "label" Decode.string)
         (Decode.field "side" (Hunker.Decode.enum "function side" [ ( "Old", Diff.OldSide ), ( "New", Diff.NewSide ) ]))
         (Decode.field "line" Decode.int)
+        (Decode.field "signals" (Decode.list Signal.decoder))
 
 
 dependencyChangeDecoder : Decoder DependencyChange

@@ -11,11 +11,13 @@ import Hunker.Domain.Repository as Repository exposing (PullRequestState(..), Se
 import Hunker.Domain.Review as Review exposing (MovedBlock)
 import Hunker.Domain.ReviewRequests as Requests
 import Hunker.Domain.Settings as Settings
+import Hunker.Domain.Signal as Signal
 import Hunker.Domain.Source as Source
 import Hunker.FileTree as FileTree exposing (Tree(..))
 import Hunker.Generated.ContractFixtures as ContractFixtures
 import Hunker.GitHub as GitHub
 import Hunker.Review.View.DiffPanel as DiffPanel
+import Hunker.Review.View.Signals as Signals
 import Hunker.Route as Route exposing (PullView(..), RepositoryView(..), Route(..), Search(..))
 import Hunker.SemanticMove as SemanticMove exposing (Endpoint(..))
 import Hunker.Target as Target
@@ -474,6 +476,38 @@ suite =
                         \snapshot ->
                             Expect.all
                                 [ \_ -> Expect.equal [ "run" ] (List.map .name snapshot.navigation.symbols)
+                                , \_ -> Expect.equal [ [ Signal.SignatureChanged ] ] (List.map .signals snapshot.navigation.symbols)
+                                , \_ ->
+                                    case Dict.get "src/main.rs" snapshot.files |> Maybe.map .hunks of
+                                        Just (Review.FeatureComplete notes) ->
+                                            Expect.equal
+                                                [ [ Signal.Added Signal.Unsafe 1
+                                                  , Signal.Added Signal.Panic 1
+                                                  , Signal.Added Signal.Unwrap 2
+                                                  , Signal.Added Signal.NonNull 1
+                                                  , Signal.Removed Signal.Catch 1
+                                                  , Signal.Added Signal.Lock 1
+                                                  , Signal.VisibilityChanged { from = Signal.Public, to = Signal.Restricted }
+                                                  , Signal.VisibilityChanged { from = Signal.Restricted, to = Signal.Private }
+                                                  , Signal.SignatureChanged
+                                                  ]
+                                                ]
+                                                (List.concatMap (.functions >> List.map .signals) notes)
+
+                                        _ ->
+                                            Expect.fail "Expected completed hunk notes"
+                                , \_ ->
+                                    Expect.equal
+                                        [ "unsafe +1", "catch −1", "signature", "catch +1", "unwrap −1" ]
+                                        (Signals.ordered
+                                            [ ( "f", Signal.SignatureChanged )
+                                            , ( "f", Signal.Added Signal.Unsafe 1 )
+                                            , ( "f", Signal.Added Signal.Catch 1 )
+                                            , ( "f", Signal.Removed Signal.Catch 1 )
+                                            , ( "f", Signal.Removed Signal.Unwrap 1 )
+                                            ]
+                                            |> List.map (Tuple.second >> Signals.label)
+                                        )
                                 , \_ -> Expect.equal (Just 4) (Dict.get "run" snapshot.navigation.references |> Maybe.map List.length)
                                 , \_ -> Expect.equal [ 1 ] (List.map (.exceptions >> List.length) snapshot.navigation.groups)
                                 , \_ -> Expect.equal [ "moved", "run" ] (List.map .label snapshot.moves)

@@ -112,6 +112,11 @@ It assumes the default port, 5173; edit the URL if you run Hunker elsewhere.
 - Word- or character-level change highlights, with whitespace-only changes
   hidden
 - Hunk headers name changed functions. Use **Functions** to jump to a change.
+- Changed functions carry badges for facts read from both syntax trees: a
+  changed signature or visibility, and `unsafe`, panics, `unwrap`/`expect`,
+  TypeScript non-null `!`, locks or `catch`/`except` gained or lost. Safety and
+  error-handling changes are amber. **Symbols** shows the same badges. Test code
+  gets none.
 - Move links connect both ends, including methods moved between owners.
   **Compare edits** shows the changes inside a moved declaration.
 - **Symbols** searches changed declarations across the PR. **Refs** lists

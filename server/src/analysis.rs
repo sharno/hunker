@@ -15,7 +15,9 @@ use crate::{
     hunks::{HunkKind, HunkNote},
     lockfile::{self, DependencyChange},
     revision::{Backing, FilePairs, RevisionKey, RevisionSnapshot},
-    semantic::{MovedBlock, PreparedReview, SemanticResult, navigation::Navigation},
+    semantic::{
+        MovedBlock, PreparedReview, SemanticResult, navigation::Navigation, signals::Signals,
+    },
     source_presentation::FilePresentation,
     types::{FileChange, RelativePath},
 };
@@ -279,13 +281,19 @@ fn syntax_results(
     } else {
         Vec::new()
     };
+    let signals = match options.semantic {
+        Toggle::Enabled => prepared.signals(&moves),
+        Toggle::Disabled => Signals::default(),
+    };
     let hunks = match options.hunks() {
-        Toggle::Enabled => prepared.hunk_notes(changes, &moves, |kind| options.includes(kind)),
+        Toggle::Enabled => {
+            prepared.hunk_notes(changes, &moves, &signals, |kind| options.includes(kind))
+        }
         Toggle::Disabled => HashMap::new(),
     };
     SyntaxResults {
         navigation: match options.semantic {
-            Toggle::Enabled => prepared.navigation(changes),
+            Toggle::Enabled => prepared.navigation(changes, &signals),
             Toggle::Disabled => Navigation::default(),
         },
         semantic,

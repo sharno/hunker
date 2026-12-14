@@ -8,6 +8,7 @@ import Hunker.Domain.Navigation as Nav exposing (Usage(..))
 import Hunker.Domain.Review exposing (ReviewComment)
 import Hunker.Keyboard as Keyboard
 import Hunker.Review.Analysis as Analysis
+import Hunker.Review.View.Signals as Signals
 import Hunker.View.Time as TimeView
 
 
@@ -115,6 +116,7 @@ view actions mode status index discussions tree =
         symbol query item =
             div [ class "nav-symbol" ]
                 [ jump item.location item.label
+                , Signals.view (List.map (Tuple.pair item.label) item.signals)
                 , button [ type_ "button", class "nav-link", attribute "aria-label" ("References to " ++ item.name), onClick (actions.select (References query item.name)) ] [ text "Refs" ]
                 ]
 

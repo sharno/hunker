@@ -18,6 +18,7 @@ import Hunker.Review.Collaboration as Collaboration exposing (Anchor)
 import Hunker.Review.DiffView as DiffView
 import Hunker.Review.FileIndex as FileIndex
 import Hunker.Review.View.Collaboration as CollaborationView
+import Hunker.Review.View.Signals as Signals
 import Hunker.SemanticMove as SemanticMove exposing (Endpoint(..))
 import Hunker.SourceView as SourceView
 import Hunker.Target as Target exposing (Target(..))
@@ -661,6 +662,7 @@ hunkView config file hunk =
             ]
             [ Icon.disclosure collapsed
             , code [ attribute "title" label ] [ text label ]
+            , Signals.view (List.concatMap (\target -> List.map (Tuple.pair target.label) target.signals) targets)
             , fold |> Maybe.map hunkLabel |> Maybe.withDefault (text "")
             ]
         , if collapsed then

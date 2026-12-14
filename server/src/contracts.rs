@@ -28,7 +28,10 @@ use crate::{
         RepositoryCommits, SourceControlStatus, WorkingTreeChanges,
     },
     lockfile::DependencyChange,
-    semantic::{MoveMatch, MovedBlock, SemanticChange, SemanticResult},
+    semantic::{
+        MoveMatch, MovedBlock, SemanticChange, SemanticResult,
+        signals::{Construct, Signal, Visibility},
+    },
     settings::{self, SettingsDocument},
     source_presentation::{FilePresentation, SourcePresentationResult},
     types::{
@@ -500,6 +503,10 @@ fn repository_commits() -> RepositoryCommits {
     }
 }
 
+fn count(value: usize) -> std::num::NonZeroUsize {
+    std::num::NonZeroUsize::new(value).expect("fixture counts are positive")
+}
+
 fn analysis_snapshot() -> AnalysisSnapshot {
     use crate::semantic::navigation::{Group, Kind, Location, Navigation, Site, Symbol, Usage};
     let location = Location {
@@ -519,6 +526,7 @@ fn analysis_snapshot() -> AnalysisSnapshot {
                 label: "run".into(),
                 kind: Kind::Function,
                 location: location.clone(),
+                signals: vec![Signal::SignatureChanged],
             }],
             references: [(
                 "run".into(),
@@ -604,6 +612,41 @@ fn analysis_snapshot() -> AnalysisSnapshot {
                                 label: "run".into(),
                                 side: Side::New,
                                 line: 36,
+                                signals: vec![
+                                    Signal::Added {
+                                        construct: Construct::Unsafe,
+                                        count: count(1),
+                                    },
+                                    Signal::Added {
+                                        construct: Construct::Panic,
+                                        count: count(1),
+                                    },
+                                    Signal::Added {
+                                        construct: Construct::Unwrap,
+                                        count: count(2),
+                                    },
+                                    Signal::Added {
+                                        construct: Construct::NonNull,
+                                        count: count(1),
+                                    },
+                                    Signal::Removed {
+                                        construct: Construct::Catch,
+                                        count: count(1),
+                                    },
+                                    Signal::Added {
+                                        construct: Construct::Lock,
+                                        count: count(1),
+                                    },
+                                    Signal::VisibilityChanged {
+                                        from: Visibility::Public,
+                                        to: Visibility::Restricted,
+                                    },
+                                    Signal::VisibilityChanged {
+                                        from: Visibility::Restricted,
+                                        to: Visibility::Private,
+                                    },
+                                    Signal::SignatureChanged,
+                                ],
                             }],
                             old_start: 35,
                             new_start: 36,

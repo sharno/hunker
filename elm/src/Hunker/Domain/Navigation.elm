@@ -3,6 +3,7 @@ module Hunker.Domain.Navigation exposing (Group, Index, Kind(..), Location, Site
 import Dict exposing (Dict)
 import Hunker.Decode as Helper
 import Hunker.Diff exposing (Side(..))
+import Hunker.Domain.Signal as Signal exposing (Signal)
 import Json.Decode as D exposing (Decoder)
 
 
@@ -11,7 +12,7 @@ type alias Index =
 
 
 type alias Symbol =
-    { name : String, label : String, kind : Kind, location : Location }
+    { name : String, label : String, kind : Kind, location : Location, signals : List Signal }
 
 
 type Kind
@@ -59,11 +60,12 @@ decoder =
                 )
 
         symbol =
-            D.map4 Symbol
+            D.map5 Symbol
                 (str "name")
                 (str "label")
                 (D.field "kind" (Helper.enum "symbol kind" [ ( "Function", Function ), ( "Type", Type ), ( "Value", Value ) ]))
                 location
+                (D.field "signals" (D.list Signal.decoder))
 
         sites =
             D.list

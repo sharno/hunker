@@ -1617,6 +1617,20 @@
     @apply truncate text-xs leading-5;
   }
 
+  /* Badges stay full size and the function label truncates, so a header
+     never wraps. Two tones only: diffs already use red and green. */
+  .signal-list {
+    @apply flex shrink-0 items-center gap-1;
+  }
+
+  .signal {
+    @apply primer-label shrink-0 bg-white font-sans whitespace-nowrap;
+  }
+
+  .signal-attention {
+    @apply border-[#d4a72c66] bg-attention-muted text-attention;
+  }
+
   .hunk-note {
     @apply primer-label ml-auto shrink-0 truncate bg-white font-sans;
   }
