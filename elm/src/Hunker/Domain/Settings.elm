@@ -219,7 +219,14 @@ analysisOptions settings =
     , importHunks = settings.collapseImportHunks
     , formatting = settings.collapseFormatting
     , moveHunks = settings.collapseMoves
-    , syntax = settings.syntaxHighlighting
+
+    -- Go to Definition needs the identifier spans even when colors are hidden.
+    , syntax =
+        if settings.semantic == Enabled then
+            Enabled
+
+        else
+            settings.syntaxHighlighting
     , inlineDiff = settings.inlineDiffMode
     }
 

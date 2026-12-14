@@ -7,10 +7,12 @@ module Hunker.Api exposing
     , fetchActivity
     , fetchAnalysis
     , fetchCommits
+    , fetchDefinition
     , fetchFullFile
     , fetchPullStatus
     , fetchRemote
     , fetchRepositoryCommits
+    , fetchRepositoryDefinition
     , fetchRepositoryFile
     , fetchRepositoryFiles
     , fetchRepositoryPulls
@@ -36,7 +38,9 @@ module Hunker.Api exposing
     )
 
 import Hunker.ApiError exposing (ApiError)
+import Hunker.Diff as Diff
 import Hunker.Domain.Activity as Activity exposing (Resolution(..))
+import Hunker.Domain.Definition as Definition
 import Hunker.Domain.Git as Git exposing (BranchName, Oid, RepositoryId)
 import Hunker.Domain.Landing as Landing exposing (MergeAction, PullStatus)
 import Hunker.Domain.Repository as Repository exposing (PullRequestState, RepositoryRoot, SearchMode)
@@ -158,6 +162,15 @@ searchRepository revision query mode =
         Repository.searchDecoder
 
 
+fetchRepositoryDefinition : Revision -> Definition.Origin -> (Result ApiError Definition.Resolution -> msg) -> Effect msg
+fetchRepositoryDefinition revision origin completed =
+    get [ "repository", "definition" ]
+        (revisionParameters revision ++ [ string "path" origin.path, Url.Builder.int "line" origin.line, Url.Builder.int "column" origin.column ])
+        Definition.decoder
+        (Ok >> completed)
+        (Err >> completed)
+
+
 fetchRepositoryFile : Revision -> String -> (Repository.FileContent -> msg) -> (ApiError -> msg) -> Effect msg
 fetchRepositoryFile revision path =
     get [ "repository", "file" ] (revisionParameters revision ++ [ string "path" path ]) Repository.fileContentDecoder
@@ -226,6 +239,28 @@ type alias FileRequest =
     , revision : ReviewRevision
     , path : String
     }
+
+
+fetchDefinition : String -> ReviewRevision -> Definition.Origin -> (Result ApiError Definition.Resolution -> msg) -> Effect msg
+fetchDefinition url revision origin completed =
+    get [ "definition" ]
+        (revisionQuery url revision
+            ++ [ string "path" origin.path
+               , string "side"
+                    (case origin.side of
+                        Diff.OldSide ->
+                            "Old"
+
+                        Diff.NewSide ->
+                            "New"
+                    )
+               , Url.Builder.int "line" origin.line
+               , Url.Builder.int "column" origin.column
+               ]
+        )
+        Definition.decoder
+        (Ok >> completed)
+        (Err >> completed)
 
 
 revisionQuery : String -> ReviewRevision -> List QueryParameter

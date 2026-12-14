@@ -7,6 +7,7 @@ import Html.Events exposing (onClick)
 import Hunker.ApiError as ApiError
 import Hunker.Decode
 import Hunker.Diff as Diff exposing (DiffLine, Hunk, Kind(..), SideLine, SplitRow)
+import Hunker.Domain.Definition as Definition
 import Hunker.Domain.FileRole as FileRole exposing (FileRole)
 import Hunker.Domain.Review as Review exposing (AnalysisFeature(..), CommentSide(..), DependencyChange(..), FileChange, FileStatus(..), FullFile, HunkKind(..), MoveMatch(..))
 import Hunker.Domain.Settings exposing (Feature(..), ViewMode(..), Visibility(..), Whitespace(..))
@@ -33,6 +34,7 @@ type alias Actions msg =
     , setHunkVisibility : String -> String -> Visibility -> msg
     , toggleSourceFold : String -> String -> msg
     , selectLine : String -> Diff.Side -> Int -> msg
+    , definition : Definition.Origin -> msg
     , selectGutter : String -> Target.Point -> msg
     , openInlineComposer : Anchor -> msg
     , collaboration : CollaborationView.Actions msg
@@ -1016,6 +1018,7 @@ lineLink config side number =
 highlightedLine : Config msg -> CommentSide -> Presentation -> Int -> String -> List (Html msg)
 highlightedLine config side presentation number source =
     SourceView.line
+        (\column -> config.actions.definition { path = (FileIndex.change config.file).path, side = diffSide side, line = number, column = column })
         (showsSyntax config.lineOptions)
         presentation
         number

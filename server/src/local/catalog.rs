@@ -118,6 +118,17 @@ impl Local {
         repository: &RepositorySlug,
         oid: &Oid,
         relative: &RelativePath,
+    ) -> AppResult<std::sync::Arc<RepositoryFileContent>> {
+        self.sources.get_or_build((repository.clone(),oid.clone(),relative.clone()),|(repo,revision,path)| async move {
+            self.load_file(&repo,&revision,&path).await
+        }).await
+    }
+
+    async fn load_file(
+        &self,
+        repository: &RepositorySlug,
+        oid: &Oid,
+        relative: &RelativePath,
     ) -> AppResult<RepositoryFileContent> {
         let root = self.repository_path(repository).await?;
         let mut contents =
@@ -136,14 +147,14 @@ impl Local {
             None => (content, false),
         };
         let presentation_path = relative.clone();
-        let (content, presentation) = tokio::task::spawn_blocking(move || {
-            let presentation =
-                crate::semantic::source_presentation(presentation_path.as_str(), &content);
-            (content, presentation)
+        let (content, presentation, source) = tokio::task::spawn_blocking(move || {
+            let source = crate::semantic::SourceFile::new(presentation_path.as_str(), &content);
+            (content, source.presentation(), source)
         })
         .await
         .map_err(|error| AppError::internal(format!("Syntax highlighting stopped: {error}")))?;
         Ok(RepositoryFileContent {
+            source,
             path: relative.to_string(),
             content,
             truncated,

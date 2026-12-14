@@ -226,7 +226,7 @@ pub enum SearchMode {
 }
 
 /// The pre-image or post-image of a change.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Side {
     Old,
     New,

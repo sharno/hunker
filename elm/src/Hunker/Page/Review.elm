@@ -21,6 +21,7 @@ import Hunker.Api as Api
 import Hunker.ApiError as ApiError exposing (ApiError)
 import Hunker.Diff as Diff
 import Hunker.Domain.Activity as Activity
+import Hunker.Domain.Definition as Definition
 import Hunker.Domain.FileRole as FileRole
 import Hunker.Domain.Git as Git
 import Hunker.Domain.Landing exposing (MergeAction, MergeMethod, PullStatus)
@@ -48,6 +49,7 @@ import Hunker.Review.View.Navigator as Navigator
 import Hunker.Review.View.Toolbar as ToolbarView
 import Hunker.Route as Route exposing (PullView(..), ReviewLocation, ReviewSubject(..))
 import Hunker.Target as Target exposing (Target(..))
+import Hunker.View.Definition as DefinitionView
 import Hunker.View.Icon as Icon
 import Hunker.View.Time as TimeView
 import Time
@@ -86,6 +88,7 @@ type alias ReadyReview =
     , kind : ReviewKind
     , diff : DiffView.Model
     , reload : Reload
+    , definition : Definition.State Session.Id
     , sidebar : Navigator.Mode
     , highlights : Highlights.State
     , hunkCursor : Maybe HunkPosition
@@ -186,6 +189,9 @@ type ReadyMsg
     | SubmittedReview ReviewAction
     | ReviewSubmitted Collaboration.ReviewRequest ReviewAction
     | ReviewSubmitFailed Collaboration.ReviewRequest ApiError
+    | FindDefinition Definition.Origin
+    | DefinitionLoaded (Definition.Request Session.Id) (Result ApiError Definition.Resolution)
+    | ChooseDefinition Definition.Target
     | SelectedGutter String Target.Point
     | OpenedInlineComposer Collaboration.Anchor
     | ChangedInlineBody String String
@@ -264,7 +270,7 @@ navigate nextLocation model =
     else
         case model.review of
             ReviewReady ready ->
-                land nextLocation ready model
+                land nextLocation { ready | definition = NotAsked } model
 
             ReviewLoading _ ->
                 ( { model | location = nextLocation }, Effect.none )
@@ -623,6 +629,38 @@ reload ready model =
     ( { counted | review = ReviewReady { ready | reload = Reloading load } }, fetch load, [] )
 
 
+goToDefinition : Settings -> Diff.Side -> Definition.Target -> ReadyReview -> Model -> ( Model, Effect Msg, List Change )
+goToDefinition settings side target ready model =
+    let
+        cleared =
+            { ready | definition = NotAsked }
+
+        next =
+            { model | review = ReviewReady cleared }
+    in
+    case FileIndex.get target.path (Analysis.files ready.analysis) of
+        Just _ ->
+            updateReady settings (SelectedLine target.path side target.line) cleared next
+
+        Nothing ->
+            let
+                oid =
+                    case side of
+                        Diff.OldSide ->
+                            ready.document.revision.baseOid
+
+                        Diff.NewSide ->
+                            ready.document.revision.headOid
+
+                file =
+                    { path = target.path, line = Just { first = target.line, last = target.line } }
+
+                view_ =
+                    Route.FilesView { ref = Just (Git.oidToString oid), file = Just file, search = Route.NoSearch }
+            in
+            ( next, Effect.PushUrl (Route.toPath (Route.Repository { repository = model.location.repository, view = view_ })), [] )
+
+
 updateReady : Settings -> ReadyMsg -> ReadyReview -> Model -> ( Model, Effect Msg, List Change )
 updateReady settings msg ready model =
     let
@@ -631,6 +669,14 @@ updateReady settings msg ready model =
 
         withEffect ( next, effect ) =
             ( { model | review = ReviewReady next }, effect, [] )
+
+        definition transition =
+            case transition of
+                Definition.Show state ->
+                    set { ready | definition = state }
+
+                Definition.Open origin target ->
+                    goToDefinition settings origin.side target ready model
 
         mapDiff transform =
             set { ready | diff = transform ready.diff }
@@ -749,7 +795,44 @@ updateReady settings msg ready model =
             mapDiff DiffView.toggleOptions
 
         ClosedDiffOptions ->
-            mapDiff DiffView.closeOptions
+            set { ready | diff = DiffView.closeOptions ready.diff, definition = NotAsked }
+
+        FindDefinition origin ->
+            let
+                request =
+                    Definition.Request ready.session origin
+            in
+            case FileIndex.get origin.path (Analysis.files ready.analysis) of
+                Nothing ->
+                    unchanged model
+
+                Just file ->
+                    if ready.definition == Loading request then
+                        unchanged model
+
+                    else
+                        let
+                            selected =
+                                Route.selectFile origin.path model.location
+
+                            -- Save the call site before pushing the destination, including
+                            -- when the reader scrolled here from another file.
+                            current =
+                                { selected | target = Just (Selection (FileIndex.change file).diffAnchor (Target.single origin.side origin.line)) }
+                        in
+                        ( { model | location = current, review = ReviewReady { ready | definition = Loading request } }
+                        , Effect.batch
+                            [ Effect.ReplaceUrl (Route.toPath (Route.Review current))
+                            , Api.fetchDefinition (Session.diffUrl ready.session) ready.document.revision origin (ReadyMsg << DefinitionLoaded request)
+                            ]
+                        , []
+                        )
+
+        DefinitionLoaded request result ->
+            definition (Definition.settle request result ready.definition)
+
+        ChooseDefinition target ->
+            definition (Definition.choose target ready.definition)
 
         AnalysisLoaded requested snapshot ->
             set { ready | analysis = Analysis.complete requested snapshot ready.analysis }
@@ -1626,6 +1709,7 @@ startReady settings document model =
                         ChangeReview
             , diff = revealSelection canonical (DiffView.init session)
             , reload = Settled
+            , definition = NotAsked
             , sidebar = Navigator.Files
             , highlights = NotAsked
             , hunkCursor = Nothing
@@ -1932,7 +2016,7 @@ readyView : Settings -> ReviewLocation -> ReadyReview -> Html Msg
 readyView settings reviewLocation ready =
     let
         workspace review =
-            div [] [ reviewStatus review, reviewWorkspace settings reviewLocation review ]
+            div [] [ reviewStatus review, DefinitionView.view (ReadyMsg ClosedDiffOptions) (ReadyMsg << ChooseDefinition) review.definition, reviewWorkspace settings reviewLocation review ]
     in
     main_ [ class "review-page review-grid" ]
         [ reviewHeader settings reviewLocation ready
@@ -2544,6 +2628,7 @@ panelActions =
     , setHunkVisibility = SetHunkVisibility
     , toggleSourceFold = ToggledSourceFold
     , selectLine = SelectedLine
+    , definition = FindDefinition
     , selectGutter = SelectedGutter
     , openInlineComposer = OpenedInlineComposer
     , collaboration = collaborationActions

@@ -492,7 +492,12 @@ runShortcut sync page command model =
             toggleHelp model
 
         Keyboard.Global Keyboard.Dismiss ->
-            onReview (Review.ReadyMsg Review.ClosedDiffOptions)
+            case page of
+                RepositoryPage _ ->
+                    update (RepositoryMsg Repository.DismissDefinition) closed
+
+                _ ->
+                    onReview (Review.ReadyMsg Review.ClosedDiffOptions)
 
         Keyboard.Global Keyboard.FocusLocation ->
             let

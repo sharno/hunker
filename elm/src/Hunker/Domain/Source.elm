@@ -12,6 +12,7 @@ module Hunker.Domain.Source exposing
     , foldKey
     , highlightClass
     , highlightsAt
+    , isIdentifier
     , isLineHidden
     , unsupported
     )
@@ -145,6 +146,11 @@ isLineHidden isCollapsed namespace line presentation =
 
         Unsupported _ ->
             False
+
+
+isIdentifier : HighlightSpan -> Bool
+isIdentifier span =
+    List.member span.kind [ SyntaxConstant, SyntaxFunction, SyntaxModule, SyntaxProperty, SyntaxType, SyntaxVariable ]
 
 
 highlightClass : HighlightKind -> String

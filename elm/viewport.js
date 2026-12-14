@@ -307,3 +307,18 @@ document.addEventListener("pointerdown", (down) => {
     options,
   );
 });
+
+// CSS has no modifier-key selector. Only change the cursor and underline
+// here. Elm owns clicks, lookup state and browser history.
+function showDefinitionModifier(event) {
+  document.documentElement.classList.toggle(
+    "definition-modifier",
+    event.metaKey || event.ctrlKey,
+  );
+}
+addEventListener("keydown", showDefinitionModifier);
+addEventListener("keyup", showDefinitionModifier);
+addEventListener("pointerover", showDefinitionModifier);
+addEventListener("blur", () =>
+  document.documentElement.classList.remove("definition-modifier"),
+);

@@ -9,9 +9,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     AppState,
-    error::AppResult,
+    error::{AppError, AppResult},
     github::{PullRequestState, PullsPage, RepositoryPullsPage},
     local,
+    semantic::definitions::{Found, Resolution},
     types::{BranchName, Oid, RelativePath, RepositoryRoot, RepositorySlug, SearchMode},
 };
 
@@ -24,6 +25,7 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/api/repository/pulls", get(get_pulls))
         .route("/api/repository/search", get(get_search))
         .route("/api/repository/file", get(get_file))
+        .route("/api/repository/definition", get(get_definition))
         .route("/api/repository/clone", post(clone))
         .route("/api/repository/branch", post(switch_branch))
         .route("/api/repository/pull", post(pull))
@@ -160,13 +162,55 @@ struct FileQuery {
 async fn get_file(
     State(state): State<Arc<AppState>>,
     Query(query): Query<FileQuery>,
-) -> AppResult<Json<local::RepositoryFileContent>> {
+) -> AppResult<Json<Arc<local::RepositoryFileContent>>> {
     Ok(Json(
         state
             .local
             .read_file(&query.repository, &query.oid, &query.path)
             .await?,
     ))
+}
+
+#[derive(Deserialize)]
+struct DefinitionQuery {
+    repository: RepositorySlug,
+    oid: Oid,
+    path: RelativePath,
+    line: std::num::NonZeroUsize,
+    column: usize,
+}
+
+async fn get_definition(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<DefinitionQuery>,
+) -> AppResult<Json<Resolution>> {
+    let file = state
+        .local
+        .read_file(&query.repository, &query.oid, &query.path)
+        .await?;
+    let path = &query.path;
+    let found = file
+        .source
+        .definition(path, query.line, query.column)
+        .ok_or_else(|| AppError::not_found("No identifier here."))?;
+    match found {
+        Found::Here(result) => Ok(Json(result)),
+        Found::Elsewhere(lookup) => {
+            let repo = state
+                .local
+                .find(&query.repository)
+                .await?
+                .ok_or_else(|| AppError::not_found("Repository not found."))?;
+            let targets = local::definitions::search(
+                &repo,
+                &query.oid,
+                &lookup,
+                &std::collections::HashSet::from([path]),
+            )
+            .await?;
+            Ok(Json(lookup.finish(targets)))
+        }
+    }
 }
 
 #[derive(Deserialize)]

@@ -43,6 +43,9 @@ pub struct Widget {
 pub fn find(widgets: &[Widget]) -> Option<&Widget> {
     widgets.iter().find(|widget| widget.name == "needle")
 }
+
+use crate::long::LINE_75;
+pub fn total() -> usize { LINE_75 }
 `;
 
 const history: Commit[] = [

@@ -16,6 +16,8 @@ import Html.Attributes exposing (attribute, class, classList, placeholder, title
 import Html.Events exposing (onClick, onInput, onSubmit)
 import Hunker.Api as Api
 import Hunker.ApiError as ApiError exposing (ApiError)
+import Hunker.Diff as Diff
+import Hunker.Domain.Definition as Definition
 import Hunker.Domain.Git as Git exposing (BranchName, RepositoryId)
 import Hunker.Domain.Repository as Repository exposing (Checkout(..), Commit, File, FileContent, PullRequestState(..), PullRequestsPage, RepositoryRoot(..), SearchMode(..), SearchResults, SourceControlStatus)
 import Hunker.Domain.Settings exposing (Feature)
@@ -34,6 +36,7 @@ import Hunker.Repository.View.SourceControl as SourceControlView
 import Hunker.Repository.View.Toolbar as ToolbarView exposing (Tab(..))
 import Hunker.Route as Route exposing (FilesLocation, RepositoryLocation, RepositoryView(..), Search(..))
 import Hunker.SourceView as SourceView
+import Hunker.View.Definition as DefinitionView
 import Time
 
 
@@ -45,6 +48,7 @@ sourcePollMilliseconds =
 type alias Model =
     { repository : RepositoryId
     , local : LocalRepositoryState
+    , definition : Definition.State Revision
     , view : ActiveView
     }
 
@@ -145,6 +149,10 @@ type Msg
     | SelectedMatch String Int
     | ClosedFile
     | ToggledFolder String
+    | FindDefinition String Int Int
+    | DefinitionLoaded (Definition.Request Revision) (Result ApiError Definition.Resolution)
+    | ChooseDefinition Definition.Target
+    | DismissDefinition
     | ToggledSourceFold String
     | SelectedPullState PullRequestState
     | RequestedMorePulls
@@ -163,6 +171,7 @@ init location =
             enterView location.repository Nothing location.view
     in
     ( { repository = location.repository
+      , definition = NotAsked
       , local = LocalResolving DiscoverLocal
       , view = activeView
       }
@@ -236,7 +245,7 @@ fileRequests requests =
 
 navigate : RepositoryLocation -> Model -> ( Model, Effect Msg )
 navigate nextLocation model =
-    if nextLocation.repository /= model.repository then
+    if nextLocation.repository /= model.repository || pinned nextLocation.view /= pinned (repositoryLocation model).view then
         init nextLocation
 
     else if nextLocation == repositoryLocation model then
@@ -251,7 +260,20 @@ navigate nextLocation model =
                 unchanged model
 
     else
-        activateView nextLocation.view model
+        activateView nextLocation.view { model | definition = NotAsked }
+
+
+pinned : RepositoryView -> Maybe Git.Oid
+pinned location =
+    case location of
+        FilesView files ->
+            Maybe.andThen Git.oidFromString files.ref
+
+        CommitsView _ ->
+            Nothing
+
+        PullsView _ ->
+            Nothing
 
 
 activateView : RepositoryView -> Model -> ( Model, Effect Msg )
@@ -405,6 +427,14 @@ update msg model =
 
                 LocalFailed _ _ ->
                     unchanged model
+
+        definition transition =
+            case transition of
+                Definition.Show state ->
+                    unchanged { model | definition = state }
+
+                Definition.Open _ target ->
+                    update (SelectedMatch target.path target.line) { model | definition = NotAsked }
 
         mapFiles transform =
             mapSnapshot (\snapshot -> { snapshot | files = transform snapshot.files })
@@ -563,6 +593,39 @@ update msg model =
         ToggledFolder path ->
             mapFiles (RepositoryFiles.toggleFolder path)
 
+        FindDefinition path line column ->
+            case ( readySnapshot model, model.view ) of
+                ( Just snapshot, Files location ) ->
+                    let
+                        request =
+                            Definition.Request snapshot.revision (Definition.Origin path Diff.NewSide line column)
+
+                        current =
+                            { model | view = Files { location | file = Just { path = path, line = Just { first = line, last = line } } }, definition = Loading request }
+                    in
+                    if model.definition == Loading request then
+                        unchanged model
+
+                    else
+                        ( current
+                        , Effect.batch
+                            [ Effect.ReplaceUrl (Route.toPath (Route.Repository (repositoryLocation current)))
+                            , Api.fetchRepositoryDefinition snapshot.revision request.origin (DefinitionLoaded request)
+                            ]
+                        )
+
+                _ ->
+                    unchanged model
+
+        DefinitionLoaded request result ->
+            definition (Definition.settle request result model.definition)
+
+        ChooseDefinition target ->
+            definition (Definition.choose target model.definition)
+
+        DismissDefinition ->
+            unchanged { model | definition = NotAsked }
+
         ToggledSourceFold fold ->
             mapFiles (RepositoryFiles.toggleSourceFold fold)
 
@@ -650,7 +713,8 @@ sourceLoaded : SourceRequest -> SourceControlStatus -> Model -> ( Model, Effect 
 sourceLoaded request status model =
     let
         observed =
-            Revision.create model.repository (Repository.checkoutOid status.checkout)
+            Revision.create model.repository
+                (pinned (repositoryLocation model).view |> Maybe.withDefault (Repository.checkoutOid status.checkout))
     in
     case ( request, model.local ) of
         ( DiscoverSource repository, LocalResolving DiscoverLocal ) ->
@@ -743,7 +807,8 @@ beginSnapshot revision completion status model =
         updated =
             { model
                 | local = LocalResolving (LoadSnapshot request)
-                , view = withRef (checkoutRef status.checkout) model.view
+                , definition = NotAsked
+                , view = withRef (snapshotRef model status.checkout) model.view
             }
     in
     ( updated
@@ -857,11 +922,16 @@ withRef reference activeView =
             activeView
 
 
+snapshotRef : Model -> Checkout -> String
+snapshotRef model checkout =
+    pinned (repositoryLocation model).view |> Maybe.map Git.oidToString |> Maybe.withDefault (checkoutRef checkout)
+
+
 activeRef : Model -> Maybe String
 activeRef model =
     case ( readySnapshot model, model.view ) of
         ( Just snapshot, _ ) ->
-            Just (checkoutRef snapshot.sourceControl.status.checkout)
+            Just (snapshotRef model snapshot.sourceControl.status.checkout)
 
         ( Nothing, Files location ) ->
             location.ref
@@ -986,15 +1056,19 @@ withIdleSource requested model apply =
 
 refreshSource : SnapshotCompletion -> Model -> ( Model, Effect Msg )
 refreshSource completion model =
-    withReadySource model <|
-        \snapshot source ->
-            let
-                request =
-                    SnapshotSource snapshot.revision completion
-            in
-            ( { model | local = LocalReady { snapshot | sourceControl = { source | activity = Refreshing } } }
-            , Api.fetchRemote model.repository (SourceLoaded request) (SourceFailed request)
-            )
+    if pinned (repositoryLocation model).view /= Nothing then
+        unchanged model
+
+    else
+        withReadySource model <|
+            \snapshot source ->
+                let
+                    request =
+                        SnapshotSource snapshot.revision completion
+                in
+                ( { model | local = LocalReady { snapshot | sourceControl = { source | activity = Refreshing } } }
+                , Api.fetchRemote model.repository (SourceLoaded request) (SourceFailed request)
+                )
 
 
 unchanged : Model -> ( Model, Effect Msg )
@@ -1070,23 +1144,29 @@ view : Feature -> Model -> Html Msg
 view syntaxHighlighting model =
     main_ [ class "repository-shell" ]
         [ tabs model
+        , DefinitionView.view DismissDefinition ChooseDefinition model.definition
         , case ( model.view, readySnapshot model ) of
             ( Files _, Just snapshot ) ->
                 div [ class "repository-context-bar" ] [ searchForm snapshot ]
 
             _ ->
                 text ""
-        , case sourceControlState model of
-            Just state ->
-                SourceControlView.view
-                    { state = state
-                    , selectedBranch = SelectedBranch
-                    , requestedRefresh = RequestedSourceRefresh
-                    , requestedPull = RequestedPull
-                    }
+        , case pinned (repositoryLocation model).view of
+            Just oid ->
+                div [ class "repository-context-bar" ] [ text ("Viewing commit " ++ Git.shortOid oid) ]
 
             Nothing ->
-                text ""
+                case sourceControlState model of
+                    Just state ->
+                        SourceControlView.view
+                            { state = state
+                            , selectedBranch = SelectedBranch
+                            , requestedRefresh = RequestedSourceRefresh
+                            , requestedPull = RequestedPull
+                            }
+
+                    Nothing ->
+                        text ""
         , case model.view of
             PullRequests state pulls ->
                 PullRequestsView.view
@@ -1124,6 +1204,7 @@ view syntaxHighlighting model =
                                     , selectedMatch = SelectedMatch
                                     , closedFile = ClosedFile
                                     , toggledFolder = ToggledFolder
+                                    , definition = FindDefinition
                                     , toggledSourceFold = ToggledSourceFold
                                     }
 

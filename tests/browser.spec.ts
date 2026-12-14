@@ -432,6 +432,55 @@ test("shows loading instead of stale review data", async ({ page }) => {
   ).toBeVisible();
 });
 
+test("modifier-click jumps to a definition and Back restores the source line", async ({
+  page,
+}) => {
+  await page.route("**/api/diff?**", (route) =>
+    fulfillJson(route, reviewResponse),
+  );
+  await mockReviewAnalysis(page);
+  const target = {
+    path: "src/other.ts",
+    line: 1,
+    signature: "export const other = true;",
+  };
+  await page.route("**/api/definition?**", (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    expect(params.get("path")).toBe("src/long.ts");
+    expect(params.get("headOid")).toBe(headOid);
+    expect(params.get("column")).toBe("13");
+    return fulfillJson(
+      route,
+      params.get("side") === "Old"
+        ? { _tag: "Candidates", name: "description", targets: [target] }
+        : { _tag: "Jump", target },
+    );
+  });
+  await page.goto("/example/hunker/pull/42/files/src/long.ts");
+  const token = page.locator(".split-cell.right [data-identifier]").first();
+  await token.click();
+  await expect(page).toHaveURL(/long\.ts$/);
+  await token.hover();
+  await page.keyboard.down("ControlOrMeta");
+  await expect(token).toHaveCSS("cursor", "pointer");
+  await token.click();
+  await page.keyboard.up("ControlOrMeta");
+  await expect(page).toHaveURL(new RegExp(diffAnchor(target.path) + "R1$"));
+  await page.goBack();
+  await expect(page).toHaveURL(new RegExp(diffAnchor("src/long.ts") + "R1$"));
+  await page
+    .locator(".split-cell.left [data-identifier]")
+    .first()
+    .click({ modifiers: ["Meta"] });
+  const choice = page.locator(".definition-choice");
+  await expect(choice).toContainText(target.signature);
+  await page.setViewportSize({ width: 360, height: 720 });
+  await expectNoHorizontalOverflow(page);
+  await choice.click();
+  await expect(page).toHaveURL(new RegExp(diffAnchor(target.path) + "L1$"));
+  await expect(choice).toHaveCount(0);
+});
+
 test("keeps syntax on inline changes when diff colors are off", async ({
   page,
 }) => {
@@ -2327,13 +2376,26 @@ function fulfillReviewAnalysis(route: Route) {
     syntax: {
       _tag: "Complete",
       value: {
-        old: sourcePresentation("TypeScript", []),
+        old: sourcePresentation("TypeScript", [
+          {
+            line: 1,
+            startCharacter: 13,
+            endCharacter: path === "src/long.ts" ? 24 : 18,
+            kind: "variable",
+          },
+        ]),
         new: sourcePresentation("TypeScript", [
           {
             line: 1,
             startCharacter: 0,
             endCharacter: 6,
             kind: "keyword",
+          },
+          {
+            line: 1,
+            startCharacter: 13,
+            endCharacter: path === "src/long.ts" ? 24 : 18,
+            kind: "variable",
           },
         ]),
       },

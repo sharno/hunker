@@ -18,9 +18,12 @@ use crate::{
         reviews::{CommentId, Resolution, ReviewAction, ThreadStatus},
     },
     revision::{Backing, RevisionKey, RevisionSnapshot},
-    semantic::highlights,
+    semantic::{
+        definitions::{Found, Lookup, Resolution as Definition, Target},
+        highlights,
+    },
     source_presentation::FilePresentation,
-    types::{NonEmptyText, Oid, PullCommit, RelativePath, ReviewDocument, ReviewSource},
+    types::{NonEmptyText, Oid, PullCommit, RelativePath, ReviewDocument, ReviewSource, Side},
 };
 
 pub fn routes() -> Router<Arc<AppState>> {
@@ -29,6 +32,7 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/api/revision", get(get_revision))
         .route("/api/commits", get(get_commits))
         .route("/api/file", get(get_file))
+        .route("/api/definition", get(get_definition))
         .route("/api/analysis", get(get_analysis))
         .route("/api/highlights", post(generate_highlights))
         .route("/api/reviews", get(get_reviews))
@@ -274,6 +278,72 @@ async fn get_commits(
         None => state.github.pull_commits(&target).await?,
     };
     Ok(Json(CommitsResponse { commits }))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DefinitionQuery {
+    url: GitHubTarget,
+    path: RelativePath,
+    base_oid: Oid,
+    head_oid: Oid,
+    side: Side,
+    line: std::num::NonZeroUsize,
+    column: usize,
+}
+
+pub type DefinitionCache =
+    crate::cache::SingleFlightCache<(RevisionKey, Side, Lookup), Vec<Target>>;
+
+async fn get_definition(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<DefinitionQuery>,
+) -> AppResult<Json<Definition>> {
+    let snapshot = state
+        .revision(&query.url, query.base_oid, query.head_oid)
+        .await?;
+    let backing = state.backing(&query.url);
+    let prepared = snapshot.prepared(backing).await?;
+    let side = query.side;
+    let found = tokio::task::spawn_blocking(move || {
+        prepared.definition(&query.path, side, query.line, query.column)
+    })
+    .await
+    .map_err(|err| AppError::internal(format!("Definition lookup stopped: {err}")))?
+    .ok_or_else(|| AppError::not_found("No identifier here."))?;
+    match found {
+        Found::Here(result) => Ok(Json(result)),
+        Found::Elsewhere(lookup) => {
+            let snapshot = &snapshot;
+            let key = &snapshot.key;
+            let Some(repo) = backing
+                .local
+                .materialize(&key.repository, &key.base_oid, &key.head_oid, backing.pull)
+                .await?
+            else {
+                return Ok(Json(lookup.finish(Vec::new())));
+            };
+            let oid = match side {
+                Side::Old => &key.base_oid,
+                Side::New => &key.head_oid,
+            };
+            let targets = state
+                .definitions
+                .get_or_build(
+                    (key.clone(), side, lookup.clone()),
+                    |(_, _, search)| async move {
+                        let excluded = snapshot
+                            .files
+                            .iter()
+                            .filter_map(|file| file.path_on(side))
+                            .collect();
+                        crate::local::definitions::search(&repo, oid, &search, &excluded).await
+                    },
+                )
+                .await?;
+            Ok(Json(lookup.finish(targets.as_ref().clone())))
+        }
+    }
 }
 
 #[derive(Deserialize)]

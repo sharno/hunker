@@ -11,10 +11,12 @@ use tokio::sync::Mutex;
 use fff_search::SharedFilePicker;
 
 use crate::{
+    cache::SingleFlightCache,
     github::PullNumber,
     settings::SettingsStore,
     source_presentation::SourcePresentationResult,
     types::{BranchName, LocalGitRepository, Oid, RepositoryRoot, Timestamp},
+    types::{RelativePath, RepositorySlug},
 };
 
 const MAX_FILE_CHARACTERS: usize = 500_000;
@@ -22,6 +24,7 @@ const FETCH_INTERVAL_MS: u64 = 120_000;
 const DEEPEN_STEPS: [usize; 4] = [32, 128, 512, 2_048];
 
 mod catalog;
+pub mod definitions;
 mod mutations;
 mod objects;
 mod review_backing;
@@ -31,6 +34,7 @@ mod source_control;
 #[derive(Clone)]
 pub struct Local {
     settings: SettingsStore,
+    sources: SingleFlightCache<(RepositorySlug, Oid, RelativePath), RepositoryFileContent>,
     fetches: Arc<Mutex<HashMap<(PathBuf, PullNumber), u64>>>,
     repository_locks: Arc<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>>,
     fuzzy_indexes: Arc<Mutex<HashMap<PathBuf, SharedFilePicker>>>,
@@ -40,6 +44,7 @@ impl Local {
     pub fn new(settings: SettingsStore) -> Self {
         Self {
             settings,
+            sources: SingleFlightCache::new(8),
             fetches: Arc::default(),
             repository_locks: Arc::default(),
             fuzzy_indexes: Arc::default(),
@@ -87,6 +92,8 @@ pub struct RepositoryFile {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RepositoryFileContent {
+    #[serde(skip)]
+    pub source: crate::semantic::SourceFile,
     pub path: String,
     pub content: String,
     pub truncated: bool,

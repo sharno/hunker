@@ -166,9 +166,16 @@ static QUERIES: LazyLock<HashMap<Language, Result<Query, String>>> = LazyLock::n
     LANGUAGES
         .iter()
         .map(|spec| {
+            let identifiers = match spec.language {
+                Language::JavaScript | Language::TypeScript | Language::Tsx => "(identifier) @variable\n(property_identifier) @property\n(shorthand_property_identifier) @variable",
+                Language::Rust => "(identifier) @variable\n(field_identifier) @property",
+                Language::Python | Language::Hcl => "(identifier) @variable",
+            };
             let query = Query::new(
                 &spec.grammar.get_ts_language(),
-                highlight_query(spec.language),
+                // Some bundled color queries omit plain local variables.
+                // Give those identifiers spans while preserving specific captures.
+                &format!("{identifiers}\n{}", highlight_query(spec.language)),
             )
             .map_err(|error| error.to_string());
             (spec.language, query)

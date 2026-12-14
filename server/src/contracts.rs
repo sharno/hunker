@@ -69,9 +69,28 @@ pub fn check() -> AppResult<()> {
     }
 }
 
+fn definition_target() -> crate::semantic::definitions::Target {
+    crate::semantic::definitions::Target {
+        path: RelativePath::parse("src/lib.rs").expect("fixture path"),
+        line: 12,
+        signature: "fn compute() {".into(),
+    }
+}
+
 type Fixture = (&'static str, fn() -> AppResult<String>);
 
 const FIXTURES: &[Fixture] = &[
+    ("definitionJump", || {
+        json(&crate::semantic::definitions::Resolution::Jump {
+            target: definition_target(),
+        })
+    }),
+    ("definitionCandidates", || {
+        json(&crate::semantic::definitions::Resolution::Candidates {
+            name: "compute".into(),
+            targets: vec![definition_target()],
+        })
+    }),
     ("updateCurrent", || {
         json(&Report::Current { current: "1.0.0" })
     }),

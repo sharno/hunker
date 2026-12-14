@@ -1,3 +1,4 @@
+pub mod definitions;
 pub mod highlights;
 pub mod navigation;
 pub mod signals;
@@ -67,6 +68,7 @@ struct Parsed {
     source: String,
     tree: tree_sitter::Tree,
     regions: Regions,
+    definitions: OnceLock<definitions::Index>,
 }
 
 impl Parsed {
@@ -597,13 +599,23 @@ fn parse_units(language: &'static LanguageSpec, source: &str) -> Parsed {
         source,
         tree,
         regions,
+        definitions: OnceLock::new(),
     }
 }
 
-pub fn source_presentation(path: &str, source: &str) -> SourcePresentationResult {
-    LanguageSpec::for_path(path).map_or_else(source_presentation::unsupported, |language| {
-        parse_units(language, source).presentation()
-    })
+#[derive(Debug)]
+pub struct SourceFile(Option<Parsed>);
+
+impl SourceFile {
+    pub fn new(path: &str, source: &str) -> Self {
+        Self(LanguageSpec::for_path(path).map(|language| parse_units(language, source)))
+    }
+
+    pub fn presentation(&self) -> SourcePresentationResult {
+        self.0
+            .as_ref()
+            .map_or_else(source_presentation::unsupported, Parsed::presentation)
+    }
 }
 
 /// The result of pairing items whose key is unique on both sides.

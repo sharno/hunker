@@ -1950,6 +1950,39 @@
     @apply text-diff-text;
   }
 
+  .definition-modifier [data-identifier]:hover {
+    @apply cursor-pointer text-accent underline underline-offset-2;
+  }
+
+  .definitions {
+    @apply fixed top-20 right-4 z-50 max-h-[65vh] w-96 max-w-[calc(100vw-2rem)] overflow-auto rounded-md border border-line bg-paper text-sm text-ink shadow-lg;
+    overflow-wrap: anywhere;
+  }
+
+  .definitions-heading {
+    @apply sticky top-0 flex items-center justify-between gap-3 border-b border-line bg-subtle px-3 py-2;
+  }
+
+  .definitions-heading button {
+    @apply cursor-pointer rounded-md px-2 py-1 text-xs font-medium text-muted hover:bg-hover hover:text-ink;
+  }
+
+  .definitions p {
+    @apply p-3 text-muted;
+  }
+
+  .definition-choice {
+    @apply flex w-full cursor-pointer flex-col items-start gap-1 border-b border-line-muted p-3 text-left last:border-0 hover:bg-hover;
+  }
+
+  .definition-choice strong {
+    @apply text-xs font-medium text-accent;
+  }
+
+  .definition-choice code {
+    @apply whitespace-pre-wrap text-xs;
+  }
+
   .source-fold-toggle,
   .diff-fold-toggle {
     @apply grid size-5 shrink-0 cursor-pointer place-items-center rounded border-0 bg-transparent p-0 font-mono text-[11px] text-muted hover:bg-hover hover:text-ink;

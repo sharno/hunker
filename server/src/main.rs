@@ -54,6 +54,7 @@ struct AppState {
     github: GitHub,
     local: Local,
     revisions: revision::RevisionCache,
+    definitions: api::review::DefinitionCache,
     settings: SettingsStore,
     updater: updates::Updater,
 }
@@ -66,6 +67,7 @@ impl AppState {
             github: GitHub::new().await?,
             local: Local::new(settings.clone()),
             revisions: revision::cache(),
+            definitions: cache::SingleFlightCache::new(128),
             settings,
             updater: updates::Updater::new()?,
         })

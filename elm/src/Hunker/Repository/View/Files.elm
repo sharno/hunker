@@ -33,6 +33,7 @@ type alias ReadyConfig msg =
     , selectedMatch : String -> Int -> msg
     , closedFile : msg
     , toggledFolder : String -> msg
+    , definition : String -> Int -> Int -> msg
     , toggledSourceFold : String -> msg
     }
 
@@ -173,6 +174,7 @@ fileView config { path, line } =
                             , target = line
                             , presentation = file.presentation
                             , isCollapsed = \fold -> Files.isSourceFoldCollapsed fold config.files
+                            , definition = config.definition file.path
                             , toggleFold = config.toggledSourceFold
                             }
                             file.content

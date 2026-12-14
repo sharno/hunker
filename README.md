@@ -150,6 +150,21 @@ It assumes the default port, 5173; edit the URL if you run Hunker elsewhere.
 - Repository pages with a file browser, `git grep` and fuzzy search, branches,
   and pull lists
 
+### Go to definition
+
+Hold ⌘ on macOS or Ctrl elsewhere and click an identifier in a diff or
+repository file. Hunker opens the definition, expands hidden context and
+highlights the line. Browser Back returns to the use. If several definitions fit
+or a method needs type information, pick a signature in the list. Press Escape
+to dismiss it.
+
+Hunker uses Tree-sitter to find local bindings, parameters, functions and common
+named imports in Rust, Python, JavaScript and TypeScript. Deleted lines use the
+base revision. With a local clone, Hunker can also look beyond the changed files
+at the same commit without switching branches. This search checks up to 32
+matching source files of at most 500 KB each. Dynamic dispatch, re-exports and
+macros can leave a name unresolved.
+
 ### Review highlights
 
 Open **Highlights** in the file sidebar or press `h` on a PR, commit or

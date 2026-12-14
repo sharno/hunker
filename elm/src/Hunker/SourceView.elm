@@ -2,11 +2,12 @@ module Hunker.SourceView exposing (FileConfig, Range, file, line, lineAnchor)
 
 import Html exposing (Html, a, button, span, text)
 import Html.Attributes exposing (attribute, class, href, id, type_)
-import Html.Events exposing (onClick)
+import Html.Events exposing (onClick, preventDefaultOn)
 import Hunker.Domain.Settings exposing (Feature(..))
 import Hunker.Domain.Source as Source exposing (FoldRegion, Presentation(..))
 import Hunker.Target as Target
 import Hunker.View.Icon as Icon
+import Json.Decode as Decode
 
 
 type alias Range =
@@ -21,6 +22,7 @@ type alias FileConfig msg =
     , target : Maybe Target.BlobRange
     , presentation : Presentation
     , isCollapsed : String -> Bool
+    , definition : Int -> Int -> msg
     , toggleFold : String -> msg
     }
 
@@ -71,7 +73,7 @@ sourceLineView config number sourceLine =
             , a [ href ("#" ++ lineAnchor number) ] [ text (String.fromInt number) ]
             ]
         , span [ class "line-code" ]
-            (line config.syntax config.presentation number sourceLine []
+            (line (config.definition number) config.syntax config.presentation number sourceLine []
                 ++ (if collapsed then
                         [ span [ class "source-fold-summary" ]
                             [ text
@@ -97,8 +99,8 @@ sourceLineView config number sourceLine =
 {-| One source line with Rust-provided syntax spans and inline-change
 overlays composed as independent layers.
 -}
-line : Feature -> Presentation -> Int -> String -> List Range -> List (Html msg)
-line syntax presentation lineNumber source overlays =
+line : (Int -> msg) -> Feature -> Presentation -> Int -> String -> List Range -> List (Html msg)
+line lookup syntax presentation lineNumber source overlays =
     let
         highlights =
             case syntax of
@@ -106,7 +108,7 @@ line syntax presentation lineNumber source overlays =
                     Source.highlightsAt lineNumber presentation
 
                 Disabled ->
-                    []
+                    Source.highlightsAt lineNumber presentation |> List.filter Source.isIdentifier
 
         sourceLength =
             String.length source
@@ -129,12 +131,27 @@ line syntax presentation lineNumber source overlays =
 
                 else
                     let
+                        token =
+                            List.filter (contains start end) highlights |> List.head
+
+                        attributes =
+                            case token of
+                                Just highlight ->
+                                    if Source.isIdentifier highlight then
+                                        [ attribute "data-identifier" "", definitionClick (lookup highlight.start) ]
+
+                                    else
+                                        []
+
+                                Nothing ->
+                                    []
+
                         classes =
-                            [ highlights
-                                |> List.filter (contains start end)
-                                |> List.reverse
-                                |> List.head
-                                |> Maybe.map (.kind >> Source.highlightClass)
+                            [ if syntax == Disabled then
+                                Nothing
+
+                              else
+                                token |> Maybe.map (.kind >> Source.highlightClass)
                             , if List.any (contains start end) overlays then
                                 Just "inline-change"
 
@@ -147,12 +164,27 @@ line syntax presentation lineNumber source overlays =
                         content =
                             text (String.slice start end source)
                     in
-                    if classes == "" then
+                    if classes == "" && List.isEmpty attributes then
                         Just content
 
                     else
-                        Just (span [ class classes ] [ content ])
+                        Just (span (class classes :: attributes) [ content ])
             )
+
+
+definitionClick : msg -> Html.Attribute msg
+definitionClick jump =
+    preventDefaultOn "click"
+        (Decode.map2 (||) (Decode.field "metaKey" Decode.bool) (Decode.field "ctrlKey" Decode.bool)
+            |> Decode.andThen
+                (\modified ->
+                    if modified then
+                        Decode.succeed ( jump, True )
+
+                    else
+                        Decode.fail "Plain clicks select text."
+                )
+        )
 
 
 contains : Int -> Int -> { range | start : Int, end : Int } -> Bool

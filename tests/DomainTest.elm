@@ -4,6 +4,7 @@ import Dict
 import Expect
 import Hunker.Diff as Diff exposing (DiffLine(..), Kind(..))
 import Hunker.Domain.Activity as Activity
+import Hunker.Domain.Definition as Definition
 import Hunker.Domain.FileRole as FileRole
 import Hunker.Domain.Git as Git
 import Hunker.Domain.Landing as Landing exposing (Landing(..), MergeMethod(..), MergeState(..), Readiness(..))
@@ -16,6 +17,7 @@ import Hunker.Domain.Source as Source
 import Hunker.FileTree as FileTree exposing (Tree(..))
 import Hunker.Generated.ContractFixtures as ContractFixtures
 import Hunker.GitHub as GitHub
+import Hunker.Remote as Remote
 import Hunker.Review.View.DiffPanel as DiffPanel
 import Hunker.Review.View.Signals as Signals
 import Hunker.Route as Route exposing (PullView(..), RepositoryView(..), Route(..), Search(..))
@@ -334,8 +336,52 @@ suite =
                             , \_ -> Expect.equal False (Source.isLineHidden ((==) "new::function:1:3:greet") "new" 1 presentation)
                             ]
                             ()
+        , test "only the active definition request or a displayed candidate can navigate" <|
+            \() ->
+                let
+                    origin =
+                        Definition.Origin "src/lib.rs" Diff.NewSide 9 4
+
+                    request =
+                        Definition.Request 1 origin
+
+                    other =
+                        Definition.Request 2 origin
+
+                    target =
+                        Definition.Target "src/lib.rs" 3 "fn work() {"
+
+                    pending =
+                        Remote.Loading request
+
+                    loaded =
+                        Remote.Success request { name = "work", targets = [ target ] }
+
+                    jump =
+                        Ok (Definition.Jump target)
+                in
+                Expect.all
+                    [ \_ -> Expect.equal (Definition.Show Remote.NotAsked) (Definition.settle request jump Remote.NotAsked)
+                    , \_ -> Expect.equal (Definition.Show pending) (Definition.settle other jump pending)
+                    , \_ -> Expect.equal (Definition.Open origin target) (Definition.settle request jump pending)
+                    , \_ -> Expect.equal (Definition.Show loaded) (Definition.settle request (Ok (Definition.Candidates "work" [ target ])) pending)
+                    , \_ -> Expect.equal (Definition.Show loaded) (Definition.choose { target | line = 4 } loaded)
+                    , \_ -> Expect.equal (Definition.Open origin target) (Definition.choose target loaded)
+                    ]
+                    ()
         , describe "Rust-produced API contracts"
-            [ test "decodes a typed review document with a renamed file" <|
+            [ test "definition links and ambiguous matches keep their source locations" <|
+                \() ->
+                    let
+                        target =
+                            Definition.Target "src/lib.rs" 12 "fn compute() {"
+                    in
+                    Expect.all
+                        [ \_ -> expectDecodes Definition.decoder ContractFixtures.definitionJump (Expect.equal (Definition.Jump target))
+                        , \_ -> expectDecodes Definition.decoder ContractFixtures.definitionCandidates (Expect.equal (Definition.Candidates "compute" [ target ]))
+                        ]
+                        ()
+            , test "decodes a typed review document with a renamed file" <|
                 \() ->
                     expectDecodes Review.reviewDecoder ContractFixtures.reviewDocument <|
                         \document ->

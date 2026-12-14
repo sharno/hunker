@@ -1,4 +1,14 @@
-module Hunker.Generated.ContractFixtures exposing (activity, analysisSnapshot, highlights, pullCommits, pullStatus, pullStatusAutoMerge, pullStatusQueued, pullStatusWaiting, repositoryCommits, repositoryPulls, reviewComments, reviewDocument, reviewRequests, revisionBehind, settingsDocument, sourceControl, sourceControlNotChecked, threadStatus, updateAvailable, updateCurrent, updateHomebrew, updateManual, updateRestarting, viewResult)
+module Hunker.Generated.ContractFixtures exposing (activity, analysisSnapshot, definitionCandidates, definitionJump, highlights, pullCommits, pullStatus, pullStatusAutoMerge, pullStatusQueued, pullStatusWaiting, repositoryCommits, repositoryPulls, reviewComments, reviewDocument, reviewRequests, revisionBehind, settingsDocument, sourceControl, sourceControlNotChecked, threadStatus, updateAvailable, updateCurrent, updateHomebrew, updateManual, updateRestarting, viewResult)
+
+
+definitionJump : String
+definitionJump =
+    "{\"_tag\":\"Jump\",\"target\":{\"path\":\"src/lib.rs\",\"line\":12,\"signature\":\"fn compute() {\"}}"
+
+
+definitionCandidates : String
+definitionCandidates =
+    "{\"_tag\":\"Candidates\",\"name\":\"compute\",\"targets\":[{\"path\":\"src/lib.rs\",\"line\":12,\"signature\":\"fn compute() {\"}]}"
 
 
 updateCurrent : String

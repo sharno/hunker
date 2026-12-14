@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { expect, test, type Page } from "@playwright/test";
 
 import { buildFixture, checkout, e2ePort, needleLine } from "./e2e/fixture";
@@ -58,6 +59,36 @@ test("lists the checkout and opens a highlighted file from its collapsed tree", 
   const file = page.locator(".repository-file-view");
   await expect(file).toContainText("pub fn greeting()");
   await expect(file.locator(".syntax-keyword").first()).toHaveText("pub");
+});
+
+test("modifier-click resolves local and imported names at a pinned revision", async ({
+  page,
+}) => {
+  const oid = execFileSync("git", ["rev-parse", "HEAD~1"], {
+    cwd: checkout,
+    encoding: "utf8",
+  }).trim();
+  await page.goto(`/acme/widgets/blob/${oid}/src/lib.rs`);
+  const file = page.locator(".repository-file-view");
+  await expect(file).toContainText("pub fn find");
+  await expect(file).not.toContainText("greeting");
+  await file
+    .locator("#L8 [data-identifier]")
+    .filter({ hasText: "widgets" })
+    .click({ modifiers: ["ControlOrMeta"] });
+  await expect(page).toHaveURL(new RegExp(`/blob/${oid}/src/lib.rs#L7$`));
+  await page.goBack();
+  await expect(page).toHaveURL(/lib\.rs#L8$/);
+  await file
+    .locator("#L12 [data-identifier]")
+    .filter({ hasText: "LINE_75" })
+    .click({ modifiers: ["ControlOrMeta"] });
+  await expect(page).toHaveURL(new RegExp(`/blob/${oid}/src/long.rs#L75$`));
+  await expect(page.locator(".source-line.is-target")).toContainText(
+    "const LINE_75",
+  );
+  await page.goBack();
+  await expect(page).toHaveURL(/lib\.rs#L12$/);
 });
 
 test("opens a content search hit at its line below the sticky bars", async ({
