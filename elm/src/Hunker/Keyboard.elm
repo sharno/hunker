@@ -58,6 +58,7 @@ type GlobalCommand
     | GoPulls
     | GoHistory
     | OpenPalette
+    | OpenGitHub
     | ShowUpdates
     | ToggleBar
     | Refresh
@@ -148,6 +149,7 @@ globalBindings : List Binding
 globalBindings =
     [ { keys = Key paletteShortcut, command = Global OpenPalette, description = "Open command palette" }
     , { keys = Key "Mod+K", command = Global OpenPalette, description = "Open command palette" }
+    , { keys = Then "g" "o", command = Global OpenGitHub, description = "Open in GitHub" }
     , { keys = Then "g" "u", command = Global ShowUpdates, description = "Show Hunker updates" }
     , { keys = Then "g" "b", command = Global ToggleBar, description = "Hide or show the top bar" }
     , { keys = Key "?", command = Global ToggleHelp, description = "Show keyboard shortcuts" }
@@ -259,7 +261,7 @@ sections page =
         available binding =
             case page of
                 OtherPage ->
-                    not (List.member binding.command repositoryLinks)
+                    not (List.member binding.command (Global OpenGitHub :: repositoryLinks))
 
                 InboxPage ->
                     not (List.member binding.command repositoryLinks)

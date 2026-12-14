@@ -23,6 +23,9 @@ import Process
 import Task
 
 
+port openTab : String -> Cmd msg
+
+
 port highlightJump : String -> Cmd msg
 
 
@@ -33,6 +36,7 @@ type Effect msg
     | PushUrl String
     | ReplaceUrl String
     | LoadExternal String
+    | OpenTab String
     | Focus String msg
     | ScrollIntoView String
     | ResetViewport msg
@@ -100,6 +104,9 @@ isSome effect =
             True
 
         LoadExternal _ ->
+            True
+
+        OpenTab _ ->
             True
 
         Focus _ _ ->
@@ -177,6 +184,9 @@ map transform effect =
         LoadExternal url ->
             LoadExternal url
 
+        OpenTab url ->
+            OpenTab url
+
         Focus id message ->
             Focus id (transform message)
 
@@ -224,6 +234,9 @@ perform key effect =
 
         LoadExternal url ->
             Navigation.load url
+
+        OpenTab url ->
+            openTab url
 
         Focus id message ->
             Browser.Dom.focus id

@@ -225,6 +225,42 @@
     @apply border-accent-border bg-accent-muted text-accent;
   }
 
+  .github-navigation {
+    @apply inline-flex items-center;
+  }
+
+  .github-navigation:has(.github-destinations) .github-current {
+    @apply rounded-r-none;
+  }
+
+  .github-destinations {
+    @apply btn w-7 rounded-l-none border-l-0 p-0;
+    anchor-name: --github-destinations;
+  }
+
+  #github-repository-links {
+    @apply primer-overlay-shadow fixed m-0 w-48 rounded-lg bg-white p-1 text-sm text-ink;
+    inset: 54px auto auto 50%;
+    transform: translateX(-50%);
+    position-anchor: --github-destinations;
+  }
+
+  @supports (top: anchor(bottom)) {
+    #github-repository-links {
+      top: anchor(bottom);
+      left: clamp(8px, anchor(left), 100vw - 200px);
+      transform: translateY(6px);
+    }
+  }
+
+  #github-repository-links a {
+    @apply flex h-8 items-center justify-between rounded-md px-2 text-ink no-underline hover:bg-subtle focus-visible:bg-subtle;
+  }
+
+  #github-repository-links .octicon {
+    @apply text-muted;
+  }
+
   .app-bar-settings-icon {
     display: none;
   }

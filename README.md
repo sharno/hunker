@@ -22,6 +22,11 @@ http://127.0.0.1:5173/astral-sh/uv/pull/23628
 Private repositories use `GITHUB_TOKEN`, `GH_TOKEN`, or your `gh auth login`
 session. The token never reaches the browser.
 
+Click **GitHub** or press `g o` to open the current view in a new tab. The link
+keeps the selected file, line range or comment. Use the arrow beside **GitHub**
+to jump to the repository’s Code, Issues, Pull requests, Actions, Commits or
+Releases page.
+
 Open [Review requests](http://127.0.0.1:5173/pulls/reviews) in the top bar or
 press `g r` to see GitHub's open review requests across repositories. Choose
 **Direct** for requests to you or **Teams** for requests to any of your teams.

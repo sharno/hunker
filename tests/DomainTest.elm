@@ -14,6 +14,7 @@ import Hunker.Domain.Settings as Settings
 import Hunker.Domain.Source as Source
 import Hunker.FileTree as FileTree exposing (Tree(..))
 import Hunker.Generated.ContractFixtures as ContractFixtures
+import Hunker.GitHub as GitHub
 import Hunker.Review.View.DiffPanel as DiffPanel
 import Hunker.Route as Route exposing (PullView(..), RepositoryView(..), Route(..), Search(..))
 import Hunker.SemanticMove as SemanticMove exposing (Endpoint(..))
@@ -77,6 +78,28 @@ suite =
                             ]
                     in
                     Expect.equal (List.map (Tuple.second >> (++) "/acme/demo/" >> Ok) cases) (List.map (Tuple.first >> canonical) cases)
+            , test "outbound GitHub links preserve the view and omit local-only state" <|
+                \() ->
+                    let
+                        anchor =
+                            "#diff-" ++ String.repeat 64 "a" ++ "L5-R10"
+
+                        cases =
+                            [ ( "/pull/7/description", "/pull/7" )
+                            , ( "/pull/7/conversation#issuecomment-42", "/pull/7#issuecomment-42" )
+                            , ( "/pull/7/commits", "/pull/7/commits" )
+                            , ( "/pull/7/commits/abc?file=a" ++ anchor, "/pull/7/commits/abc" ++ anchor )
+                            , ( "/pull/7/files/a#discussion_r27", "/pull/7/changes#discussion_r27" )
+                            , ( "/commit/abc?file=a" ++ anchor, "/commit/abc" ++ anchor )
+                            , ( "/compare/main...dev?file=a" ++ anchor, "/compare/main...dev" ++ anchor )
+                            , ( "/blob/main/a%20b.rs?q=x#L1-L3", "/blob/main/a%20b.rs#L1-L3" )
+                            , ( "/pulls?state=closed", "/pulls?q=is%3Apr%20is%3Aclosed" )
+                            ]
+
+                        destination path =
+                            routeFrom ("http://localhost:5173/acme/demo" ++ path) |> GitHub.url
+                    in
+                    Expect.equal (List.map (Tuple.second >> (++) "https://github.com/acme/demo" >> Just) cases) (List.map (Tuple.first >> destination) cases)
             , test "round trips a selected PR file" <|
                 \() ->
                     routeFrom "http://localhost:8787/oven-sh/bun/pull/36745/files/src/cli.ts"

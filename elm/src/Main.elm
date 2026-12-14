@@ -14,6 +14,7 @@ import Hunker.Domain.Repository as RepositoryDomain
 import Hunker.Domain.ReviewRequests as Requests
 import Hunker.Domain.Settings as Settings exposing (SettingsDocument, Visibility(..))
 import Hunker.Effect as Effect exposing (Effect)
+import Hunker.GitHub as GitHub
 import Hunker.Keyboard as Keyboard
 import Hunker.Page.Home as Home
 import Hunker.Page.Repository as Repository
@@ -423,6 +424,9 @@ runShortcut sync page command model =
                     unchanged closed
     in
     case command of
+        Keyboard.Global Keyboard.OpenGitHub ->
+            ( closed, githubDestination page |> Maybe.map Effect.OpenTab |> Maybe.withDefault Effect.none )
+
         Keyboard.Global Keyboard.OpenPalette ->
             update OpenedPalette closed
 
@@ -505,6 +509,16 @@ toggleHelp model =
 
         _ ->
             ( { model | overlay = Shortcuts, chord = Keyboard.idle }, Effect.Focus closeHelpId ShortcutFocusSettled )
+
+
+githubDestination : Page -> Maybe String
+githubDestination page =
+    case page of
+        ReviewPage review ->
+            GitHub.url (Route.Review (Review.githubLocation review))
+
+        _ ->
+            GitHub.url (pageRoute page)
 
 
 pageRepository : Page -> Maybe Git.RepositoryId
@@ -732,7 +746,15 @@ topBarView model =
 
         Just Expanded ->
             appBar model
-                [ button [ class "app-bar-button command-trigger", type_ "button", attribute "aria-label" "Command palette", attribute "title" "Command palette", onClick OpenedPalette ]
+                [ case model.state of
+                    Ready _ page ->
+                        githubDestination page
+                            |> Maybe.map (GitHub.navigation (pageRepository page))
+                            |> Maybe.withDefault (text "")
+
+                    _ ->
+                        text ""
+                , button [ class "app-bar-button command-trigger", type_ "button", attribute "aria-label" "Command palette", attribute "title" "Command palette", onClick OpenedPalette ]
                     [ Icon.view Icon.Search, Keyboard.hint (Keyboard.Global Keyboard.OpenPalette) ]
                 , a
                     [ class "app-bar-button"

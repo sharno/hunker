@@ -150,6 +150,47 @@ test("keeps links that start in Hunker or on GitHub on GitHub", async ({
   );
 });
 
+test("opens the current Hunker view and repository destinations in GitHub tabs", async ({
+  context,
+  popup,
+}) => {
+  await usePort(popup, e2ePort);
+  await expect(popup.getByRole("status")).toContainText("is running");
+  // Keep this independent of the checkout that the Git tests switch between branches.
+  await context.route("**/api/diff?**", (route) => route.abort());
+  const local = `${hunker}/demo/widgets/pull/7/files#discussion_r27`;
+  const page = await visit(context, local);
+  await page.setViewportSize({ width: 375, height: 780 });
+  const current = page.getByRole("link", { name: "Open in GitHub" });
+  const destination = "/pull/7/changes#discussion_r27";
+  await expect(current).toHaveAttribute(
+    "href",
+    `${github}/demo/widgets${destination}`,
+  );
+  const open = async (action: () => Promise<void>, path: string) => {
+    const [tab] = await Promise.all([context.waitForEvent("page"), action()]);
+    await expect(tab).toHaveURL(`${github}/demo/widgets${path}`);
+    await tab.close();
+  };
+  await open(() => current.click(), destination);
+  await open(() => page.keyboard.type("go"), destination);
+  await page.getByRole("button", { name: "More GitHub destinations" }).click();
+  const links = page.getByRole("navigation", { name: "GitHub repository" });
+  await expect(links).toBeInViewport({ ratio: 1 });
+  await expect(links.getByRole("link", { name: "Code" })).toHaveAttribute(
+    "href",
+    `${github}/demo/widgets`,
+  );
+  await expect(
+    links.getByRole("link", { name: "Pull requests" }),
+  ).toHaveAttribute("href", `${github}/demo/widgets/pulls`);
+  await open(
+    () => links.getByRole("link", { name: "Issues" }).click(),
+    "/issues",
+  );
+  await expect(page).toHaveURL(local);
+});
+
 test("leaves GitHub links alone unless Hunker answers on the port", async ({
   context,
   popup,

@@ -30,8 +30,9 @@ const INDEX: &str = r#"<!doctype html>
     <script src="/assets/app.js"></script>
     <script type="module">
       import { highlightJump } from "/assets/viewport.js";
-      Elm.Main.init({ node: document.getElementById("root") })
-        .ports.highlightJump.subscribe(highlightJump);
+      const { ports } = Elm.Main.init({ node: document.getElementById("root") });
+      ports.highlightJump.subscribe(highlightJump);
+      ports.openTab.subscribe(url => window.open(url, "_blank", "noopener,noreferrer"));
     </script>
     <script src="/assets/time.js"></script>
   </body>

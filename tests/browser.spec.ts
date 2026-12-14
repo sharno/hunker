@@ -1423,6 +1423,9 @@ test("Shift-click selects a range and posts one pinned comment below its last li
   page,
 }) => {
   await commentRangeFixture(page, "split");
+  const github = page.getByRole("link", { name: "Open in GitHub" });
+  const githubFile = reviewUrl + "/changes#" + diffAnchor(rangeFile);
+  await expect(github).toHaveAttribute("href", githubFile);
   const gutter = (number: number) =>
     page.locator('[data-review-line="R' + number + '"]');
   await gutter(2).locator("a").click();
@@ -1434,6 +1437,7 @@ test("Shift-click selects a range and posts one pinned comment below its last li
   await expect(page).toHaveURL(
     rangeUrl + "#" + diffAnchor(rangeFile) + "R2-R4",
   );
+  await expect(github).toHaveAttribute("href", githubFile + "R2-R4");
   await expect(page.locator(".right.is-target")).toHaveCount(3);
   const composer = page
     .locator(".split-cell.right")

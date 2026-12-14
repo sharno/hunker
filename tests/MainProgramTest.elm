@@ -868,6 +868,9 @@ simulateEffect effect =
         AppEffect.LoadExternal url ->
             SimulatedNavigation.load url
 
+        AppEffect.OpenTab _ ->
+            SimulatedCmd.none
+
         AppEffect.Focus _ message ->
             SimulatedTask.perform identity (SimulatedTask.succeed message)
 
