@@ -1,4 +1,4 @@
-module Hunker.Target exposing (BlobRange, Lines, Point, Target(..), blobFragment, commentAnchor, contains, fragment, highlight, parse, parseBlob, single, touches)
+module Hunker.Target exposing (BlobRange, Lines, Point, Target(..), blobFragment, commentAnchor, commentRange, contains, formatPoint, fragment, highlight, parse, parseBlob, point, single, touches)
 
 import Dict
 import Hunker.Diff as Diff exposing (Side(..))
@@ -29,6 +29,55 @@ single side number =
             { side = side, number = number }
     in
     { first = position, last = position }
+
+
+{-| Both endpoints must be in a single real hunk. Compare their patch
+positions, not their line numbers: a deletion can precede an addition with
+a lower number. GitHub anchors unchanged context on the new side.
+-}
+commentRange : List Diff.Hunk -> Lines -> Maybe Lines
+commentRange hunks lines =
+    let
+        find requested index remaining =
+            case remaining of
+                [] ->
+                    Nothing
+
+                line :: rest ->
+                    let
+                        ( side, number ) =
+                            Diff.lineAnchor line
+
+                        matches =
+                            case line of
+                                Diff.ContextLine context ->
+                                    requested == Point OldSide context.old || requested == Point NewSide context.new
+
+                                _ ->
+                                    requested == Point side number
+                    in
+                    if matches then
+                        Just ( index, Point side number )
+
+                    else
+                        find requested (index + 1) rest
+
+        inHunk hunk =
+            Maybe.map2
+                (\( start, first ) ( end, last ) ->
+                    if start <= end then
+                        Lines first last
+
+                    else
+                        Lines last first
+                )
+                (find lines.first 0 hunk.lines)
+                (find lines.last 0 hunk.lines)
+    in
+    hunks
+        |> List.filter (touches lines)
+        |> List.filterMap inHunk
+        |> List.head
 
 
 parse : String -> Maybe Target

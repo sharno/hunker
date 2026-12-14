@@ -410,6 +410,26 @@ fn review_comments() -> CommentsResponse {
                 false,
             ),
             comment("9", CommentAnchor::File, false),
+            comment(
+                "10",
+                CommentAnchor::CurrentRange {
+                    start_line: 5,
+                    start_side: CommentSide::Left,
+                    line: 7,
+                    side: CommentSide::Right,
+                },
+                false,
+            ),
+            comment(
+                "11",
+                CommentAnchor::OutdatedRange {
+                    start_line: 8,
+                    start_side: CommentSide::Left,
+                    line: 10,
+                    side: CommentSide::Left,
+                },
+                true,
+            ),
         ],
     }
 }

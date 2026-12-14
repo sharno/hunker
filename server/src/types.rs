@@ -137,7 +137,7 @@ impl From<NonEmptyText> for String {
 }
 
 /// A one-based source line.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct LineNumber(NonZeroUsize);
 

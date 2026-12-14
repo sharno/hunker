@@ -64,7 +64,14 @@ GitHub behaves as usual when it isn't.
 Paste a link to a changed file, a diff line or range, an inline comment or
 reply, or a repository file with `#L42-L50`. Hunker opens the selected file,
 expands the relevant hunk or thread, and highlights the target. Click a line
-number or comment timestamp to link to it. Use the plus button to comment.
+number or comment timestamp to link to it.
+
+For a comment on one line, click **+** next to its number. To comment on
+multiple lines, drag in the line-number gutter or click the first number and
+Shift-click the last. You can select upwards or downwards within a single patch
+hunk. In split view, stay on one side. In unified view, a selection can include
+both deletions and additions. The editor opens below the range. Press `⌘ Enter`
+or `Ctrl Enter` to post the comment on GitHub.
 
 Until the Chrome Web Store listing is live, load it from the Homebrew install:
 

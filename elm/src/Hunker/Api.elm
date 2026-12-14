@@ -39,13 +39,14 @@ import Hunker.Domain.Activity as Activity exposing (Resolution(..))
 import Hunker.Domain.Git as Git exposing (BranchName, Oid, RepositoryId)
 import Hunker.Domain.Landing as Landing exposing (MergeAction, PullStatus)
 import Hunker.Domain.Repository as Repository exposing (PullRequestState, RepositoryRoot, SearchMode)
-import Hunker.Domain.Review as Review exposing (CommentSide, ReviewAction, ReviewRevision)
+import Hunker.Domain.Review as Review exposing (ReviewAction, ReviewRevision)
 import Hunker.Domain.ReviewRequests as ReviewRequests
 import Hunker.Domain.Settings as Settings exposing (AnalysisOptions, Feature(..), Whitespace(..))
 import Hunker.Domain.Updates as Updates
 import Hunker.Effect as Effect exposing (Effect, Method(..))
 import Hunker.Repository.Revision as Revision exposing (Revision)
 import Hunker.Route as Route exposing (PullRequestRef)
+import Hunker.Target as Target
 import Json.Decode as Decode exposing (Decoder)
 import Json.Encode as Encode
 import Url.Builder exposing (QueryParameter, string)
@@ -280,23 +281,41 @@ type alias InlineComment =
     { pull : PullRequestRef
     , commitId : Oid
     , path : String
-    , line : Int
-    , side : CommentSide
+    , lines : Target.Lines
     , body : String
     }
 
 
 postInlineComment : InlineComment -> (Review.ReviewComment -> msg) -> (ApiError -> msg) -> Effect msg
 postInlineComment comment =
+    let
+        side point =
+            Encode.string (Review.commentSideToString point.side)
+
+        first =
+            comment.lines.first
+
+        last =
+            comment.lines.last
+
+        start =
+            if first == last then
+                []
+
+            else
+                [ ( "startLine", Encode.int first.number ), ( "startSide", side first ) ]
+    in
     send Post
         [ "reviews", "comment" ]
-        [ ( "pullUrl", Encode.string (Route.pullRequestUrl comment.pull) )
-        , ( "commitId", Encode.string (Git.oidToString comment.commitId) )
-        , ( "path", Encode.string comment.path )
-        , ( "line", Encode.int comment.line )
-        , ( "side", Encode.string (Review.commentSideToString comment.side) )
-        , ( "body", Encode.string comment.body )
-        ]
+        (start
+            ++ [ ( "pullUrl", Encode.string (Route.pullRequestUrl comment.pull) )
+               , ( "commitId", Encode.string (Git.oidToString comment.commitId) )
+               , ( "path", Encode.string comment.path )
+               , ( "line", Encode.int last.number )
+               , ( "side", side last )
+               , ( "body", Encode.string comment.body )
+               ]
+        )
         (Decode.field "comment" Review.commentDecoder)
 
 

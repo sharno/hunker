@@ -1,5 +1,6 @@
 module Hunker.Review.View.DiffPanel exposing (Actions, Layout, LineOptions, Panel, Selection(..), fileAnchor, hunkAnchor, layout, lineAnchor, lineOptions, view)
 
+import Dict
 import Html exposing (Attribute, Html, a, article, button, code, div, footer, header, section, span, strong, text)
 import Html.Attributes exposing (attribute, class, classList, disabled, href, id, style, type_)
 import Html.Events exposing (onClick)
@@ -22,7 +23,6 @@ import Hunker.SourceView as SourceView
 import Hunker.Target as Target exposing (Target(..))
 import Hunker.View.Icon as Icon
 import Json.Decode
-import Set
 
 
 type alias Actions msg =
@@ -32,6 +32,7 @@ type alias Actions msg =
     , setHunkVisibility : String -> String -> Visibility -> msg
     , toggleSourceFold : String -> String -> msg
     , selectLine : String -> Diff.Side -> Int -> msg
+    , selectGutter : String -> Target.Point -> msg
     , openInlineComposer : Anchor -> msg
     , collaboration : CollaborationView.Actions msg
     }
@@ -40,7 +41,9 @@ type alias Actions msg =
 type alias Config msg =
     { target : Maybe Target
     , highlighted : Diff.Side -> Int -> Bool
-    , canComment : CommentSide -> Int -> Bool
+    , patchHunk : CommentSide -> Int -> Maybe String
+    , composing : Maybe Anchor
+    , selectedRange : Maybe Target.Lines
     , layout : Layout
     , lineOptions : LineOptions
     , defaultVisibility : Visibility
@@ -128,7 +131,19 @@ view actions selection target layout_ lineOptions_ defaultVisibility githubFileU
         config =
             { target = target
             , highlighted = \_ _ -> False
-            , canComment = \_ _ -> isReview layout_
+            , patchHunk = \_ _ -> Nothing
+            , composing = Collaboration.inlineAnchor collaboration
+            , selectedRange =
+                case target of
+                    Just (Selection _ lines) ->
+                        if lines.first == lines.last then
+                            Nothing
+
+                        else
+                            Target.commentRange (FileIndex.prepared fileModel).hunks lines
+
+                    _ ->
+                        Nothing
             , layout = layout_
             , lineOptions = lineOptions_
             , defaultVisibility = defaultVisibility
@@ -154,7 +169,7 @@ view actions selection target layout_ lineOptions_ defaultVisibility githubFileU
         reviewed =
             DiffView.fileIsReviewed config.diff
     in
-    article [ classList [ ( "diff-panel", True ), ( "is-active", reviewed ) ], id (fileAnchor file.path) ]
+    article ([ classList [ ( "diff-panel", True ), ( "is-active", reviewed ) ], id (fileAnchor file.path) ] ++ gutterEvents config file)
         [ header [ class "diff-file-header" ]
             [ button
                 [ type_ "button"
@@ -227,12 +242,11 @@ view actions selection target layout_ lineOptions_ defaultVisibility githubFileU
                     NotAsked ->
                         patchDiff config file
                 , CollaborationView.detachedThreads config.target config.actions.collaboration config.collaboration file.path
-                , CollaborationView.inlineComposer config.actions.collaboration config.collaboration (fileAnchor file.path) file.path
                 , footer [ class "diff-footer" ]
                     [ span [] [ text "End of patch" ]
                     , case ( isReview config.layout, Diff.lastAnchor (preparedHunks config) ) of
                         ( True, Just ( side, line ) ) ->
-                            button [ type_ "button", onClick (config.actions.openInlineComposer { path = file.path, line = line, side = commentSide side }) ] [ text "+ Add a review comment" ]
+                            button [ type_ "button", onClick (config.actions.openInlineComposer { path = file.path, lines = Target.single side line }) ] [ text "+ Add a review comment" ]
 
                         ( True, Nothing ) ->
                             text ""
@@ -587,18 +601,23 @@ hunkView config file hunk =
                                 ""
                            )
 
+        editing =
+            case config.composing of
+                Just anchor ->
+                    Target.touches anchor.lines hunk
+
+                Nothing ->
+                    False
+
         discussion =
             Collaboration.unresolved config.collaboration
                 |> List.any
                     (\root ->
                         case root.anchor of
-                            Review.OnLine LeftSide n ->
-                                Target.touches (Target.single Diff.OldSide n) hunk
+                            Review.OnLines lines ->
+                                Target.touches lines hunk
 
-                            Review.OnLine RightSide n ->
-                                Target.touches (Target.single Diff.NewSide n) hunk
-
-                            Review.OutdatedLine _ _ ->
+                            Review.OutdatedLines _ ->
                                 False
 
                             Review.OnFile ->
@@ -625,10 +644,10 @@ hunkView config file hunk =
             visibility == Collapsed
 
         rows =
-            Diff.splitRows (ignoresWhitespace config.lineOptions && not discussion && fold /= Just FormattingHunk && not (linked config hunk)) hunk
+            Diff.splitRows (ignoresWhitespace config.lineOptions && not editing && not discussion && fold /= Just FormattingHunk && not (linked config hunk)) hunk
 
         selected =
-            { config | highlighted = Target.highlight config.target rows }
+            { config | highlighted = Target.highlight config.target rows, patchHunk = \_ _ -> Just hunk.id }
 
         sourceForSide =
             analysisPresentation config
@@ -718,6 +737,16 @@ lineView config file line container gutter =
                     (highlightedLine config line.side line.presentation line.number line.text
                         ++ foldSummary config file.path line.side line.presentation line.number
                     )
+               , case config.composing of
+                    Just anchor ->
+                        if anchor.lines.last == Target.Point (diffSide line.side) line.number then
+                            CollaborationView.inlineComposer config.actions.collaboration config.collaboration (fileAnchor file.path) file.path
+
+                        else
+                            text ""
+
+                    Nothing ->
+                        text ""
                , CollaborationView.lineThreads config.target config.actions.collaboration config.collaboration file.path line.side line.number
                , case line.oldContext of
                     Just old ->
@@ -741,7 +770,7 @@ unifiedLineView config file sourceForSide line =
         oldGutter =
             case line of
                 Diff.ContextLine context ->
-                    span [ class "line-number old", id (lineAnchor file.path Diff.OldSide context.old) ]
+                    span ([ class "line-number old", id (lineAnchor file.path Diff.OldSide context.old) ] ++ gutterAttributes config LeftSide context.old)
                         [ lineLink config LeftSide context.old ]
 
                 Diff.RemovedLine removed ->
@@ -876,28 +905,109 @@ comparisonHunk moved hunk =
     div [ class "comparison-hunk" ] (List.map row hunk.lines)
 
 
+{-| Keep pointer tracking out of the Elm render loop. One delegated
+listener per panel decodes the same L/R points as GitHub permalinks.
+-}
+gutterEvents : Config msg -> FileChange -> List (Attribute msg)
+gutterEvents config file =
+    let
+        point field =
+            Json.Decode.at [ "detail", field ] Json.Decode.string
+                |> Json.Decode.andThen
+                    (\raw ->
+                        case Target.point raw of
+                            Just position ->
+                                Json.Decode.succeed position
+
+                            Nothing ->
+                                Json.Decode.fail "Invalid diff position"
+                    )
+
+        range first last =
+            config.actions.openInlineComposer { path = file.path, lines = Target.Lines first last }
+    in
+    if isReview config.layout then
+        [ Html.Events.on "hunker-select" (Json.Decode.map (config.actions.selectGutter file.path) (point "last"))
+        , Html.Events.on "hunker-range" (Json.Decode.map2 range (point "first") (point "last"))
+        ]
+            ++ (case config.target of
+                    Just (Selection _ lines) ->
+                        [ attribute "data-range-start" (Target.formatPoint lines.first) ]
+
+                    _ ->
+                        []
+               )
+
+    else
+        []
+
+
+gutterAttributes : Config msg -> CommentSide -> Int -> List (Attribute msg)
+gutterAttributes config side number =
+    case config.patchHunk side number of
+        Just hunk ->
+            if isReview config.layout then
+                [ attribute "data-review-line" (Target.formatPoint (Target.Point (diffSide side) number))
+                , attribute "data-review-hunk" hunk
+                ]
+
+            else
+                []
+
+        Nothing ->
+            []
+
+
 lineNumberButton : Config msg -> String -> CommentSide -> Int -> Html msg
 lineNumberButton config path side number =
-    span [ class "line-number" ]
-        [ if config.canComment side number then
+    let
+        attributes =
+            gutterAttributes config side number
+
+        single =
+            Target.single (diffSide side) number
+
+        lines =
+            case config.selectedRange of
+                Just selected ->
+                    if config.highlighted (diffSide side) number then
+                        selected
+
+                    else
+                        single
+
+                Nothing ->
+                    single
+
+        multiple =
+            lines.first /= lines.last
+    in
+    span (class "line-number" :: attributes)
+        [ if List.isEmpty attributes then
+            text ""
+
+          else
             button
                 [ type_ "button"
                 , class "comment-trigger"
-                , attribute "title" "Add a GitHub review comment"
-                , attribute "aria-label" ("Add comment on line " ++ String.fromInt number)
-                , onClick (config.actions.openInlineComposer { path = path, line = number, side = side })
+                , attribute "title" "Add a comment. Drag or Shift-click to comment on multiple lines."
+                , attribute "aria-label"
+                    (if multiple then
+                        "Add comment on selected lines"
+
+                     else
+                        "Add comment on line " ++ String.fromInt number
+                    )
+                , onClick (config.actions.openInlineComposer { path = path, lines = lines })
                 ]
                 [ Icon.view Icon.DiffAdded ]
-
-          else
-            text ""
         , lineLink config side number
         ]
 
 
 lineLink : Config msg -> CommentSide -> Int -> Html msg
 lineLink config side number =
-    a [ href ("#" ++ Target.fragment (Selection (FileIndex.change config.file).diffAnchor (Target.single (diffSide side) number))) ]
+    a [ attribute "draggable" "false", href ("#" ++ Target.fragment (Selection (FileIndex.change config.file).diffAnchor (Target.single (diffSide side) number))) ]
         [ text (String.fromInt number) ]
 
 
@@ -915,14 +1025,14 @@ fullFileDiff : Config msg -> FileChange -> FullFile -> Html msg
 fullFileDiff config file full =
     let
         rows =
-            Diff.fullFileRows (ignoresWhitespace config.lineOptions && config.target == Nothing && List.isEmpty (Collaboration.unresolved config.collaboration)) (preparedHunks config) full.oldText full.newText
+            Diff.fullFileRows (ignoresWhitespace config.lineOptions && config.target == Nothing && config.composing == Nothing && List.isEmpty (Collaboration.unresolved config.collaboration)) (preparedHunks config) full.oldText full.newText
 
         -- Unchanged lines outside a patch have URLs but no GitHub review
         -- position. Index valid anchors once, never scan hunks per cell.
         patchLines start count =
             preparedHunks config
-                |> List.concatMap (\h -> List.range (start h) (start h + count h - 1))
-                |> Set.fromList
+                |> List.concatMap (\h -> List.range (start h) (start h + count h - 1) |> List.map (\n -> ( n, h.id )))
+                |> Dict.fromList
 
         left =
             patchLines .oldStart .oldCount
@@ -930,18 +1040,17 @@ fullFileDiff config file full =
         right =
             patchLines .newStart .newCount
 
-        canComment side n =
-            isReview config.layout
-                && Set.member n
-                    (if side == LeftSide then
-                        left
+        patchHunk side n =
+            Dict.get n
+                (if side == LeftSide then
+                    left
 
-                     else
-                        right
-                    )
+                 else
+                    right
+                )
 
         selected =
-            { config | highlighted = Target.highlight config.target rows, canComment = canComment }
+            { config | highlighted = Target.highlight config.target rows, patchHunk = patchHunk }
 
         sourceForSide =
             fullPresentation full.presentation

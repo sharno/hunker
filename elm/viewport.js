@@ -140,3 +140,160 @@ customElements.define(
     }
   },
 );
+
+// A drag can cross many Elm chunks. Preview it locally and send only the
+// completed gesture to Elm, which resolves the endpoints in the actual patch.
+function samePatch(first, last) {
+  return (
+    last &&
+    first.closest(".diff-panel") === last.closest(".diff-panel") &&
+    first.dataset.reviewHunk === last.dataset.reviewHunk &&
+    (!first.closest(".split-cell") ||
+      first.dataset.reviewLine[0] === last.dataset.reviewLine[0])
+  );
+}
+
+function selectLines(first, last) {
+  const panel = first.closest(".diff-panel");
+  panel.dispatchEvent(
+    new CustomEvent(first === last ? "hunker-select" : "hunker-range", {
+      detail: {
+        first: first.dataset.reviewLine,
+        last: last.dataset.reviewLine,
+      },
+    }),
+  );
+}
+
+function plainPointer(event) {
+  return (
+    event.button === 0 && !event.altKey && !event.ctrlKey && !event.metaKey
+  );
+}
+
+function consumeClick(event) {
+  event.preventDefault();
+  event.stopImmediatePropagation();
+}
+
+document.addEventListener(
+  "click",
+  (event) => {
+    const end = event.target.closest("[data-review-line]");
+    if (!end || !plainPointer(event)) return;
+    const panel = end.closest(".diff-panel");
+    const start = panel.dataset.rangeStart;
+    if (event.shiftKey && start) {
+      const first = panel.querySelector(
+        '[data-review-line="' + CSS.escape(start) + '"]',
+      );
+      consumeClick(event);
+      if (first && samePatch(first, end)) selectLines(first, end);
+    } else if (!event.target.closest("button")) {
+      // Keep the gutter still for the next Shift-click. Modified link clicks
+      // and the native keyboard action on the + button continue to work.
+      consumeClick(event);
+      selectLines(end, end);
+    }
+  },
+  true,
+);
+
+document.addEventListener("pointerdown", (down) => {
+  const first = down.target.closest("[data-review-line]");
+  if (!first || !plainPointer(down) || !down.isPrimary || down.shiftKey) return;
+  const pointer = down.pointerId;
+  const controller = new AbortController();
+  const options = { signal: controller.signal };
+  const cell = first.parentElement;
+  const selector = cell.matches(".unified-line")
+    ? ".unified-line"
+    : cell.matches(".left")
+      ? ".split-cell.left"
+      : ".split-cell.right";
+  const scope = first.closest(".split-lines, .unified-lines");
+  let preview = [];
+  let last = first;
+  let dragged = false;
+
+  function clear() {
+    for (const row of preview) row.removeAttribute("data-range-preview");
+    preview = [];
+  }
+
+  function endpoint(event) {
+    const hovered = document.elementFromPoint(event.clientX, event.clientY);
+    const row = hovered?.closest(selector);
+    const gutter =
+      hovered?.closest("[data-review-line]") ??
+      row?.querySelector(":scope > [data-review-line]");
+    return samePatch(first, gutter) ? gutter : null;
+  }
+
+  function move(event) {
+    if (event.pointerId !== pointer) return;
+    const next = endpoint(event);
+    if (last === next) return;
+    last = next;
+    dragged = true;
+    clear();
+    if (!last) return;
+    const other = last.parentElement;
+    const backwards =
+      cell.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_PRECEDING;
+    const range = document.createRange();
+    range.setStartBefore(backwards ? other : cell);
+    range.setEndAfter(backwards ? cell : other);
+    preview = Array.from(scope.children)
+      .filter((chunk) => range.intersectsNode(chunk))
+      .flatMap((chunk) => Array.from(chunk.querySelectorAll(selector)))
+      .filter((row) => range.intersectsNode(row));
+    for (const row of preview) row.setAttribute("data-range-preview", "");
+  }
+
+  function cancel() {
+    controller.abort();
+    clear();
+    if (down.target.hasPointerCapture(pointer))
+      down.target.releasePointerCapture(pointer);
+  }
+
+  down.target.setPointerCapture(pointer);
+  window.addEventListener("pointermove", move, options);
+  window.addEventListener("pointercancel", cancel, options);
+  window.addEventListener("blur", cancel, options);
+  window.addEventListener(
+    "keydown",
+    (event) => {
+      if (event.key === "Escape") cancel();
+    },
+    options,
+  );
+  window.addEventListener(
+    "pointerup",
+    (event) => {
+      if (event.pointerId !== pointer) return;
+      cancel();
+      if (!dragged) return;
+      // A captured drag also synthesizes a click on the starting button.
+      // Swallow that click before the normal single-line handler can replace
+      // the newly opened range. Never swallow a later keyboard or mouse click.
+      const stop = new AbortController();
+      window.addEventListener(
+        "click",
+        (click) => {
+          if (click.detail !== 0) consumeClick(click);
+          stop.abort();
+        },
+        { capture: true, signal: stop.signal },
+      );
+      window.addEventListener("pointerdown", () => stop.abort(), {
+        once: true,
+        signal: stop.signal,
+      });
+      const end = endpoint(event);
+      if (end && first !== end) selectLines(first, end);
+    },
+    options,
+  );
+});

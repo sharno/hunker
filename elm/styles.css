@@ -1700,6 +1700,11 @@
     @apply bg-remove-strong text-diff-text;
   }
 
+  .line-number[data-review-line] {
+    cursor: pointer;
+    touch-action: none;
+  }
+
   .line-number a {
     @apply text-inherit no-underline hover:text-accent hover:underline;
   }
@@ -1715,6 +1720,23 @@
   .review-diffs :is(.split-cell, .unified-line).context.is-target,
   .review-diffs .is-target > .line-number {
     @apply bg-attention-muted;
+  }
+
+  .review-diffs :is(.unified-line, .split-cell)[data-range-preview] {
+    @apply bg-accent-muted;
+  }
+
+  .review-diffs [data-range-preview] > .line-number {
+    @apply bg-[#b6e3ff] text-ink;
+  }
+
+  .review-diffs .is-target > .line-number[data-review-line] {
+    @apply text-ink;
+    box-shadow: inset -2px 0 var(--color-accent);
+  }
+
+  .thread-range {
+    @apply px-3 pt-2 text-xs font-semibold text-muted;
   }
 
   .github-review-thread.is-linked,
@@ -1989,7 +2011,27 @@
   }
 
   .inline-comment-composer {
-    @apply m-3;
+    @apply col-span-full m-2 min-w-0 font-sans text-sm leading-normal text-ink;
+  }
+
+  .inline-comment-composer header {
+    @apply text-xs text-muted;
+  }
+
+  .inline-comment-composer:focus-within {
+    @apply border-accent-border;
+  }
+
+  .split-row:has(.inline-comment-composer) {
+    @apply items-start bg-subtle;
+  }
+
+  .inline-comment-composer > .form-error {
+    @apply justify-start;
+  }
+
+  .inline-comment-composer button {
+    @apply min-w-0;
   }
 
   .review-reply-composer textarea,
@@ -2037,7 +2079,7 @@
   }
 
   .github-review-composer > div,
-  .inline-comment-composer > div {
+  .inline-comment-composer > div:not(.form-error) {
     @apply flex flex-wrap justify-end gap-2;
   }
 

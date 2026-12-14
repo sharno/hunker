@@ -10,6 +10,7 @@ import Html exposing (Html, a, article, button, div, form, h2, header, span, str
 import Html.Attributes exposing (attribute, class, classList, disabled, href, id, placeholder, title, type_, value)
 import Html.Events exposing (onClick, onInput, onSubmit)
 import Hunker.ApiError as ApiError exposing (ApiError)
+import Hunker.Diff as Diff
 import Hunker.Domain.Review as Review exposing (CommentSide, ReviewAction(..), ReviewComment)
 import Hunker.Keyboard as Keyboard
 import Hunker.Remote exposing (Remote(..))
@@ -53,12 +54,31 @@ detachedThreads selection actions collaboration path =
             div [ class "detached-review-threads" ] (List.map (threadView selection actions collaboration path) threads)
 
 
+rangeLabel : Target.Lines -> String
+rangeLabel lines =
+    let
+        label point =
+            (if point.side == Diff.OldSide then
+                "−"
+
+             else
+                "+"
+            )
+                ++ String.fromInt point.number
+    in
+    if lines.first == lines.last then
+        "line " ++ label lines.first
+
+    else
+        "lines " ++ label lines.first ++ " to " ++ label lines.last
+
+
 inlineComposer : Actions msg -> Collaboration.FileState -> String -> String -> Html msg
 inlineComposer actions collaboration fileAnchor path =
     let
         composer anchor body sending error =
             form [ class "inline-comment-composer", onSubmit (actions.submitInline path) ]
-                [ header [] [ strong [] [ text ("Comment on " ++ path ++ ":" ++ String.fromInt anchor.line) ], span [] [ text (Review.commentSideToString anchor.side) ] ]
+                [ header [] [ strong [] [ text ("Comment on " ++ rangeLabel anchor.lines) ] ]
                 , textarea [ id ("inline-comment-" ++ fileAnchor), placeholder "Leave a review comment on GitHub…", value body, disabled sending, onInput (actions.changeInlineBody path), Keyboard.onSubmitShortcut (actions.submitInline path) ] []
                 , div []
                     [ button [ type_ "button", disabled sending, onClick (actions.cancelInline path) ] [ text "Cancel" ]
@@ -73,7 +93,15 @@ inlineComposer actions collaboration fileAnchor path =
                         , Keyboard.submitHint
                         ]
                     ]
-                , apiErrorView error
+                , case error of
+                    Just Collaboration.DraftInUse ->
+                        div [ class "form-error", attribute "role" "alert" ] [ text "Finish or cancel this draft before commenting on a different line." ]
+
+                    Just (Collaboration.PostFailed failure) ->
+                        apiErrorView (Just failure)
+
+                    Nothing ->
+                        text ""
                 ]
     in
     case Collaboration.inline collaboration of
@@ -266,10 +294,10 @@ threadView selection actions collaboration path thread =
                   else
                     text ""
                 , case root.anchor of
-                    Review.OutdatedLine side line ->
-                        span [ class "resolved-tag" ] [ text ("Outdated · " ++ Review.commentSideToString side ++ " " ++ String.fromInt line) ]
+                    Review.OutdatedLines lines ->
+                        span [ class "resolved-tag" ] [ text ("Outdated · " ++ rangeLabel lines) ]
 
-                    Review.OnLine _ _ ->
+                    Review.OnLines _ ->
                         text ""
 
                     Review.OnFile ->
@@ -288,8 +316,19 @@ threadView selection actions collaboration path thread =
 
           else
             div [ class "review-thread-body" ]
-                (GitHubMarkdown.view root.body
-                    :: List.map (commentBody selection) thread.replies
+                ((case root.anchor of
+                    Review.OnLines lines ->
+                        if lines.first /= lines.last then
+                            [ div [ class "thread-range" ] [ text ("Comment on " ++ rangeLabel lines) ] ]
+
+                        else
+                            []
+
+                    _ ->
+                        []
+                 )
+                    ++ [ GitHubMarkdown.view root.body ]
+                    ++ List.map (commentBody selection) thread.replies
                     ++ [ replyComposer actions collaboration path root.id ]
                 )
         ]
@@ -357,7 +396,7 @@ apiErrorView : Maybe ApiError -> Html msg
 apiErrorView maybeError =
     case maybeError of
         Just error ->
-            div [ class "form-error" ] [ text (ApiError.message error) ]
+            div [ class "form-error", attribute "role" "alert" ] [ text (ApiError.message error) ]
 
         Nothing ->
             text ""

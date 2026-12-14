@@ -167,6 +167,7 @@ impl GitHub {
 
     pub async fn create_comment(&self, comment: &InlineComment) -> AppResult<ReviewComment> {
         let target = &comment.pull_url;
+        self.require_head(target, &comment.commit_id).await?;
         let value: ReviewCommentResponse = self
             .post_json(
                 &format!(
@@ -177,8 +178,7 @@ impl GitHub {
                     body: comment.body.as_str(),
                     commit_id: &comment.commit_id,
                     path: &comment.path,
-                    line: comment.line,
-                    side: comment.side,
+                    range: comment.range,
                 },
             )
             .await?;
@@ -256,8 +256,8 @@ struct InlineCommentPayload<'a> {
     body: &'a str,
     commit_id: &'a Oid,
     path: &'a RelativePath,
-    line: LineNumber,
-    side: CommentSide,
+    #[serde(flatten)]
+    range: CommentRange,
 }
 
 #[derive(Serialize)]
@@ -340,6 +340,9 @@ struct ReviewCommentResponse {
     original_line: Option<usize>,
     side: Option<CommentSide>,
     original_side: Option<CommentSide>,
+    start_line: Option<usize>,
+    original_start_line: Option<usize>,
+    start_side: Option<CommentSide>,
 }
 
 #[derive(Deserialize)]
@@ -373,6 +376,18 @@ pub enum CommentAnchor {
         line: usize,
         side: CommentSide,
     },
+    CurrentRange {
+        start_line: usize,
+        start_side: CommentSide,
+        line: usize,
+        side: CommentSide,
+    },
+    OutdatedRange {
+        start_line: usize,
+        start_side: CommentSide,
+        line: usize,
+        side: CommentSide,
+    },
     Outdated {
         original_line: usize,
         original_side: CommentSide,
@@ -386,12 +401,30 @@ impl CommentAnchor {
         side: Option<CommentSide>,
         original_line: Option<usize>,
         original_side: Option<CommentSide>,
+        start: Option<(usize, CommentSide)>,
+        original_start: Option<(usize, CommentSide)>,
     ) -> Self {
         match (line.zip(side), original_line.zip(original_side)) {
-            (Some((line, side)), _) => Self::Current { line, side },
-            (None, Some((original_line, original_side))) => Self::Outdated {
-                original_line,
-                original_side,
+            (Some((line, side)), _) => match start {
+                Some((start_line, start_side)) => Self::CurrentRange {
+                    start_line,
+                    start_side,
+                    line,
+                    side,
+                },
+                None => Self::Current { line, side },
+            },
+            (None, Some((line, side))) => match original_start {
+                Some((start_line, start_side)) => Self::OutdatedRange {
+                    start_line,
+                    start_side,
+                    line,
+                    side,
+                },
+                None => Self::Outdated {
+                    original_line: line,
+                    original_side: side,
+                },
             },
             (None, None) => Self::File,
         }
@@ -418,7 +451,9 @@ impl ReviewComment {
                 value.line,
                 value.side,
                 value.original_line,
-                value.original_side,
+                value.original_side.or(value.side),
+                value.start_line.zip(value.start_side),
+                value.original_start_line.zip(value.start_side),
             ),
             resolved: resolutions
                 .get(&root_id)
@@ -435,9 +470,61 @@ pub struct InlineComment {
     pub pull_url: PullTarget,
     pub commit_id: Oid,
     pub path: RelativePath,
-    pub line: LineNumber,
-    pub side: CommentSide,
+    #[serde(flatten)]
+    range: CommentRange,
     pub body: NonEmptyText,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RangeInput {
+    line: LineNumber,
+    side: CommentSide,
+    start_line: Option<LineNumber>,
+    start_side: Option<CommentSide>,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Serialize)]
+#[serde(try_from = "RangeInput", untagged)]
+enum CommentRange {
+    Single {
+        line: LineNumber,
+        side: CommentSide,
+    },
+    Multiple {
+        start_line: LineNumber,
+        start_side: CommentSide,
+        line: LineNumber,
+        side: CommentSide,
+    },
+}
+
+impl TryFrom<RangeInput> for CommentRange {
+    type Error = &'static str;
+
+    fn try_from(input: RangeInput) -> Result<Self, Self::Error> {
+        let RangeInput {
+            line,
+            side,
+            start_line,
+            start_side,
+        } = input;
+        match (start_line, start_side) {
+            (None, None) => Ok(Self::Single { line, side }),
+            // Opposite sides have independent line numbers. Only patch order
+            // (resolved by the reviewer) tells us which comes first.
+            (Some(start_line), Some(start_side)) if start_side == side && start_line >= line => {
+                Err("The comment must end after its first line.")
+            }
+            (Some(start_line), Some(start_side)) => Ok(Self::Multiple {
+                start_line,
+                start_side,
+                line,
+                side,
+            }),
+            (Some(_), None) | (None, Some(_)) => Err("Provide both startLine and startSide."),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -561,8 +648,10 @@ mod tests {
             body: "Please rename this.",
             commit_id: &commit_id,
             path: &path,
-            line: serde_json::from_str("12").unwrap(),
-            side: CommentSide::Right,
+            range: CommentRange::Single {
+                line: serde_json::from_str("12").unwrap(),
+                side: CommentSide::Right,
+            },
         };
         assert_eq!(
             serde_json::to_value(&payload).unwrap(),
@@ -577,13 +666,47 @@ mod tests {
     }
 
     #[test]
+    fn multi_line_comments_send_both_endpoints_and_reject_incomplete_ranges() {
+        let request = serde_json::json!({
+            "pullUrl":"https://github.com/example/hunker/pull/42",
+            "commitId":"a".repeat(40), "path":"src/main.rs", "body":"Rename.",
+            "startLine":15, "startSide":"LEFT", "line":12, "side":"RIGHT"
+        });
+        let comment: InlineComment = serde_json::from_value(request).unwrap();
+        let payload = InlineCommentPayload {
+            body: comment.body.as_str(),
+            commit_id: &comment.commit_id,
+            path: &comment.path,
+            range: comment.range,
+        };
+        assert_eq!(
+            serde_json::to_value(payload).unwrap(),
+            serde_json::json!({
+                "commit_id":"a".repeat(40), "path":"src/main.rs", "body":"Rename.",
+                "start_line":15, "start_side":"LEFT", "line":12, "side":"RIGHT"
+            })
+        );
+        for invalid in [
+            serde_json::json!({"line":3,"side":"LEFT","startLine":1}),
+            serde_json::json!({"line":3,"side":"LEFT","startSide":"LEFT"}),
+            serde_json::json!({"line":3,"side":"LEFT","startLine":0,"startSide":"LEFT"}),
+            serde_json::json!({"line":3,"side":"LEFT","startLine":3,"startSide":"LEFT"}),
+            serde_json::json!({"line":3,"side":"LEFT","startLine":4,"startSide":"LEFT"}),
+        ] {
+            assert!(serde_json::from_value::<CommentRange>(invalid).is_err());
+        }
+    }
+
+    #[test]
     fn anchors_comments_to_current_outdated_or_file_positions() {
         assert_eq!(
             CommentAnchor::new(
                 Some(4),
                 Some(CommentSide::Left),
                 Some(2),
-                Some(CommentSide::Right)
+                Some(CommentSide::Right),
+                None,
+                None
             ),
             CommentAnchor::Current {
                 line: 4,
@@ -591,14 +714,14 @@ mod tests {
             }
         );
         assert_eq!(
-            CommentAnchor::new(None, None, Some(2), Some(CommentSide::Right)),
+            CommentAnchor::new(None, None, Some(2), Some(CommentSide::Right), None, None),
             CommentAnchor::Outdated {
                 original_line: 2,
                 original_side: CommentSide::Right
             }
         );
         assert_eq!(
-            CommentAnchor::new(None, None, None, None),
+            CommentAnchor::new(None, None, None, None, None, None),
             CommentAnchor::File
         );
     }

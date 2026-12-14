@@ -17,6 +17,7 @@ import Hunker.Generated.ContractFixtures as ContractFixtures
 import Hunker.Review.View.DiffPanel as DiffPanel
 import Hunker.Route as Route exposing (PullView(..), RepositoryView(..), Route(..), Search(..))
 import Hunker.SemanticMove as SemanticMove exposing (Endpoint(..))
+import Hunker.Target as Target
 import Json.Decode as Decode
 import Json.Encode as Encode
 import Set
@@ -346,14 +347,39 @@ suite =
 
                                 _ ->
                                     Expect.fail "Expected the Rust fixture to remain a tracking branch"
+            , test "orders comment ranges by patch position, maps context to RIGHT, and rejects gaps" <|
+                \() ->
+                    let
+                        hunks =
+                            Diff.parsePatch "@@ -12,3 +4,3 @@\n common\n-old\n-removed\n+new\n+added\n@@ -30 +22 @@\n-later\n+last"
+
+                        left =
+                            Target.Point Diff.OldSide
+
+                        right =
+                            Target.Point Diff.NewSide
+
+                        range first last =
+                            Target.commentRange hunks (Target.Lines first last)
+                    in
+                    Expect.all
+                        [ \_ -> Expect.equal (Just (Target.Lines (left 13) (left 14))) (range (left 14) (left 13))
+                        , \_ -> Expect.equal (Just (Target.Lines (left 14) (right 5))) (range (right 5) (left 14))
+                        , \_ -> Expect.equal (Just (Target.Lines (right 4) (right 6))) (range (left 12) (right 6))
+                        , \_ -> Expect.equal Nothing (range (right 4) (right 22))
+                        , \_ -> Expect.equal Nothing (range (right 7) (right 8))
+                        ]
+                        ()
             , test "decodes typed GitHub review comments" <|
                 \() ->
                     expectDecodes Review.commentsDecoder ContractFixtures.reviewComments <|
                         \comments ->
                             Expect.equal
-                                [ ( 7, Review.OnLine Review.RightSide 12, True )
-                                , ( 8, Review.OutdatedLine Review.LeftSide 3, False )
+                                [ ( 7, Review.OnLines (Target.single Diff.NewSide 12), True )
+                                , ( 8, Review.OutdatedLines (Target.single Diff.OldSide 3), False )
                                 , ( 9, Review.OnFile, False )
+                                , ( 10, Review.OnLines (Target.Lines (Target.Point Diff.OldSide 5) (Target.Point Diff.NewSide 7)), False )
+                                , ( 11, Review.OutdatedLines (Target.Lines (Target.Point Diff.OldSide 8) (Target.Point Diff.OldSide 10)), True )
                                 ]
                                 (List.map (\comment -> ( comment.id, comment.anchor, comment.resolved )) comments)
             , test "decodes a stale local revision" <|

@@ -24,7 +24,7 @@ import Hunker.Domain.FileRole as FileRole
 import Hunker.Domain.Git as Git
 import Hunker.Domain.Landing exposing (MergeAction, MergeMethod, PullStatus)
 import Hunker.Domain.Navigation as Navigation
-import Hunker.Domain.Review exposing (AnalysisSnapshot, CommentAnchor(..), CommentSide(..), FileChange, FullFile, HeadFreshness(..), PullCommit, ReviewAction, ReviewComment, ReviewDocument, ReviewSource(..), Revision(..))
+import Hunker.Domain.Review exposing (AnalysisSnapshot, CommentAnchor(..), FileChange, FullFile, HeadFreshness(..), PullCommit, ReviewAction, ReviewComment, ReviewDocument, ReviewSource(..), Revision(..))
 import Hunker.Domain.Settings as Settings exposing (Change, Feature(..), ReviewScope(..), Settings, ViewMode(..), Visibility(..), Whitespace(..))
 import Hunker.Effect as Effect exposing (Effect)
 import Hunker.FileTree as FileTree exposing (Tree)
@@ -181,6 +181,7 @@ type ReadyMsg
     | SubmittedReview ReviewAction
     | ReviewSubmitted Collaboration.ReviewRequest ReviewAction
     | ReviewSubmitFailed Collaboration.ReviewRequest ApiError
+    | SelectedGutter String Target.Point
     | OpenedInlineComposer Collaboration.Anchor
     | ChangedInlineBody String String
     | CancelledInlineComposer String
@@ -231,7 +232,7 @@ navigate nextLocation model =
     if not (Route.sameDiff nextLocation model.location) then
         init nextLocation
 
-    else if nextLocation == model.location && nextLocation.target == Nothing then
+    else if nextLocation == model.location then
         ( model, conversationScroll nextLocation )
 
     else
@@ -317,13 +318,10 @@ land requested ready model =
                             let
                                 lines =
                                     case root.anchor of
-                                        OnLine LeftSide number ->
-                                            Just (Target.single Diff.OldSide number)
+                                        OnLines range ->
+                                            Just range
 
-                                        OnLine RightSide number ->
-                                            Just (Target.single Diff.NewSide number)
-
-                                        OutdatedLine _ _ ->
+                                        OutdatedLines _ ->
                                             Nothing
 
                                         OnFile ->
@@ -634,6 +632,29 @@ updateReady settings msg ready model =
 
         push nextLocation =
             ( model, Effect.PushUrl (Route.toPath (Route.Review nextLocation)), [] )
+
+        -- Gutter gestures already happened in the viewport. Commit the
+        -- location before pushing so navigation doesn't scroll the anchor
+        -- away from the pointer between the first click and Shift-click.
+        selectGutter file lines next focus =
+            let
+                change =
+                    FileIndex.change file
+
+                selected =
+                    Route.selectFile change.path model.location
+
+                location_ =
+                    { selected | target = Just (Selection change.diffAnchor lines) }
+
+                history =
+                    if model.location == location_ then
+                        Effect.none
+
+                    else
+                        Effect.PushUrl (Route.toPath (Route.Review location_))
+            in
+            ( { model | location = location_, review = ReviewReady next }, Effect.batch [ history, focus ], [] )
     in
     case msg of
         ChangedSetting change ->
@@ -1031,8 +1052,47 @@ updateReady settings msg ready model =
         ReviewSubmitFailed request error ->
             mapPull (Collaboration.reviewFailed request error)
 
+        SelectedGutter path point ->
+            case FileIndex.get path (Analysis.files ready.analysis) of
+                Just file ->
+                    selectGutter file (Target.Lines point point) ready Effect.none
+
+                Nothing ->
+                    unchanged model
+
         OpenedInlineComposer anchor ->
-            mapPull (Collaboration.openInline anchor)
+            case ( ready.kind, FileIndex.get anchor.path (Analysis.files ready.analysis) ) of
+                ( PullReview collaboration, Just file ) ->
+                    case Target.commentRange (FileIndex.prepared file).hunks anchor.lines of
+                        Just lines ->
+                            let
+                                opened =
+                                    Collaboration.openInline { path = anchor.path, lines = lines } collaboration
+
+                                focus =
+                                    Effect.Focus ("inline-comment-" ++ DiffPanelView.fileAnchor anchor.path) (ReadyMsg FocusSettled)
+                            in
+                            case Collaboration.inline (Collaboration.fileState anchor.path opened) of
+                                Collaboration.Composing active _ _ ->
+                                    let
+                                        expand hunk diff =
+                                            DiffView.setHunkVisibility active.path hunk.id Expanded diff
+
+                                        visible =
+                                            (FileIndex.prepared file).hunks
+                                                |> List.filter (Target.touches active.lines)
+                                                |> List.foldl expand ready.diff
+                                    in
+                                    selectGutter file active.lines { ready | kind = PullReview opened, diff = visible } focus
+
+                                _ ->
+                                    unchanged model
+
+                        Nothing ->
+                            unchanged model
+
+                _ ->
+                    unchanged model
 
         ChangedInlineBody path body ->
             mapPull (Collaboration.changeInlineBody path body)
@@ -1051,8 +1111,7 @@ updateReady settings msg ready model =
                                         { pull = Collaboration.pull collaboration
                                         , commitId = Session.headOid ready.session
                                         , path = submission.anchor.path
-                                        , line = submission.anchor.line
-                                        , side = submission.anchor.side
+                                        , lines = submission.anchor.lines
                                         , body = submission.body
                                         }
                                         (ReadyMsg << InlineCommentLoaded submission.request)
@@ -2423,6 +2482,7 @@ panelActions =
     , setHunkVisibility = SetHunkVisibility
     , toggleSourceFold = ToggledSourceFold
     , selectLine = SelectedLine
+    , selectGutter = SelectedGutter
     , openInlineComposer = OpenedInlineComposer
     , collaboration = collaborationActions
     }

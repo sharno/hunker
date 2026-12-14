@@ -3,6 +3,7 @@ module ReviewSessionTest exposing (suite)
 import Dict
 import Expect exposing (Expectation)
 import Hunker.ApiError as ApiError
+import Hunker.Diff as Diff
 import Hunker.Domain.Activity as Activity
 import Hunker.Domain.FileRole as FileRole
 import Hunker.Domain.Git as Git
@@ -20,6 +21,7 @@ import Hunker.Review.Landing as Landing
 import Hunker.Review.Session as Session
 import Hunker.Route as Route
 import Hunker.SemanticMove exposing (Endpoint(..))
+import Hunker.Target as Target
 import Test exposing (Test, describe, test)
 import Time
 
@@ -145,7 +147,7 @@ suite =
                     \firstSession _ ->
                         let
                             outdated =
-                                { firstComment | anchor = OutdatedLine RightSide 1 }
+                                { firstComment | anchor = OutdatedLines (Target.single Diff.NewSide 1) }
 
                             file =
                                 loadedCollaboration firstSession [ outdated ]
@@ -189,19 +191,39 @@ suite =
                         let
                             first =
                                 Collaboration.init firstSession firstPull
-                                    |> Collaboration.openInline { path = "src/first.elm", line = 10, side = RightSide }
+                                    |> Collaboration.openInline { path = "src/first.elm", lines = Target.single Diff.NewSide 10 }
                                     |> Collaboration.changeInlineBody "src/first.elm" "comment from the first review"
 
                             second =
                                 Collaboration.init secondSession secondPull
-                                    |> Collaboration.openInline { path = "src/first.elm", line = 20, side = RightSide }
+                                    |> Collaboration.openInline { path = "src/first.elm", lines = Target.single Diff.NewSide 20 }
                         in
                         expectJust "an inline submission" (Collaboration.submitInline "src/first.elm" first) <|
                             \( _, submission ) ->
                                 Collaboration.inlineLoaded submission.request firstComment second
                                     |> Collaboration.fileState "src/first.elm"
                                     |> Collaboration.inline
-                                    |> Expect.equal (Composing { path = "src/first.elm", line = 20, side = RightSide } "" Nothing)
+                                    |> Expect.equal (Composing { path = "src/first.elm", lines = Target.single Diff.NewSide 20 } "" Nothing)
+        , test "extending an inline selection retains the draft and submits both endpoints" <|
+            \() ->
+                withSessions <|
+                    \firstSession _ ->
+                        let
+                            point =
+                                Target.Point Diff.NewSide
+
+                            range =
+                                { path = "src/first.elm", lines = Target.Lines (point 10) (point 13) }
+
+                            composing =
+                                Collaboration.init firstSession firstPull
+                                    |> Collaboration.openInline { path = range.path, lines = Target.single Diff.NewSide 10 }
+                                    |> Collaboration.changeInlineBody range.path "review these"
+                                    |> Collaboration.openInline range
+                        in
+                        expectJust "an inline submission" (Collaboration.submitInline range.path composing) <|
+                            \( _, submission ) ->
+                                Expect.equal ( range, "review these" ) ( submission.anchor, submission.body )
         , test "an inline comment in flight cannot be replaced by another composer" <|
             \() ->
                 withSessions <|
@@ -209,13 +231,13 @@ suite =
                         let
                             composing =
                                 Collaboration.init firstSession firstPull
-                                    |> Collaboration.openInline { path = "src/first.elm", line = 10, side = RightSide }
+                                    |> Collaboration.openInline { path = "src/first.elm", lines = Target.single Diff.NewSide 10 }
                                     |> Collaboration.changeInlineBody "src/first.elm" "keep me"
                         in
                         expectJust "an inline submission" (Collaboration.submitInline "src/first.elm" composing) <|
                             \( submitting, _ ) ->
                                 submitting
-                                    |> Collaboration.openInline { path = "src/second.elm", line = 3, side = LeftSide }
+                                    |> Collaboration.openInline { path = "src/second.elm", lines = Target.single Diff.OldSide 3 }
                                     |> Collaboration.fileState "src/second.elm"
                                     |> Collaboration.inline
                                     |> Expect.equal InlineClosed
@@ -438,7 +460,7 @@ reply id rootId path =
     , avatarUrl = Nothing
     , htmlUrl = ""
     , createdAt = Time.millisToPosix 0
-    , anchor = OnLine RightSide 1
+    , anchor = OnLines (Target.single Diff.NewSide 1)
     , resolved = False
     }
 

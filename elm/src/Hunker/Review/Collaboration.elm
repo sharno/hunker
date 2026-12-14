@@ -2,6 +2,7 @@ module Hunker.Review.Collaboration exposing
     ( Anchor
     , FileState
     , Inline(..)
+    , InlineError(..)
     , InlineRequest
     , InlineSubmission
     , Model
@@ -37,6 +38,7 @@ module Hunker.Review.Collaboration exposing
     , finishResolution
     , init
     , inline
+    , inlineAnchor
     , inlineFailed
     , inlineLoaded
     , isThreadCollapsed
@@ -80,12 +82,14 @@ receives a stable value.
 
 import Dict exposing (Dict)
 import Hunker.ApiError exposing (ApiError)
+import Hunker.Diff as Diff
 import Hunker.Domain.Activity exposing (Activity, Resolution(..))
 import Hunker.Domain.Review exposing (CommentAnchor(..), CommentSide(..), PullCommit, ReviewAction(..), ReviewComment, Revision)
 import Hunker.Remote exposing (Remote(..))
 import Hunker.Review.Landing as Landing
 import Hunker.Review.Session as Session
 import Hunker.Route exposing (PullRequestRef)
+import Hunker.Target as Target
 import Set exposing (Set)
 
 
@@ -137,8 +141,7 @@ type alias Thread =
 
 type alias Anchor =
     { path : String
-    , line : Int
-    , side : CommentSide
+    , lines : Target.Lines
     }
 
 
@@ -149,8 +152,13 @@ type ReplyDraft
 
 type Inline
     = InlineClosed
-    | Composing Anchor String (Maybe ApiError)
+    | Composing Anchor String (Maybe InlineError)
     | SubmittingInline InlineRequest Anchor String
+
+
+type InlineError
+    = DraftInUse
+    | PostFailed ApiError
 
 
 type ReviewDraft
@@ -469,14 +477,16 @@ placeThread thread threads =
             Dict.update line (Maybe.withDefault [] >> (::) thread >> Just)
     in
     case thread.root.anchor of
-        OnLine LeftSide line ->
-            { threads | left = atLine line threads.left }
+        OnLines lines ->
+            case lines.last.side of
+                Diff.OldSide ->
+                    { threads | left = atLine lines.last.number threads.left }
 
-        OnLine RightSide line ->
-            { threads | right = atLine line threads.right }
+                Diff.NewSide ->
+                    { threads | right = atLine lines.last.number threads.right }
 
         -- Outdated and file-level threads have no line in the current diff.
-        OutdatedLine _ _ ->
+        OutdatedLines _ ->
             { threads | detached = thread :: threads.detached }
 
         OnFile ->
@@ -740,6 +750,19 @@ inline (FileState file) =
     file.inline
 
 
+inlineAnchor : FileState -> Maybe Anchor
+inlineAnchor file =
+    case inline file of
+        InlineClosed ->
+            Nothing
+
+        Composing anchor _ _ ->
+            Just anchor
+
+        SubmittingInline _ anchor _ ->
+            Just anchor
+
+
 isSubmittingInline : Model -> Bool
 isSubmittingInline (Model details) =
     details.files
@@ -758,33 +781,35 @@ isSubmittingInline (Model details) =
             )
 
 
-{-| Opens the composer at `anchor`, closing any other open composer. Refused
-while an inline comment is being submitted.
+{-| Extending a selection keeps its draft. Leave drafts in other files
+alone, and refuse to move a composer while a submission is in flight.
 -}
 openInline : Anchor -> Model -> Model
-openInline anchor ((Model details) as model) =
+openInline anchor model =
     if isSubmittingInline model then
         model
 
     else
-        Model
-            { details
-                | files =
-                    Dict.map
-                        (\_ (FileState file) ->
-                            case file.inline of
-                                Composing _ _ _ ->
-                                    FileState { file | inline = InlineClosed }
+        updateFile anchor.path
+            (\file ->
+                case file.inline of
+                    InlineClosed ->
+                        { file | inline = Composing anchor "" Nothing }
 
-                                SubmittingInline _ _ _ ->
-                                    FileState file
+                    Composing previous body _ ->
+                        if previous == anchor then
+                            file
 
-                                InlineClosed ->
-                                    FileState file
-                        )
-                        details.files
-            }
-            |> updateFile anchor.path (\file -> { file | inline = Composing anchor "" Nothing })
+                        else if String.trim body /= "" && not (Target.contains anchor.lines previous.lines.first.side previous.lines.first.number) then
+                            { file | inline = Composing previous body (Just DraftInUse) }
+
+                        else
+                            { file | inline = Composing anchor body Nothing }
+
+                    SubmittingInline _ _ _ ->
+                        file
+            )
+            model
 
 
 changeInlineBody : String -> String -> Model -> Model
@@ -859,7 +884,7 @@ inlineFailed ((InlineRequest _ requested) as request) error model =
     case inline (fileState requested.path model) of
         SubmittingInline active anchor body ->
             if active == request then
-                updateFile requested.path (\file -> { file | inline = Composing anchor body (Just error) }) model
+                updateFile requested.path (\file -> { file | inline = Composing anchor body (Just (PostFailed error)) }) model
 
             else
                 model

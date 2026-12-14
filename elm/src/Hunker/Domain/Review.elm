@@ -47,6 +47,7 @@ import Hunker.Domain.FileRole as FileRole exposing (FileRole)
 import Hunker.Domain.Git as Git exposing (Oid)
 import Hunker.Domain.Navigation as Navigation
 import Hunker.Domain.Source as Source exposing (FilePresentation)
+import Hunker.Target as Target
 import Json.Decode as Decode exposing (Decoder)
 import Time
 
@@ -242,8 +243,8 @@ type alias ReviewComment =
 was written against before later commits moved it, or on the whole file.
 -}
 type CommentAnchor
-    = OnLine CommentSide Int
-    | OutdatedLine CommentSide Int
+    = OnLines Target.Lines
+    | OutdatedLines Target.Lines
     | OnFile
 
 
@@ -270,13 +271,13 @@ type Revision
     | LocalRevision { path : String, checkedAt : Int, head : HeadFreshness }
 
 
-commentSideToString : CommentSide -> String
+commentSideToString : Diff.Side -> String
 commentSideToString side =
     case side of
-        LeftSide ->
+        Diff.OldSide ->
             "LEFT"
 
-        RightSide ->
+        Diff.NewSide ->
             "RIGHT"
 
 
@@ -599,13 +600,23 @@ commentDecoder =
 commentAnchorDecoder : Decoder CommentAnchor
 commentAnchorDecoder =
     let
-        side field =
-            Decode.field field (Hunker.Decode.enum "review comment side" [ ( "LEFT", LeftSide ), ( "RIGHT", RightSide ) ])
+        point side line =
+            Decode.map2 Target.Point
+                (Decode.field side (Hunker.Decode.enum "review comment side" [ ( "LEFT", Diff.OldSide ), ( "RIGHT", Diff.NewSide ) ]))
+                (Decode.field line Decode.int)
+
+        single side line =
+            Decode.map (\position -> Target.Lines position position) (point side line)
+
+        range =
+            Decode.map2 Target.Lines (point "startSide" "startLine") (point "side" "line")
     in
     Hunker.Decode.tagged "_tag"
         "comment anchor"
-        [ ( "Current", Decode.map2 OnLine (side "side") (Decode.field "line" Decode.int) )
-        , ( "Outdated", Decode.map2 OutdatedLine (side "originalSide") (Decode.field "originalLine" Decode.int) )
+        [ ( "Current", Decode.map OnLines (single "side" "line") )
+        , ( "CurrentRange", Decode.map OnLines range )
+        , ( "Outdated", Decode.map OutdatedLines (single "originalSide" "originalLine") )
+        , ( "OutdatedRange", Decode.map OutdatedLines range )
         , ( "File", Decode.succeed OnFile )
         ]
 

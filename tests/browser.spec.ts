@@ -1387,6 +1387,198 @@ test("keeps highlighted code and the compact reply field inside a review thread"
   await expect(reply).toBeVisible();
 });
 
+const rangeFile = "src/long.ts";
+const rangeUrl = "/example/hunker/pull/42/files/" + rangeFile;
+
+async function commentRangeFixture(page: Page, viewMode: "split" | "unified") {
+  await mockReviewAnalysis(page);
+  await page.route("**/api/settings", (route) =>
+    fulfillJson(route, {
+      ...settingsDocument,
+      settings: { ...settings, viewMode },
+    }),
+  );
+  await page.route("**/api/diff?**", (route) =>
+    fulfillJson(route, {
+      ...reviewResponse,
+      files: [
+        {
+          path: rangeFile,
+          diffAnchor: diffAnchor(rangeFile),
+          role: "source",
+          status: "modified",
+          additions: 4,
+          deletions: 4,
+          patch:
+            "@@ -1,4 +1,4 @@\n context\n-old1\n-old2\n-old3\n+new1\n+new2\n+new3\n@@ -12 +12 @@\n-tail\n+end",
+        },
+      ],
+    }),
+  );
+  await page.goto(rangeUrl);
+  await expect(page.locator(".diff-hunk")).toHaveCount(2);
+}
+
+test("Shift-click selects a range and posts one pinned comment below its last line", async ({
+  page,
+}) => {
+  await commentRangeFixture(page, "split");
+  const gutter = (number: number) =>
+    page.locator('[data-review-line="R' + number + '"]');
+  await gutter(2).locator("a").click();
+  await expect(page).toHaveURL(rangeUrl + "#" + diffAnchor(rangeFile) + "R2");
+  await expect(page.locator(".inline-comment-composer")).toHaveCount(0);
+  await gutter(4)
+    .locator("a")
+    .click({ modifiers: ["Shift"] });
+  await expect(page).toHaveURL(
+    rangeUrl + "#" + diffAnchor(rangeFile) + "R2-R4",
+  );
+  await expect(page.locator(".right.is-target")).toHaveCount(3);
+  const composer = page
+    .locator(".split-cell.right")
+    .filter({ has: gutter(4) })
+    .locator(".inline-comment-composer");
+  await expect(composer).toContainText("Comment on lines +2 to +4");
+  const body = composer.getByRole("textbox");
+  await expect(body).toBeFocused();
+  await body.fill("These belong together.");
+  await page.route("**/api/reviews/comment", (route) =>
+    fulfillJson(route, {
+      comment: {
+        ...reviewComment(92, "These belong together."),
+        anchor: {
+          _tag: "CurrentRange",
+          startLine: 2,
+          startSide: "RIGHT",
+          line: 4,
+          side: "RIGHT",
+        },
+      },
+    }),
+  );
+  const posted = page.waitForRequest("**/api/reviews/comment");
+  await body.press("Control+Enter");
+  expect((await posted).postDataJSON()).toEqual({
+    pullUrl: reviewUrl,
+    commitId: headOid,
+    path: rangeFile,
+    startLine: 2,
+    startSide: "RIGHT",
+    line: 4,
+    side: "RIGHT",
+    body: "These belong together.",
+  });
+  await expect(composer).toHaveCount(0);
+  await expect(page.locator(".github-review-thread")).toContainText(
+    "Comment on lines +2 to +4",
+  );
+});
+
+test("dragging up from the plus button selects deleted lines and keeps the range on failure", async ({
+  page,
+}) => {
+  await commentRangeFixture(page, "split");
+  const trigger = (number: number) =>
+    page.locator('[data-review-line="L' + number + '"] button');
+  await trigger(4).hover();
+  await page.mouse.down();
+  await trigger(2).hover();
+  await expect(page.locator(".left[data-range-preview]")).toHaveCount(3);
+  await page.mouse.up();
+  await expect(page).toHaveURL(
+    rangeUrl + "#" + diffAnchor(rangeFile) + "L2-L4",
+  );
+  const composer = page.locator(".left .inline-comment-composer");
+  await expect(composer).toContainText("Comment on lines −2 to −4");
+  await page.route("**/api/reviews/comment", (route) =>
+    fulfillJson(route, { code: "conflict", message: "Head changed." }, 409),
+  );
+  await composer.getByRole("textbox").fill("Keep the validation.");
+  const posted = page.waitForRequest("**/api/reviews/comment");
+  await composer.getByRole("button", { name: "Add comment" }).click();
+  expect((await posted).postDataJSON()).toMatchObject({
+    startLine: 2,
+    startSide: "LEFT",
+    line: 4,
+    side: "LEFT",
+  });
+  await expect(composer.getByRole("alert")).toHaveText("Head changed.");
+  await expect(composer.getByRole("textbox")).toHaveValue(
+    "Keep the validation.",
+  );
+  await composer.getByRole("button", { name: "Cancel" }).click();
+  await expect(composer).toHaveCount(0);
+});
+
+test("unified gutter drag follows patch order and rejects gaps", async ({
+  page,
+}) => {
+  await commentRangeFixture(page, "unified");
+  const link = (point: string) =>
+    page.locator('[data-review-line="' + point + '"] a');
+  await link("R2").hover();
+  await page.mouse.down();
+  await link("R12").hover();
+  await page.mouse.up();
+  await expect(page.locator(".inline-comment-composer")).toHaveCount(0);
+  await link("L3").hover();
+  await page.mouse.down();
+  await link("R3").hover();
+  await page.mouse.up();
+  await expect(page).toHaveURL(
+    rangeUrl + "#" + diffAnchor(rangeFile) + "L3-R3",
+  );
+  await expect(page.locator(".unified-line.is-target")).toHaveCount(4);
+  await expect(page.locator(".inline-comment-composer")).toContainText(
+    "Comment on lines −3 to +3",
+  );
+  await page.setViewportSize({ width: 390, height: 720 });
+  await expectNoHorizontalOverflow(page);
+});
+
+test("full-file context stays linkable without allowing comments across patch gaps", async ({
+  page,
+}) => {
+  await commentRangeFixture(page, "unified");
+  const content = Array.from({ length: 15 }, (_, i) => "line " + (i + 1)).join(
+    "\n",
+  );
+  const plain = sourcePresentation("TypeScript", []);
+  await page.route("**/api/file?**", (route) =>
+    fulfillJson(route, {
+      oldText: content,
+      newText: content,
+      presentation: { old: plain, new: plain },
+    }),
+  );
+  await page.getByRole("button", { name: "Full file", exact: true }).click();
+  const full = page.locator(".full-file-diff");
+  const synthetic = full
+    .locator(".unified-line")
+    .filter({ has: page.locator('a[href$="R8"]') });
+  await expect(synthetic).toBeVisible();
+  await expect(synthetic.locator(".comment-trigger")).toHaveCount(0);
+  await full.locator('[data-review-line="R2"] a').click();
+  await full
+    .locator('[data-review-line="R12"] a')
+    .click({ modifiers: ["Shift"] });
+  await expect(page.locator(".inline-comment-composer")).toHaveCount(0);
+  await full
+    .locator('[data-review-line="R4"] a')
+    .click({ modifiers: ["Shift"] });
+  await expect(full.locator(".inline-comment-composer")).toContainText(
+    "Comment on lines +2 to +4",
+  );
+  await page.reload();
+  await expect(page.locator(".unified-line.is-target")).toHaveCount(3);
+  await expect(page.locator(".inline-comment-composer")).toHaveCount(0);
+  await page.locator('[data-review-line="R4"] .comment-trigger').click();
+  await expect(page.locator(".inline-comment-composer")).toContainText(
+    "Comment on lines +2 to +4",
+  );
+});
+
 test("posts an inline line comment through the real browser Fetch transport", async ({
   page,
 }) => {
