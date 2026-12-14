@@ -3,6 +3,7 @@ module Hunker.Domain.Settings exposing
     , Change(..)
     , Choice
     , Feature(..)
+    , HighlightModel(..)
     , InlineDiffMode(..)
     , ReviewScope(..)
     , Select
@@ -18,6 +19,8 @@ module Hunker.Domain.Settings exposing
     , documentDecoder
     , encode
     , foldingToggles
+    , highlightModelKey
+    , highlightSelect
     , inlineDiffModeToString
     , inlineSelect
     , layoutSelect
@@ -44,6 +47,11 @@ type ReviewScope
 type ViewMode
     = Unified
     | Split
+
+
+type HighlightModel
+    = Qwen2B
+    | Qwen4B
 
 
 type InlineDiffMode
@@ -79,6 +87,7 @@ type alias Settings =
     , collapseFormatting : Feature
     , collapseMoves : Feature
     , inlineDiffMode : InlineDiffMode
+    , highlightModel : Maybe HighlightModel
     , syntaxHighlighting : Feature
     , diffColors : Feature
     , collapsedRoles : List FileRole
@@ -109,6 +118,7 @@ type Change
     | SetCollapseFormatting Feature
     | SetCollapseMoves Feature
     | SetInlineDiffMode InlineDiffMode
+    | SetHighlightModel (Maybe HighlightModel)
     | SetSyntaxHighlighting Feature
     | SetDiffColors Feature
     | SetRoleVisibility FileRole Visibility
@@ -149,6 +159,9 @@ apply change settings =
 
         SetCollapseMoves value ->
             { settings | collapseMoves = value }
+
+        SetHighlightModel value ->
+            { settings | highlightModel = value }
 
         SetInlineDiffMode value ->
             { settings | inlineDiffMode = value }
@@ -448,6 +461,32 @@ layoutSelect =
     }
 
 
+highlightModelKey : HighlightModel -> String
+highlightModelKey model =
+    case model of
+        Qwen2B ->
+            "qwen3.5:2b"
+
+        Qwen4B ->
+            "qwen3.5:4b"
+
+
+modelChoices : List (Choice HighlightModel)
+modelChoices =
+    [ choice Qwen2B highlightModelKey "Qwen3.5 2B" "2B"
+    , choice Qwen4B highlightModelKey "Qwen3.5 4B" "4B"
+    ]
+
+
+highlightSelect : Select (Maybe HighlightModel)
+highlightSelect =
+    { title = "Local AI highlights"
+    , choices = { value = Nothing, key = "off", label = "Off", short = "Off" } :: List.map (\item -> Choice (Just item.value) item.key item.label item.short) modelChoices
+    , current = .highlightModel
+    , change = SetHighlightModel
+    }
+
+
 inlineSelect : Select InlineDiffMode
 inlineSelect =
     { title = "Inline diff"
@@ -550,6 +589,7 @@ decoder =
         |> andMap (flag "collapseFormatting" Enabled Disabled)
         |> andMap (flag "collapseMoves" Enabled Disabled)
         |> andMap (Decode.field "inlineDiffMode" (Hunker.Decode.enum "inline diff mode" (keyed inlineChoices)))
+        |> andMap (Decode.field "highlightModel" (Decode.nullable (Hunker.Decode.enum "highlight model" (keyed modelChoices))))
         |> andMap (flag "syntaxHighlighting" Enabled Disabled)
         |> andMap (flag "diffColors" Enabled Disabled)
         |> andMap (Decode.field "collapsedRoles" (Decode.list FileRole.decoder))
@@ -572,6 +612,7 @@ encode settings =
         , ( "collapseFormatting", Encode.bool (settings.collapseFormatting == Enabled) )
         , ( "collapseMoves", Encode.bool (settings.collapseMoves == Enabled) )
         , ( "inlineDiffMode", Encode.string (inlineDiffModeToString settings.inlineDiffMode) )
+        , ( "highlightModel", settings.highlightModel |> Maybe.map (highlightModelKey >> Encode.string) |> Maybe.withDefault Encode.null )
         , ( "syntaxHighlighting", Encode.bool (settings.syntaxHighlighting == Enabled) )
         , ( "diffColors", Encode.bool (settings.diffColors == Enabled) )
         , ( "collapsedRoles", Encode.list (FileRole.toKey >> Encode.string) settings.collapsedRoles )

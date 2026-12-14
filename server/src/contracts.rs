@@ -102,6 +102,23 @@ const FIXTURES: &[Fixture] = &[
         })
     }),
     ("analysisSnapshot", || json(&analysis_snapshot())),
+    ("highlights", || {
+        json(&crate::semantic::highlights::Highlights {
+            sampled: 2,
+            eligible: 3,
+            items: vec![crate::semantic::highlights::Highlight {
+                label: "run".to_owned(),
+                location: crate::semantic::navigation::Location {
+                    path: path("src/main.rs"),
+                    side: Side::New,
+                    line: 4,
+                },
+                change: crate::types::NonEmptyText::parse("let guard = writer.lock();").unwrap(),
+                question: crate::types::NonEmptyText::parse("Does the new lock span the read?")
+                    .unwrap(),
+            }],
+        })
+    }),
     ("pullCommits", || json(&pull_commits())),
     ("pullStatus", || {
         json(&pull_status(MergeState::Open {

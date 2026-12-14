@@ -17,6 +17,7 @@ module Hunker.Api exposing
     , fetchReview
     , fetchReviewComments
     , fetchReviewRequests
+    , generateHighlights
     , installUpdate
     , land
     , listRepositories
@@ -45,6 +46,7 @@ import Hunker.Domain.Settings as Settings exposing (AnalysisOptions, Feature(..)
 import Hunker.Domain.Updates as Updates
 import Hunker.Effect as Effect exposing (Effect, Method(..))
 import Hunker.Repository.Revision as Revision exposing (Revision)
+import Hunker.Review.Highlights as Highlights
 import Hunker.Route as Route exposing (PullRequestRef)
 import Hunker.Target as Target
 import Json.Decode as Decode exposing (Decoder)
@@ -241,6 +243,20 @@ fetchFullFile request =
 
 fetchAnalysis : String -> ReviewRevision -> AnalysisOptions -> (Review.AnalysisSnapshot -> msg) -> (ApiError -> msg) -> Effect msg
 fetchAnalysis diffUrl revision options =
+    get [ "analysis" ] (analysisQuery diffUrl revision options) Review.analysisSnapshotDecoder
+
+
+generateHighlights : String -> ReviewRevision -> AnalysisOptions -> Settings.HighlightModel -> (Result ApiError Highlights.Report -> msg) -> Effect msg
+generateHighlights diffUrl revision options model completed =
+    Effect.send Post
+        (Url.Builder.absolute [ "api", "highlights" ] (analysisQuery diffUrl revision options))
+        (Encode.object [ ( "model", Encode.string (Settings.highlightModelKey model) ) ])
+        (Decode.map (Ok >> completed) Highlights.decoder)
+        (Err >> completed)
+
+
+analysisQuery : String -> ReviewRevision -> AnalysisOptions -> List QueryParameter
+analysisQuery diffUrl revision options =
     let
         feature value =
             case value of
@@ -250,26 +266,23 @@ fetchAnalysis diffUrl revision options =
                 Disabled ->
                     "disabled"
     in
-    get [ "analysis" ]
-        (revisionQuery diffUrl revision
-            ++ [ string "whitespace"
-                    (case options.whitespace of
-                        IgnoreWhitespace ->
-                            "ignore"
+    revisionQuery diffUrl revision
+        ++ [ string "whitespace"
+                (case options.whitespace of
+                    IgnoreWhitespace ->
+                        "ignore"
 
-                        ShowWhitespace ->
-                            "show"
-                    )
-               , string "semantic" (feature options.semantic)
-               , string "testHunks" (feature options.testHunks)
-               , string "importHunks" (feature options.importHunks)
-               , string "formatting" (feature options.formatting)
-               , string "moveHunks" (feature options.moveHunks)
-               , string "syntax" (feature options.syntax)
-               , string "inlineDiff" (Settings.inlineDiffModeToString options.inlineDiff)
-               ]
-        )
-        Review.analysisSnapshotDecoder
+                    ShowWhitespace ->
+                        "show"
+                )
+           , string "semantic" (feature options.semantic)
+           , string "testHunks" (feature options.testHunks)
+           , string "importHunks" (feature options.importHunks)
+           , string "formatting" (feature options.formatting)
+           , string "moveHunks" (feature options.moveHunks)
+           , string "syntax" (feature options.syntax)
+           , string "inlineDiff" (Settings.inlineDiffModeToString options.inlineDiff)
+           ]
 
 
 fetchReviewComments : PullRequestRef -> (List Review.ReviewComment -> msg) -> (ApiError -> msg) -> Effect msg

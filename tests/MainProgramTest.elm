@@ -203,6 +203,32 @@ suite =
                     |> ProgramTest.ensureView (Query.findAll [ class "review-analysis-status" ] >> Query.count (Expect.equal 1))
                     |> ProgramTest.simulateHttpOk "GET" analysisRequest analysisJson
                     |> ProgramTest.expectView (Query.findAll [ class "review-analysis-status" ] >> Query.count (Expect.equal 0))
+        , test "highlights stay local and require opt-in and an explicit generation" <|
+            \() ->
+                greetingReview
+                    |> ProgramTest.simulateHttpOk "GET" analysisRequest analysisJson
+                    |> pressKeys [ "h" ]
+                    |> ProgramTest.ensureViewHas [ text "AI highlights", text "No function badges in this change." ]
+                    |> ProgramTest.ensureViewHasNot [ class "highlight-generate" ]
+                    |> ProgramTest.update (Main.ReviewMsg (Review.ReadyMsg Review.GenerateHighlights))
+                    |> ProgramTest.expectHttpRequests "POST" highlightsRequest (List.length >> Expect.equal 0)
+        , test "a failed inference can retry and only model changes invalidate the result" <|
+            \() ->
+                greetingReview
+                    |> ProgramTest.simulateHttpOk "GET" analysisRequest analysisJson
+                    |> ProgramTest.update (reviewSetting (Settings.SetHighlightModel (Just Settings.Qwen2B)))
+                    |> pressKeys [ "h" ]
+                    |> ProgramTest.clickButton "Generate"
+                    |> ProgramTest.ensureViewHas [ text "Reading changed functions locally…" ]
+                    |> ProgramTest.update (Main.ReviewMsg (Review.ReadyMsg Review.GenerateHighlights))
+                    |> ProgramTest.simulateHttpResponse "POST" highlightsRequest (TestHttp.httpResponse { statusCode = 502, headers = [], body = """{"code":"upstream","message":"Start Ollama.","retryable":true}""" })
+                    |> ProgramTest.ensureViewHas [ text "Start Ollama." ]
+                    |> ProgramTest.clickButton "Retry"
+                    |> ProgramTest.simulateHttpOk "POST" highlightsRequest ContractFixtures.highlights
+                    |> pressKeys [ "s", "h" ]
+                    |> ProgramTest.ensureViewHas [ text "let guard = writer.lock();", text "Does the new lock span the read?" ]
+                    |> ProgramTest.update (reviewSetting (Settings.SetHighlightModel (Just Settings.Qwen4B)))
+                    |> ProgramTest.expectViewHasNot [ text "Does the new lock span the read?" ]
         , test "collapses resolved GitHub review threads by default" <|
             \() ->
                 startedAt "/example/hunker/pull/42/files/src/greet.ts"
@@ -909,17 +935,17 @@ simulateEffect effect =
 
 settingsJson : String
 settingsJson =
-    """{"settings":{"repositoriesRoot":"~/src","cacheRoot":"/tmp/hunker/repositories","reviewScope":"file","viewMode":"split","ignoreWhitespace":true,"semantic":true,"collapseTestHunks":true,"collapseImportHunks":true,"collapseFormatting":true,"collapseMoves":true,"inlineDiffMode":"token","syntaxHighlighting":true,"diffColors":true,"collapsedRoles":["test","fixture","snapshot","lockfile","generated","vendored"],"sidebarCollapsed":false,"showGitHubReviews":true,"topBarCollapsed":false},"configPath":"/tmp/hunker/settings.json"}"""
+    """{"settings":{"repositoriesRoot":"~/src","cacheRoot":"/tmp/hunker/repositories","reviewScope":"file","viewMode":"split","ignoreWhitespace":true,"semantic":true,"collapseTestHunks":true,"collapseImportHunks":true,"collapseFormatting":true,"collapseMoves":true,"highlightModel":null,"inlineDiffMode":"token","syntaxHighlighting":true,"diffColors":true,"collapsedRoles":["test","fixture","snapshot","lockfile","generated","vendored"],"sidebarCollapsed":false,"showGitHubReviews":true,"topBarCollapsed":false},"configPath":"/tmp/hunker/settings.json"}"""
 
 
 settingsSemanticOffJson : String
 settingsSemanticOffJson =
-    """{"settings":{"repositoriesRoot":"~/src","cacheRoot":"/tmp/hunker/repositories","reviewScope":"file","viewMode":"split","ignoreWhitespace":true,"semantic":false,"collapseTestHunks":true,"collapseImportHunks":true,"collapseFormatting":true,"collapseMoves":true,"inlineDiffMode":"token","syntaxHighlighting":true,"diffColors":true,"collapsedRoles":["test","fixture","snapshot","lockfile","generated","vendored"],"sidebarCollapsed":false,"showGitHubReviews":true,"topBarCollapsed":false},"configPath":"/tmp/hunker/settings.json"}"""
+    """{"settings":{"repositoriesRoot":"~/src","cacheRoot":"/tmp/hunker/repositories","reviewScope":"file","viewMode":"split","ignoreWhitespace":true,"semantic":false,"collapseTestHunks":true,"collapseImportHunks":true,"collapseFormatting":true,"collapseMoves":true,"highlightModel":null,"inlineDiffMode":"token","syntaxHighlighting":true,"diffColors":true,"collapsedRoles":["test","fixture","snapshot","lockfile","generated","vendored"],"sidebarCollapsed":false,"showGitHubReviews":true,"topBarCollapsed":false},"configPath":"/tmp/hunker/settings.json"}"""
 
 
 settingsSemanticAndWhitespaceOffJson : String
 settingsSemanticAndWhitespaceOffJson =
-    """{"settings":{"repositoriesRoot":"~/src","cacheRoot":"/tmp/hunker/repositories","reviewScope":"file","viewMode":"split","ignoreWhitespace":false,"semantic":false,"collapseTestHunks":true,"collapseImportHunks":true,"collapseFormatting":true,"collapseMoves":true,"inlineDiffMode":"token","syntaxHighlighting":true,"diffColors":true,"collapsedRoles":["test","fixture","snapshot","lockfile","generated","vendored"],"sidebarCollapsed":false,"showGitHubReviews":true,"topBarCollapsed":false},"configPath":"/tmp/hunker/settings.json"}"""
+    """{"settings":{"repositoriesRoot":"~/src","cacheRoot":"/tmp/hunker/repositories","reviewScope":"file","viewMode":"split","ignoreWhitespace":false,"semantic":false,"collapseTestHunks":true,"collapseImportHunks":true,"collapseFormatting":true,"collapseMoves":true,"highlightModel":null,"inlineDiffMode":"token","syntaxHighlighting":true,"diffColors":true,"collapsedRoles":["test","fixture","snapshot","lockfile","generated","vendored"],"sidebarCollapsed":false,"showGitHubReviews":true,"topBarCollapsed":false},"configPath":"/tmp/hunker/settings.json"}"""
 
 
 repositoriesJson : String
@@ -1127,6 +1153,11 @@ reviewJson =
 analysisRequest : String
 analysisRequest =
     "/api/analysis?url=https%3A%2F%2Fgithub.com%2Fexample%2Fhunker%2Fpull%2F42&baseOid=1111111111111111111111111111111111111111&headOid=2222222222222222222222222222222222222222&whitespace=ignore&semantic=enabled&testHunks=enabled&importHunks=enabled&formatting=enabled&moveHunks=enabled&syntax=enabled&inlineDiff=token"
+
+
+highlightsRequest : String
+highlightsRequest =
+    String.replace "/api/analysis?" "/api/highlights?" analysisRequest
 
 
 analysisJson : String

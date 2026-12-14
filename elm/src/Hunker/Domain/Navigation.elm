@@ -1,4 +1,4 @@
-module Hunker.Domain.Navigation exposing (Group, Index, Kind(..), Location, Site, Symbol, Usage(..), decoder, empty)
+module Hunker.Domain.Navigation exposing (Group, Index, Kind(..), Location, Site, Symbol, Usage(..), decoder, empty, locationDecoder)
 
 import Dict exposing (Dict)
 import Hunker.Decode as Helper
@@ -8,7 +8,7 @@ import Json.Decode as D exposing (Decoder)
 
 
 type alias Index =
-    { symbols : List Symbol, references : Dict String (List Site), groups : List Group }
+    { symbols : List Symbol, highlights : List Symbol, references : Dict String (List Site), groups : List Group }
 
 
 type alias Symbol =
@@ -42,7 +42,15 @@ type alias Group =
 
 empty : Index
 empty =
-    { symbols = [], references = Dict.empty, groups = [] }
+    { symbols = [], highlights = [], references = Dict.empty, groups = [] }
+
+
+locationDecoder : Decoder Location
+locationDecoder =
+    D.map3 Location
+        (D.field "path" D.string)
+        (D.field "side" (Helper.enum "side" [ ( "Old", OldSide ), ( "New", NewSide ) ]))
+        (D.field "line" D.int)
 
 
 decoder : Decoder Index
@@ -52,12 +60,7 @@ decoder =
             D.field key D.string
 
         location =
-            D.field "location"
-                (D.map3 Location
-                    (str "path")
-                    (D.field "side" (Helper.enum "side" [ ( "Old", OldSide ), ( "New", NewSide ) ]))
-                    (D.field "line" D.int)
-                )
+            D.field "location" locationDecoder
 
         symbol =
             D.map5 Symbol
@@ -78,4 +81,8 @@ decoder =
         group =
             D.map3 Group (str "pattern") (D.field "matches" sites) (D.field "exceptions" sites)
     in
-    D.map3 Index (D.field "symbols" (D.list symbol)) (D.field "references" (D.dict sites)) (D.field "groups" (D.list group))
+    D.map3
+        (\symbols -> Index symbols (List.filter (\item -> not (List.isEmpty item.signals)) symbols))
+        (D.field "symbols" (D.list symbol))
+        (D.field "references" (D.dict sites))
+        (D.field "groups" (D.list group))

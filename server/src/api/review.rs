@@ -18,6 +18,7 @@ use crate::{
         reviews::{CommentId, Resolution, ReviewAction, ThreadStatus},
     },
     revision::{Backing, RevisionKey, RevisionSnapshot},
+    semantic::highlights,
     source_presentation::FilePresentation,
     types::{NonEmptyText, Oid, PullCommit, RelativePath, ReviewDocument, ReviewSource},
 };
@@ -29,6 +30,7 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/api/commits", get(get_commits))
         .route("/api/file", get(get_file))
         .route("/api/analysis", get(get_analysis))
+        .route("/api/highlights", post(generate_highlights))
         .route("/api/reviews", get(get_reviews))
         .route("/api/activity", get(get_activity))
         .route("/api/reviews/viewed", post(set_viewed))
@@ -342,8 +344,50 @@ async fn get_analysis(
     Query(query): Query<AnalysisQuery>,
 ) -> AppResult<Json<Arc<analysis::AnalysisSnapshot>>> {
     let snapshot = state
-        .revision(&query.url, query.base_oid, query.head_oid)
+        .revision(&query.url, query.base_oid.clone(), query.head_oid.clone())
         .await?;
+    analyze(&state, &query, snapshot).await.map(Json)
+}
+
+#[derive(Deserialize)]
+struct HighlightRequest {
+    model: highlights::Model,
+}
+
+async fn generate_highlights(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<AnalysisQuery>,
+    Json(request): Json<HighlightRequest>,
+) -> AppResult<Json<highlights::Highlights>> {
+    let settings = state.settings.load().await?.settings;
+    if settings.highlight_model != Some(request.model)
+        || !settings.diff.semantic
+        || query.semantic != analysis::Toggle::Enabled
+    {
+        return Err(AppError::conflict(
+            "Enable semantic analysis and save the selected local model in Settings.",
+        ));
+    }
+    let snapshot = state
+        .revision(&query.url, query.base_oid.clone(), query.head_oid.clone())
+        .await?;
+    let analysis = analyze(&state, &query, Arc::clone(&snapshot)).await?;
+    let prepared = snapshot.prepared(state.backing(&query.url)).await?;
+    highlights::generate(
+        &prepared,
+        &analysis.navigation,
+        &snapshot.files,
+        request.model,
+    )
+    .await
+    .map(Json)
+}
+
+async fn analyze(
+    state: &AppState,
+    query: &AnalysisQuery,
+    snapshot: Arc<RevisionSnapshot>,
+) -> AppResult<Arc<analysis::AnalysisSnapshot>> {
     let key = analysis::AnalysisSnapshotKey {
         revision: snapshot.key.clone(),
         options: analysis::AnalysisOptions {
@@ -357,13 +401,12 @@ async fn get_analysis(
             inline_diff: query.inline_diff,
         },
     };
-    let analysis = state
+    state
         .analysis
         .get_or_build(key, |key| {
             analysis::build(state.backing(&query.url), snapshot, key.options)
         })
-        .await?;
-    Ok(Json(analysis))
+        .await
 }
 
 async fn get_reviews(

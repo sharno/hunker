@@ -127,7 +127,7 @@ impl PreparedReview {
 }
 
 /// A file whose functions get signals: reviewed code with complete trees.
-fn complete(file: &PreparedFile) -> Option<(&RelativePath, &Parsed, &Parsed)> {
+pub(super) fn complete(file: &PreparedFile) -> Option<(&RelativePath, &Parsed, &Parsed)> {
     match file {
         PreparedFile::Supported {
             path,

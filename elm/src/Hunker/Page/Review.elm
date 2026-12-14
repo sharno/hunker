@@ -35,6 +35,7 @@ import Hunker.Review.Analysis as Analysis
 import Hunker.Review.Collaboration as Collaboration
 import Hunker.Review.DiffView as DiffView exposing (SearchMode)
 import Hunker.Review.FileIndex as FileIndex
+import Hunker.Review.Highlights as Highlights
 import Hunker.Review.Landing as Landing
 import Hunker.Review.Session as Session
 import Hunker.Review.View.Collaboration as CollaborationView
@@ -86,6 +87,7 @@ type alias ReadyReview =
     , diff : DiffView.Model
     , reload : Reload
     , sidebar : Navigator.Mode
+    , highlights : Highlights.State
     , hunkCursor : Maybe HunkPosition
     }
 
@@ -156,6 +158,8 @@ type ReadyMsg
     | SetHunkVisibility String String Visibility
     | ToggledSourceFold String String
     | SelectedSidebar Navigator.Mode
+    | GenerateHighlights
+    | HighlightsCompleted Highlights.Request (Result ApiError Highlights.Report)
     | SelectedThread ReviewComment
     | LoadedActivity Session.Id Activity.Activity
     | ActivityFailed Session.Id ApiError
@@ -697,8 +701,15 @@ updateReady settings msg ready model =
 
                     else
                         ( analyzed, Effect.none )
+
+                updated =
+                    if next.highlightModel /= settings.highlightModel then
+                        { withComments | highlights = NotAsked }
+
+                    else
+                        withComments
             in
-            ( { model | review = ReviewReady withComments }, Effect.batch [ analysisEffect, commentsEffect ], [ change ] )
+            ( { model | review = ReviewReady updated }, Effect.batch [ analysisEffect, commentsEffect ], [ change ] )
 
         SelectedPullView pullView ->
             case model.location.subject of
@@ -781,6 +792,29 @@ updateReady settings msg ready model =
 
         ToggledSourceFold path fold ->
             mapDiff (DiffView.toggleSourceFold path fold)
+
+        GenerateHighlights ->
+            case ( settings.semantic, settings.highlightModel, Analysis.status ready.analysis ) of
+                ( Enabled, Just selected, Analysis.AnalysisComplete ) ->
+                    case Highlights.begin ready.session selected ready.highlights of
+                        Just request ->
+                            withEffect
+                                ( { ready | highlights = Loading request }
+                                , Api.generateHighlights (Session.diffUrl ready.session)
+                                    ready.document.revision
+                                    (Settings.analysisOptions settings)
+                                    selected
+                                    (ReadyMsg << HighlightsCompleted request)
+                                )
+
+                        Nothing ->
+                            unchanged model
+
+                _ ->
+                    unchanged model
+
+        HighlightsCompleted request result ->
+            set { ready | highlights = Highlights.settle request result ready.highlights }
 
         SelectedSidebar mode ->
             let
@@ -1275,6 +1309,9 @@ runShortcut settings command ready model =
         Keyboard.ToggleOption control ->
             change (Settings.toggleChange control (not (Settings.toggleIsOn control settings)))
 
+        Keyboard.ShowHighlights ->
+            again (SelectedSidebar Navigator.Highlights)
+
         Keyboard.ShowSymbols ->
             again (SelectedSidebar (Navigator.Symbols ""))
 
@@ -1590,6 +1627,7 @@ startReady settings document model =
             , diff = revealSelection canonical (DiffView.init session)
             , reload = Settled
             , sidebar = Navigator.Files
+            , highlights = NotAsked
             , hunkCursor = Nothing
             }
 
@@ -2296,7 +2334,9 @@ reviewWorkspace settings reviewLocation ready =
                     [ header [] [ strong [] [ text "Changed files" ], span [ class "count-badge" ] [ text (String.fromInt (List.length ready.document.files)) ] ]
                     , Html.map ReadyMsg
                         (Navigator.view
-                            { select = SelectedSidebar, jump = \location_ -> SelectedLine location_.path location_.side location_.line, comment = SelectedThread }
+                            { select = SelectedSidebar, jump = \location_ -> SelectedLine location_.path location_.side location_.line, comment = SelectedThread, generate = GenerateHighlights, change = ChangedSetting }
+                            settings
+                            ready.highlights
                             ready.sidebar
                             (Analysis.status ready.analysis)
                             (FileIndex.navigation (Analysis.files ready.analysis))

@@ -55,11 +55,21 @@ function stickyHeight() {
 function alignJump(id, remaining, placed) {
   const anchor = document.getElementById(id);
   if (!anchor || (placed !== undefined && scrollY !== placed)) return;
-  const delta = anchor.getBoundingClientRect().top - stickyHeight() - 12;
-  if (Math.abs(delta) < 1) return;
-  window.scrollBy({ top: delta, behavior: "instant" });
+  const top = stickyHeight() + 12;
+  const line = anchor.getBoundingClientRect();
+  // A symbol can start several lines into a hunk. Keep its badges in view
+  // whenever the header and the requested line fit together.
+  const header = anchor
+    .closest(".diff-hunk")
+    ?.querySelector(".hunk-header:has(.signal)");
+  const heading = header?.getBoundingClientRect();
+  const includeHeader =
+    heading && line.bottom - heading.top <= window.innerHeight - top - 48;
+  const delta = (includeHeader ? heading.top : line.top) - top;
+  if (Math.abs(delta) >= 1)
+    window.scrollBy({ top: delta, behavior: "instant" });
   const position = scrollY;
-  if (remaining > 0 && position !== placed) {
+  if (remaining > 0 && (includeHeader || position !== placed)) {
     jumpFrame = requestAnimationFrame(() =>
       alignJump(id, remaining - 1, position),
     );

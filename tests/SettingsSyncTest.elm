@@ -126,6 +126,7 @@ defaults =
     , collapseFormatting = Enabled
     , collapseMoves = Enabled
     , inlineDiffMode = Token
+    , highlightModel = Nothing
     , syntaxHighlighting = Enabled
     , diffColors = Enabled
     , collapsedRoles = [ FileRole.Test ]

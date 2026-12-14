@@ -67,6 +67,7 @@ const settings = {
   collapseFormatting: true,
   collapseMoves: true,
   inlineDiffMode: "token",
+  highlightModel: null,
   syntaxHighlighting: true,
   diffColors: true,
   collapsedRoles: [
@@ -2117,6 +2118,14 @@ test("jumps to changed symbols, references, edit exceptions and matching lines",
   );
   await page.goto("/example/hunker/pull/42/files/src/other.ts");
   await expect(page.getByRole("button", { name: "Edits (1)" })).toBeVisible();
+  await page.keyboard.press("h");
+  await expect(page.locator(".highlights-tab .count-badge")).toHaveText("1");
+  const firstHighlight = page
+    .locator(".highlight-group .highlight-row")
+    .first();
+  await expect(firstHighlight).toContainText("unsafe +1");
+  await firstHighlight.click();
+  await expect(page).toHaveURL(new RegExp(diffAnchor(first.path) + "R1$"));
   await pauseJumpHighlights(page);
   await page.keyboard.press("s");
   const search = page.getByLabel("Find a changed symbol");
@@ -2145,6 +2154,57 @@ test("jumps to changed symbols, references, edit exceptions and matching lines",
   await expect(page.locator(".split-cell[data-jump]")).toContainText(
     "other = true",
   );
+});
+
+test("local highlights are on demand on a standalone commit and keep their code targets", async ({
+  page,
+}) => {
+  await page.route("**/api/diff?**", (route) =>
+    fulfillJson(route, reviewResponse),
+  );
+  await mockReviewAnalysis(page);
+  const submitted = deferred();
+  const complete = deferred();
+  const path = "src/other.ts";
+  await page.route("**/api/highlights?**", async (route) => {
+    const request = route.request();
+    expect(request.method()).toBe("POST");
+    expect(request.postDataJSON()).toEqual({ model: "qwen3.5:4b" });
+    expect(new URL(request.url()).searchParams.get("headOid")).toBe(headOid);
+    submitted.resolve();
+    await complete.promise;
+    await fulfillJson(route, {
+      eligible: 12,
+      sampled: 3,
+      items: [
+        {
+          label: "check",
+          location: { path, side: "New", line: 1 },
+          change: "return true;",
+          question: "Should the caller handle missing input?",
+        },
+      ],
+    });
+  });
+  await page.goto("/example/hunker/commit/" + headOid);
+  await expect(page.locator(".diff-panel")).toBeVisible();
+  await page.keyboard.press("h");
+  const selector = page.getByLabel("Local AI highlights");
+  await expect(selector).toHaveValue("off");
+  await expect(page.locator(".highlight-generate")).toHaveCount(0);
+  await selector.selectOption("qwen3.5:4b");
+  await page.getByRole("button", { name: "Generate", exact: true }).click();
+  await submitted.promise;
+  await expect(selector).toBeDisabled();
+  await expect(page.locator(".highlight-generate")).toBeDisabled();
+  complete.resolve();
+  await expect(page.locator(".highlight-ai")).toContainText("3 of 12");
+  await page.setViewportSize({ width: 360, height: 720 });
+  await expectNoHorizontalOverflow(page);
+  await page.getByRole("button", { name: /Should the caller/ }).click();
+  await expect(page).toHaveURL(new RegExp(diffAnchor(path) + "R1$"));
+  await selector.selectOption("off");
+  await expect(page.locator(".highlight-question")).toHaveCount(0);
 });
 
 test("submits an inline comment with Ctrl+Enter", async ({ page }) => {

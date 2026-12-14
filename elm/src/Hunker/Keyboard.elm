@@ -75,6 +75,7 @@ type ReviewCommand
     | ToggleScope
     | ToggleInline
     | ToggleOption Settings.Toggle
+    | ShowHighlights
     | ShowSymbols
     | ShowConversation
     | NextUnreviewed
@@ -174,6 +175,7 @@ reviewBindings =
     , { keys = Then "g" "e", command = Review ShowEdits, description = "Show repeated edits" }
     , { keys = Key "a", command = Review ToggleScope, description = "Switch between one file and full diff" }
     , { keys = Key "l", command = Review ToggleInline, description = "Cycle inline diff mode" }
+    , { keys = Key "h", command = Review ShowHighlights, description = "Show review highlights" }
     , { keys = Key "s", command = Review ShowSymbols, description = "Find a changed symbol" }
     , { keys = Key "]", command = Review NextUnreviewed, description = "Next unreviewed file" }
     , { keys = Key "[", command = Review PreviousUnreviewed, description = "Previous unreviewed file" }

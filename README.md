@@ -150,6 +150,26 @@ It assumes the default port, 5173; edit the URL if you run Hunker elsewhere.
 - Repository pages with a file browser, `git grep` and fuzzy search, branches,
   and pull lists
 
+### Review highlights
+
+Open **Highlights** in the file sidebar or press `h` on a PR, commit or
+comparison. With semantic analysis enabled, each badged function appears once.
+Safety and error-handling changes come first, followed by other code changes and
+examples. Click a row to jump to its diff.
+
+**AI highlights** is off by default. To use it, start Ollama locally, run
+`ollama pull qwen3.5:2b` or `ollama pull qwen3.5:4b`, and select that model in
+Highlights or Settings. Click **Generate** to ask up to three review questions.
+Opening a diff never starts inference.
+
+Hunker sends excerpts from up to three changed functions to Ollama on
+`127.0.0.1:11434`. It skips test functions and unchanged moves and gives
+priority to badged code. The panel shows the sample size. Hunker keeps a
+question only if its quoted line matches an added line in the selected function.
+Click to jump to that line in the pinned revision. Verify model suggestions
+against the diff before acting on them. They don't change the badges or post to
+GitHub.
+
 ### Keyboard shortcuts
 
 Press `?` for the shortcuts on this page. Open the command palette with `⌘⇧P` /
@@ -165,6 +185,7 @@ buttons include Shift.
 | `.` / `,`                   | Next / previous unresolved thread                       |
 | `}` / `{`                   | Next / previous changed function                        |
 | `'` / `;`                   | Next / previous matching diff line                      |
+| `h`                         | Show review highlights                                  |
 | `s` / `o`                   | Find a symbol / open Conversation                       |
 | `v`                         | Mark the file reviewed and open the next unreviewed one |
 | `x` / `e`                   | Collapse the file / show the full file                  |

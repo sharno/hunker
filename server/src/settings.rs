@@ -159,6 +159,8 @@ pub struct HunkerSettings {
     #[serde(flatten)]
     pub diff: DiffSettings,
     pub inline_diff_mode: InlineDiffMode,
+    #[serde(default)]
+    pub highlight_model: Option<crate::semantic::highlights::Model>,
     #[serde(flatten)]
     pub interface: InterfaceSettings,
 }
@@ -260,6 +262,7 @@ pub(crate) fn defaults(repositories_root: String, cache_root: String) -> HunkerS
         review_scope: ReviewScope::File,
         view_mode: ViewMode::Split,
         inline_diff_mode: InlineDiffMode::Token,
+        highlight_model: None,
         diff: DiffSettings {
             ignore_whitespace: true,
             semantic: true,
@@ -305,6 +308,7 @@ mod tests {
                 "collapseFormatting": true,
                 "collapseMoves": true,
                 "inlineDiffMode": "token",
+                "highlightModel": null,
                 "syntaxHighlighting": true,
                 "diffColors": true,
                 "collapsedRoles": ["test", "fixture", "snapshot", "lockfile", "generated", "vendored"],

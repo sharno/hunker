@@ -1,3 +1,4 @@
+pub mod highlights;
 pub mod navigation;
 pub mod signals;
 use std::{

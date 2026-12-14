@@ -10,13 +10,14 @@ import Hunker.Domain.Git as Git
 import Hunker.Domain.Landing exposing (Landing(..), MergeAction(..), MergeMethod(..), MergeState(..), PullStatus, Readiness(..))
 import Hunker.Domain.Navigation as Navigation
 import Hunker.Domain.Review exposing (CommentAnchor(..), CommentSide(..), FileChange, FileStatus(..), ReviewAction(..), ReviewComment)
-import Hunker.Domain.Settings exposing (AnalysisOptions, Feature(..), InlineDiffMode(..), Visibility(..), Whitespace(..))
+import Hunker.Domain.Settings exposing (AnalysisOptions, Feature(..), HighlightModel(..), InlineDiffMode(..), Visibility(..), Whitespace(..))
 import Hunker.Domain.Source as Source
 import Hunker.Remote exposing (Remote(..))
 import Hunker.Review.Analysis as Analysis
 import Hunker.Review.Collaboration as Collaboration exposing (Inline(..), ReplyDraft(..))
 import Hunker.Review.DiffView as DiffView
 import Hunker.Review.FileIndex as FileIndex
+import Hunker.Review.Highlights as Highlights
 import Hunker.Review.Landing as Landing
 import Hunker.Review.Session as Session
 import Hunker.Route as Route
@@ -29,7 +30,41 @@ import Time
 suite : Test
 suite =
     describe "review session isolation"
-        [ test "viewed writes ignore late loads and other sessions, reject duplicates and roll back on failure" <|
+        [ test "an AI highlight belongs to one model and revision and cannot replace a later result" <|
+            \() ->
+                withSessions <|
+                    \first second ->
+                        expectJust "first request" (Highlights.begin first Qwen2B NotAsked) <|
+                            \request ->
+                                expectJust "second request" (Highlights.begin second Qwen2B NotAsked) <|
+                                    \other ->
+                                        expectJust "other model" (Highlights.begin first Qwen4B NotAsked) <|
+                                            \changed ->
+                                                let
+                                                    pending =
+                                                        Loading request
+
+                                                    report =
+                                                        { sampled = 1, eligible = 2, items = [] }
+
+                                                    loaded =
+                                                        Success request report
+
+                                                    error =
+                                                        ApiError.transport "unavailable"
+                                                in
+                                                Expect.all
+                                                    [ \_ -> Expect.equal Nothing (Highlights.begin first Qwen2B pending)
+                                                    , \_ -> Expect.equal NotAsked (Highlights.settle request (Ok report) NotAsked)
+                                                    , \_ -> Expect.equal pending (Highlights.settle other (Ok report) pending)
+                                                    , \_ -> Expect.equal pending (Highlights.settle changed (Err error) pending)
+                                                    , \_ -> Expect.equal (Failure request error) (Highlights.settle request (Err error) pending)
+                                                    , \_ -> Expect.equal loaded (Highlights.settle request (Ok report) pending)
+                                                    , \_ -> Expect.equal loaded (Highlights.settle request (Err error) loaded)
+                                                    , \_ -> Expect.equal (Just request) (Highlights.begin first Qwen2B loaded)
+                                                    ]
+                                                    ()
+        , test "viewed writes ignore late loads and other sessions, reject duplicates and roll back on failure" <|
             \() ->
                 withSessions <|
                     \first second ->

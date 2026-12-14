@@ -1,6 +1,6 @@
 [package]
 name = "hunker"
-version = "0.6.0"
+version = "0.7.0"
 edition.workspace = true
 rust-version.workspace = true
 
@@ -44,6 +44,7 @@ sha2 = "0.10"
 semver = { version = "1.0.28", features = ["serde"] }
 flate2 = "1.1.11"
 tar = "0.4.46"
+schemars = "1"
 
 [dev-dependencies]
 pretty_assertions = "1.4.1"

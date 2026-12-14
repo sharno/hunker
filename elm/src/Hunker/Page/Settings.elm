@@ -80,6 +80,17 @@ settingsForm status settings =
                     [ WhitespaceToggle, SemanticToggle, SyntaxToggle, DiffColorsToggle, SidebarToggle, ReviewsToggle, TopBarToggle ]
             )
         , section [ class "settings-section" ]
+            [ h1 [] [ text "Highlights" ]
+            , selectField saving Settings.highlightSelect settings
+            , p [] [ text "Code changes use semantic analysis. AI questions run only when you click Generate. Hunker sends function excerpts to Ollama on this computer." ]
+            , case settings.highlightModel of
+                Just selected ->
+                    p [] [ text "Install the model with ", Html.code [] [ text ("ollama pull " ++ Settings.highlightModelKey selected) ], text " and keep Ollama running." ]
+
+                Nothing ->
+                    text ""
+            ]
+        , section [ class "settings-section" ]
             (h1 [] [ text "Collapse hunks" ] :: List.map (toggle saving settings) Settings.foldingToggles)
         , section [ class "settings-section" ]
             (h1 [] [ text "Collapsed in reviews" ]

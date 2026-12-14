@@ -1411,6 +1411,77 @@
     @apply border-[#fd8c73] font-semibold;
   }
 
+  .highlights-tab {
+    @apply flex w-full shrink-0 cursor-pointer items-center gap-1.5 border-b border-line bg-subtle px-3 py-2 text-left text-xs font-semibold hover:bg-hover;
+  }
+
+  .highlights-tab[aria-pressed="true"] {
+    @apply bg-accent-muted text-accent;
+    box-shadow: inset 3px 0 var(--color-accent);
+  }
+
+  .highlights-tab .shortcut-hint {
+    @apply ml-auto;
+  }
+
+  .review-highlights {
+    @apply min-w-0 text-xs;
+  }
+
+  .highlight-heading {
+    @apply block border-b border-line-muted bg-subtle px-3 py-2 font-semibold;
+  }
+
+  .highlight-row {
+    @apply flex w-full min-w-0 cursor-pointer flex-wrap items-center gap-x-2 gap-y-1 border-b border-line-muted px-3 py-2 text-left hover:bg-hover;
+  }
+
+  .highlight-row strong {
+    @apply font-mono font-semibold wrap-anywhere;
+  }
+
+  .highlight-row:hover strong {
+    @apply text-accent underline;
+  }
+
+  .highlight-source {
+    @apply w-full truncate text-muted;
+    direction: rtl;
+    text-align: left;
+  }
+
+  .highlight-controls {
+    @apply flex flex-wrap items-center gap-1.5 px-3 py-2;
+  }
+
+  .highlight-controls select {
+    @apply primer-input h-7 min-w-0 px-1 text-xs;
+  }
+
+  .highlight-generate {
+    @apply btn btn-sm;
+  }
+
+  .highlight-ai {
+    @apply border-b border-line;
+  }
+
+  .highlight-ai p {
+    @apply m-0 px-3 pb-2 text-muted wrap-anywhere;
+  }
+
+  .highlight-ai .form-error {
+    @apply text-danger;
+  }
+
+  .highlight-change {
+    @apply block w-full rounded-md bg-subtle px-2 py-1 font-mono text-xs wrap-anywhere;
+  }
+
+  .highlight-question {
+    @apply block w-full text-sm wrap-anywhere;
+  }
+
   .nav-jump {
     @apply block w-full min-w-0 cursor-pointer py-2 pr-2 pl-3 text-left text-xs wrap-anywhere hover:bg-hover;
   }
@@ -2817,6 +2888,12 @@
 [data-jump] {
   position: relative;
   --jump-tint: color-mix(in srgb, var(--color-accent) 10%, transparent);
+}
+
+/* During a symbol jump the viewport aligns the line and its badges.
+   Native anchoring can otherwise shift them as off-screen chunks expand. */
+html:has(.diff-hunk [data-jump]) {
+  overflow-anchor: none;
 }
 
 [data-jump]::after {
