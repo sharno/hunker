@@ -1,5 +1,11 @@
 import { createHash } from "node:crypto";
-import { expect, test, type Page, type Route } from "@playwright/test";
+import {
+  expect,
+  test,
+  type Locator,
+  type Page,
+  type Route,
+} from "@playwright/test";
 
 // Mock payloads follow the Rust wire contract in server/src/types.rs and the
 // Elm decoders in elm/src/Hunker/Domain.
@@ -699,6 +705,60 @@ test("wraps long split diff lines and keeps the sidebar header aligned", async (
   );
 });
 
+async function verticalGap(above: Locator, below: Locator) {
+  const bottom = await above.evaluate(
+    (el) => el.getBoundingClientRect().bottom,
+  );
+  const top = await below.evaluate((el) => el.getBoundingClientRect().top);
+  return top - bottom;
+}
+
+for (const width of [1280, 900, 390]) {
+  test(`pins only the current file header below the review toolbar at ${width}px`, async ({
+    page,
+  }) => {
+    const lines = Array.from(
+      { length: 80 },
+      (_, i) => `+export const value${i} = ${i};`,
+    );
+    const files = reviewResponse.files.map((file) => ({
+      ...file,
+      additions: lines.length,
+      deletions: 0,
+      patch: `@@ -0,0 +1,${lines.length} @@\n${lines.join("\n")}`,
+    }));
+    await page.setViewportSize({ width, height: 600 });
+    await page.route("**/api/settings", (route) =>
+      fulfillJson(route, {
+        ...settingsDocument,
+        settings: { ...settings, reviewScope: "full" },
+      }),
+    );
+    await page.route("**/api/diff?**", (route) =>
+      fulfillJson(route, { ...reviewResponse, files }),
+    );
+    await mockReviewAnalysis(page);
+    await page.goto("/example/hunker/pull/42/files/src/long.ts");
+    const panels = page.locator(".diff-panel");
+    await expect(panels).toHaveCount(2);
+    const toolbar = page.locator(".compact-review-toolbar");
+    const scrollIntoFile = async (panel: Locator) => {
+      await panel.evaluate((el) =>
+        window.scrollBy(0, el.getBoundingClientRect().top + 200),
+      );
+      const header = panel.locator(".diff-file-header");
+      await expect
+        .poll(async () => Math.abs(await verticalGap(toolbar, header)))
+        .toBeLessThanOrEqual(LAYOUT_TOLERANCE);
+    };
+    await scrollIntoFile(panels.first());
+    await scrollIntoFile(panels.last());
+    await expect(
+      panels.first().locator(".diff-file-header"),
+    ).not.toBeInViewport();
+  });
+}
+
 test("scrolls a selected full-diff file below the sticky toolbar without refetching across history", async ({
   page,
 }) => {
@@ -732,11 +792,16 @@ test("scrolls a selected full-diff file below the sticky toolbar without refetch
   await expect(toolbar).toHaveCSS("height", `${toolbarHeight}px`);
   await expect(toolbar).not.toHaveClass(/is-compact|is-expanded/);
 
+  await pauseJumpHighlights(page);
   await page
     .locator(".file-sidebar")
     .getByRole("button", { name: /other\.ts/ })
     .click();
   await expect(page).toHaveURL("/example/hunker/pull/42/files/src/other.ts");
+  await expect(page.locator(".diff-file-header[data-jump]")).toHaveCSS(
+    "position",
+    "sticky",
+  );
   await expect
     .poll(async () => {
       // File anchors escape every non-alphanumeric character as -<hex>-.
@@ -1370,13 +1435,9 @@ test("follows GitHub ranges, linked replies and history through folded files", a
     "#discussion_r4902107544",
   );
   await expect(page.locator(".hunk-header")).toContainText("check");
-  const bar = page.locator(".compact-review-toolbar");
+  const fileHeader = page.locator(".diff-file-header");
   await expect
-    .poll(
-      async () =>
-        (await reply.evaluate((el) => el.getBoundingClientRect().top)) -
-        (await bar.evaluate((el) => el.getBoundingClientRect().bottom)),
-    )
+    .poll(() => verticalGap(fileHeader, reply))
     .toBeGreaterThanOrEqual(0);
   const input = page.getByLabel("GitHub URL");
   await input.fill(reviewUrl + "/changes#" + anchor + "R180-R182");
@@ -1956,7 +2017,7 @@ test("drives a review from the keyboard without stealing typed keys", async ({
   await page.keyboard.press("Escape");
   await expect(help).toBeHidden();
 
-  // `n` lands each hunk just below the sticky toolbar in the full diff.
+  // `n` lands each hunk just below its sticky file header in the full diff.
   await pauseJumpHighlights(page);
   await page.getByLabel("Diff scope").selectOption("full");
   await page.evaluate(() => {
@@ -1975,17 +2036,15 @@ test("drives a review from the keyboard without stealing typed keys", async ({
     page.locator("#file-src-2f-other-2e-ts .diff-hunk[data-jump]"),
   ).toHaveCount(1);
   await expect(page.locator("[data-jump]")).toHaveCount(1);
+  const panel = page.locator("#file-src-2f-other-2e-ts");
+  const header = panel.locator(".diff-file-header");
   const toolbar = page.locator(".compact-review-toolbar");
   await expect
-    .poll(async () => {
-      const hunk = await page
-        .locator("#file-src-2f-other-2e-ts .diff-hunk")
-        .boundingBox();
-      const stickyToolbar = await toolbar.boundingBox();
-      if (!hunk || !stickyToolbar) return Number.POSITIVE_INFINITY;
-      return Math.abs(hunk.y - (stickyToolbar.y + stickyToolbar.height));
-    })
-    .toBeLessThan(20);
+    .poll(async () => Math.abs((await verticalGap(toolbar, header)) - 12))
+    .toBeLessThanOrEqual(LAYOUT_TOLERANCE);
+  expect(
+    await verticalGap(header, panel.locator(".diff-hunk")),
+  ).toBeGreaterThanOrEqual(0);
 });
 
 test("restores file progress, opens a linked conversation and compares the last reviewed revision", async ({

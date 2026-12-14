@@ -41,12 +41,18 @@ function jumpTarget(id) {
 
 // Measure the bars that will stick after the jump, even when the page
 // header still separates them. The mobile app bar scrolls out of view.
-function stickyHeight() {
-  return Array.from(
+function stickyHeight(anchor) {
+  const bars = Array.from(
     document.querySelectorAll(".app-bar, .compact-review-toolbar"),
   )
     .filter((bar) => getComputedStyle(bar).position === "sticky")
     .reduce((total, bar) => total + bar.getBoundingClientRect().height, 0);
+  // Only jumps inside a file need room for its (possibly wrapped) header.
+  // A jump to the panel itself already includes the header.
+  const header = anchor.parentElement
+    ?.closest(".diff-panel")
+    ?.querySelector(".diff-file-header");
+  return bars + (header?.getBoundingClientRect().height ?? 0);
 }
 
 // Chunks using content-visibility can change size after the first placement.
@@ -55,7 +61,7 @@ function stickyHeight() {
 function alignJump(id, remaining, placed) {
   const anchor = document.getElementById(id);
   if (!anchor || (placed !== undefined && scrollY !== placed)) return;
-  const top = stickyHeight() + 12;
+  const top = stickyHeight(anchor) + 12;
   const line = anchor.getBoundingClientRect();
   // A symbol can start several lines into a hunk. Keep its badges in view
   // whenever the header and the requested line fit together.
