@@ -20,6 +20,7 @@ import Hunker.Domain.Git as Git exposing (BranchName, RepositoryId)
 import Hunker.Domain.Repository as Repository exposing (Checkout(..), Commit, File, FileContent, PullRequestState(..), PullRequestsPage, RepositoryRoot(..), SearchMode(..), SearchResults, SourceControlStatus)
 import Hunker.Domain.Settings exposing (Feature)
 import Hunker.Effect as Effect exposing (Effect)
+import Hunker.Keyboard as Keyboard
 import Hunker.Remote exposing (Remote(..))
 import Hunker.Repository.Files as RepositoryFiles
 import Hunker.Repository.Pulls as RepositoryPulls
@@ -142,7 +143,6 @@ type Msg
     | SelectedTab Tab
     | SelectedFile String
     | SelectedMatch String Int
-    | RevealedLine
     | ClosedFile
     | ToggledFolder String
     | ToggledSourceFold String
@@ -557,9 +557,6 @@ update msg model =
         SelectedMatch path line ->
             push (FilesView { ref = activeRef model, file = Just { path = path, line = Just { first = line, last = line } }, search = activeSearch model })
 
-        RevealedLine ->
-            unchanged model
-
         ClosedFile ->
             push (FilesView { ref = activeRef model, file = Nothing, search = activeSearch model })
 
@@ -829,7 +826,7 @@ revealLine : FilesLocation -> Effect Msg
 revealLine location =
     case Maybe.andThen .line location.file of
         Just line ->
-            Effect.ScrollIntoView (SourceView.lineAnchor line.first) RevealedLine
+            Effect.ScrollIntoView (SourceView.lineAnchor line.first)
 
         Nothing ->
             Effect.none
@@ -1052,6 +1049,7 @@ searchForm snapshot =
             , onInput ChangedSearch
             ]
             []
+        , Keyboard.hint (Keyboard.Repository Keyboard.FocusSearch)
         , button [ type_ "submit", class "repository-search-submit" ] [ text "Search" ]
         ]
 

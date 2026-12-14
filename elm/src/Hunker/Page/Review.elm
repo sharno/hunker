@@ -164,7 +164,6 @@ type ReadyMsg
     | ToggledReviewed String
     | SelectedHunk HunkPosition
     | SelectedLine String Diff.Side Int
-    | ScrolledToLocation
     | FocusSettled
     | Shortcut Keyboard.ReviewCommand
     | CommitsLoaded Session.Id (List PullCommit)
@@ -379,7 +378,7 @@ destination path target =
 
 scroll : String -> Effect Msg
 scroll anchor =
-    Effect.ScrollIntoView anchor (ReadyMsg ScrolledToLocation)
+    Effect.ScrollIntoView anchor
 
 
 revealLines : FileIndex.File -> Target.Lines -> String -> ReadyReview -> ( ReadyReview, Effect Msg )
@@ -888,13 +887,10 @@ updateReady settings msg ready model =
 
                   else
                     Effect.ReplaceUrl (Route.toPath (Route.Review nextLocation))
-                , Effect.ScrollIntoView anchor (ReadyMsg ScrolledToLocation)
+                , Effect.ScrollIntoView anchor
                 ]
             , []
             )
-
-        ScrolledToLocation ->
-            unchanged model
 
         FocusSettled ->
             unchanged model
@@ -1162,6 +1158,15 @@ runShortcut settings command ready model =
         change setting =
             again (ChangedSetting setting)
 
+        cycle control =
+            let
+                values =
+                    List.map .value control.choices
+            in
+            List.head (after (control.current settings) values ++ values)
+                |> Maybe.map (control.change >> change)
+                |> Maybe.withDefault (unchanged model)
+
         onPull message =
             case ready.kind of
                 PullReview _ ->
@@ -1171,6 +1176,24 @@ runShortcut settings command ready model =
                     unchanged model
     in
     case command of
+        Keyboard.ShowTree ->
+            again (SelectedSidebar Navigator.Files)
+
+        Keyboard.ShowEdits ->
+            again (SelectedSidebar Navigator.Patterns)
+
+        Keyboard.ShowThreads ->
+            onPull (SelectedSidebar Navigator.Threads)
+
+        Keyboard.ToggleScope ->
+            cycle Settings.scopeSelect
+
+        Keyboard.ToggleInline ->
+            cycle Settings.inlineSelect
+
+        Keyboard.ToggleOption control ->
+            change (Settings.toggleChange control (not (Settings.toggleIsOn control settings)))
+
         Keyboard.ShowSymbols ->
             again (SelectedSidebar (Navigator.Symbols ""))
 
@@ -1223,16 +1246,7 @@ runShortcut settings command ready model =
             onSelected ToggledFullFile
 
         Keyboard.ToggleLayout ->
-            change
-                (Settings.SetViewMode
-                    (case settings.viewMode of
-                        Split ->
-                            Unified
-
-                        Unified ->
-                            Split
-                    )
-                )
+            cycle Settings.layoutSelect
 
         Keyboard.ToggleWhitespace ->
             change
@@ -1543,7 +1557,7 @@ landOnSelection : Settings -> ReviewLocation -> Effect Msg
 landOnSelection settings requested =
     case ( settings.reviewScope, Route.selectedPath requested ) of
         ( FullDiff, Just path ) ->
-            Effect.ScrollIntoView (DiffPanelView.fileAnchor path) (ReadyMsg ScrolledToLocation)
+            Effect.ScrollIntoView (DiffPanelView.fileAnchor path)
 
         ( FullDiff, Nothing ) ->
             Effect.none
@@ -1941,10 +1955,10 @@ reviewHeader settings reviewLocation ready =
                     button [ type_ "button", disabled True ] [ text "Refreshing…" ]
 
                 Settled ->
-                    button [ type_ "button", attribute "title" "Refresh diff from GitHub", onClick Refreshed ] [ text "Refresh" ]
+                    button [ type_ "button", attribute "title" "Refresh diff from GitHub", onClick Refreshed ] [ text "Refresh", Keyboard.hint (Keyboard.Global Keyboard.Refresh) ]
 
                 ReloadFailed _ ->
-                    button [ type_ "button", attribute "title" "Refresh diff from GitHub", onClick Refreshed ] [ text "Refresh" ]
+                    button [ type_ "button", attribute "title" "Refresh diff from GitHub", onClick Refreshed ] [ text "Refresh", Keyboard.hint (Keyboard.Global Keyboard.Refresh) ]
             ]
         , case ready.reload of
             ReloadFailed error ->
@@ -2191,6 +2205,7 @@ reviewWorkspace settings reviewLocation ready =
                      else
                         Icon.SidebarCollapse
                     )
+                , Keyboard.hint (Keyboard.Review Keyboard.ToggleSidebar)
                 ]
             , if collapsed then
                 text ""
@@ -2257,13 +2272,14 @@ renderFileDiff settings reviewLocation ready file =
         path =
             (FileIndex.change file).path
     in
-    Lazy.lazy8 diffPanel
-        (if Route.selectedPath reviewLocation == Just path then
-            reviewLocation.target
+    -- Keep both lazy renderer identities stable. Wrapping the target in a
+    -- fresh selection value would repaint the active file on every keypress.
+    (if Route.selectedPath reviewLocation == Just path then
+        Lazy.lazy8 selectedPanel reviewLocation.target
 
-         else
-            Nothing
-        )
+     else
+        Lazy.lazy8 otherPanel Nothing
+    )
         (DiffPanelView.layout settings.viewMode (isPullReview ready))
         (DiffPanelView.lineOptions settings.whitespace settings.syntaxHighlighting)
         (defaultVisibility settings ready (FileIndex.change file))
@@ -2389,18 +2405,27 @@ collaborationActions =
     }
 
 
-diffPanel : DiffPanelView.Panel ReadyMsg
-diffPanel =
-    DiffPanelView.view
-        { setFileVisibility = SetFileVisibility
-        , toggleFullFile = ToggledFullFile
-        , toggleReviewed = ToggledReviewed
-        , setHunkVisibility = SetHunkVisibility
-        , toggleSourceFold = ToggledSourceFold
-        , selectLine = SelectedLine
-        , openInlineComposer = OpenedInlineComposer
-        , collaboration = collaborationActions
-        }
+selectedPanel : DiffPanelView.Panel ReadyMsg
+selectedPanel =
+    DiffPanelView.view panelActions DiffPanelView.Selected
+
+
+otherPanel : DiffPanelView.Panel ReadyMsg
+otherPanel =
+    DiffPanelView.view panelActions DiffPanelView.Unselected
+
+
+panelActions : DiffPanelView.Actions ReadyMsg
+panelActions =
+    { setFileVisibility = SetFileVisibility
+    , toggleFullFile = ToggledFullFile
+    , toggleReviewed = ToggledReviewed
+    , setHunkVisibility = SetHunkVisibility
+    , toggleSourceFold = ToggledSourceFold
+    , selectLine = SelectedLine
+    , openInlineComposer = OpenedInlineComposer
+    , collaboration = collaborationActions
+    }
 
 
 pageState : String -> Html msg

@@ -1,6 +1,10 @@
 use std::{env, path::Path, process::Command};
 
 fn main() {
+    println!(
+        "cargo:rustc-env=HUNKER_TARGET={}",
+        env::var("TARGET").expect("Cargo target")
+    );
     let manifest_dir = env::var("CARGO_MANIFEST_DIR").expect("Cargo provides CARGO_MANIFEST_DIR");
     let workspace = Path::new(&manifest_dir)
         .parent()

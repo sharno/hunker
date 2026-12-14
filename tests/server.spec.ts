@@ -2,7 +2,22 @@ import { expect, test, type Page } from "@playwright/test";
 
 import { buildFixture, checkout, e2ePort, needleLine } from "./e2e/fixture";
 
-// Nothing here is mocked: the real Rust server reads a real Git checkout,
+// Isolate the public release check from the offline Git fixture.
+test.beforeEach(async ({ page }) => {
+  await page.route("**/api/updates", (route) => route.abort());
+});
+
+test("the updater rejects cross-origin install requests", async ({
+  request,
+}) => {
+  const response = await request.post("/api/updates", {
+    headers: { Origin: "https://example.com" },
+    data: { version: "100.0.0" },
+  });
+  expect(response.status()).toBe(400);
+});
+
+// Git operations are not mocked: the real Rust server reads a real Git checkout,
 // and the Elm decoders read its real responses. Tests run in order because
 // pulling and switching branches change the checkout.
 test.use({ baseURL: `http://localhost:${e2ePort}` });

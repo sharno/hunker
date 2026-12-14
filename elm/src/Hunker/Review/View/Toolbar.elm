@@ -5,6 +5,7 @@ import Html.Attributes exposing (attribute, checked, class, classList, selected,
 import Html.Events exposing (onCheck, onClick, onInput)
 import Hunker.Domain.FileRole as FileRole
 import Hunker.Domain.Settings as Settings exposing (Change, Settings, Toggle(..))
+import Hunker.Keyboard as Keyboard
 import Hunker.Review.DiffView exposing (SearchMode(..))
 import Hunker.Route exposing (PullView(..))
 import Hunker.View.Icon as Icon
@@ -42,10 +43,10 @@ view config =
             div [ class "review-tab-picker" ]
                 (case config.pullTabs of
                     Just pull ->
-                        [ segment (pull.current == PullDescription) (pull.select PullDescription) "Description"
-                        , segment (isConversation pull.current) (pull.select (PullConversation Nothing)) "Conversation"
-                        , segment (showsFiles pull.current) (pull.select (PullFiles Nothing)) "Files"
-                        , segment (pull.current == PullCommits) (pull.select PullCommits) "Commits"
+                        [ segment Keyboard.ShowDescription (pull.current == PullDescription) (pull.select PullDescription) "Description"
+                        , segment Keyboard.ShowConversation (isConversation pull.current) (pull.select (PullConversation Nothing)) "Conversation"
+                        , segment Keyboard.ShowFiles (showsFiles pull.current) (pull.select (PullFiles Nothing)) "Files"
+                        , segment Keyboard.ShowCommits (pull.current == PullCommits) (pull.select PullCommits) "Commits"
                         ]
 
                     Nothing ->
@@ -112,6 +113,7 @@ diffToolbar config tabs =
                 , option [ value "regex", selected (config.searchMode == Regex) ] [ text "Regex" ]
                 ]
             , input [ type_ "search", attribute "id" filterId, attribute "aria-label" "Search this change", attribute "placeholder" "Search this change", value config.filter, onInput config.changeFilter ] []
+            , Keyboard.hint (Keyboard.Review Keyboard.FocusFilter)
             ]
         , case config.progress of
             -- Progress lives in the sticky toolbar so finishing it never
@@ -139,34 +141,37 @@ diffToolbar config tabs =
         , div [ class "diff-options", attribute "aria-label" "Diff options" ]
             [ Html.strong [] [ text "Diff options" ]
             , div [ class "diff-options-group" ]
-                [ optionField config "Diff scope" Settings.scopeSelect
-                , optionField config "Diff layout" Settings.layoutSelect
-                , optionField config "Inline diff" Settings.inlineSelect
+                [ optionField config "Diff scope" Keyboard.ToggleScope Settings.scopeSelect
+                , optionField config "Diff layout" Keyboard.ToggleLayout Settings.layoutSelect
+                , optionField config "Inline diff" Keyboard.ToggleInline Settings.inlineSelect
                 ]
-            , div [ class "diff-options-group" ]
-                (List.map (toggle config)
-                    ([ WhitespaceToggle, SemanticToggle, SyntaxToggle, DiffColorsToggle ]
-                        ++ (case config.pullTabs of
-                                Just _ ->
-                                    [ ReviewsToggle ]
+            , div [ class "diff-switches" ]
+                [ div [ class "diff-options-group" ]
+                    (List.map (toggle config)
+                        ([ WhitespaceToggle, SemanticToggle, SyntaxToggle, DiffColorsToggle ]
+                            ++ (case config.pullTabs of
+                                    Just _ ->
+                                        [ ReviewsToggle ]
 
-                                Nothing ->
-                                    []
-                           )
+                                    Nothing ->
+                                        []
+                               )
+                        )
                     )
-                )
-            , div [ class "diff-options-group" ]
-                (Html.strong [] [ text "Collapse by default" ] :: List.map (toggle config) (Settings.foldingToggles ++ [ RoleToggle FileRole.Generated ]))
+                , div [ class "diff-options-group" ]
+                    (Html.strong [] [ text "Collapse by default" ] :: List.map (toggle config) (Settings.foldingToggles ++ [ RoleToggle FileRole.Generated ]))
+                ]
             ]
         ]
 
 
-optionField : Config msg -> String -> Settings.Select a -> Html msg
-optionField config name control =
+optionField : Config msg -> String -> Keyboard.ReviewCommand -> Settings.Select a -> Html msg
+optionField config name command control =
     label [ class "diff-option-field", attribute "title" name ]
         [ span [] [ text name ]
         , select [ attribute "aria-label" name, SettingsView.onSelect control config.changeSetting ]
             (SettingsView.options control .short config.settings)
+        , Keyboard.hint (Keyboard.Review command)
         ]
 
 
@@ -185,6 +190,7 @@ toggle config control =
         [ input [ type_ "checkbox", attribute "aria-label" (Settings.toggleLabel control).title, checked on, onCheck (Settings.toggleChange control >> config.changeSetting) ] []
         , span [ class "option-long" ] [ text (Settings.toggleLabel control).title ]
         , span [ class "option-short" ] [ text (shortToggle control) ]
+        , Keyboard.hint (Keyboard.Review (Keyboard.toggleCommand control))
         ]
 
 
@@ -218,6 +224,9 @@ shortToggle control =
         MovesToggle ->
             "Moves"
 
+        RoleToggle FileRole.Generated ->
+            "Generated"
+
         RoleToggle role ->
             FileRole.plural role
 
@@ -228,8 +237,8 @@ shortToggle control =
             "Top bar"
 
 
-segment : Bool -> msg -> String -> Html msg
-segment active message labelText =
+segment : Keyboard.ReviewCommand -> Bool -> msg -> String -> Html msg
+segment command active message labelText =
     button
         [ type_ "button"
         , classList [ ( "segmented-button", True ), ( "is-active", active ) ]
@@ -242,7 +251,7 @@ segment active message labelText =
             )
         , onClick message
         ]
-        [ text labelText ]
+        [ text labelText, Keyboard.hint (Keyboard.Review command) ]
 
 
 onSearchMode : (SearchMode -> msg) -> Html.Attribute msg

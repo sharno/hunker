@@ -2,6 +2,7 @@ module Hunker.Api exposing
     ( FileRequest
     , InlineComment
     , checkRevision
+    , checkUpdates
     , cloneRepository
     , fetchActivity
     , fetchAnalysis
@@ -16,12 +17,14 @@ module Hunker.Api exposing
     , fetchReview
     , fetchReviewComments
     , fetchReviewRequests
+    , installUpdate
     , land
     , listRepositories
     , loadSettings
     , postInlineComment
     , postReply
     , pullRepository
+    , runningVersion
     , saveSettings
     , searchRepository
     , setResolution
@@ -39,6 +42,7 @@ import Hunker.Domain.Repository as Repository exposing (PullRequestState, Reposi
 import Hunker.Domain.Review as Review exposing (CommentSide, ReviewAction, ReviewRevision)
 import Hunker.Domain.ReviewRequests as ReviewRequests
 import Hunker.Domain.Settings as Settings exposing (AnalysisOptions, Feature(..), Whitespace(..))
+import Hunker.Domain.Updates as Updates
 import Hunker.Effect as Effect exposing (Effect, Method(..))
 import Hunker.Repository.Revision as Revision exposing (Revision)
 import Hunker.Route as Route exposing (PullRequestRef)
@@ -72,6 +76,28 @@ revisionParameters revision =
 pullParameter : PullRequestRef -> QueryParameter
 pullParameter pull =
     string "url" (Route.pullRequestUrl pull)
+
+
+checkUpdates : Bool -> (Updates.Report -> msg) -> (ApiError -> msg) -> Effect msg
+checkUpdates refresh =
+    get [ "updates" ]
+        (if refresh then
+            [ string "refresh" "true" ]
+
+         else
+            []
+        )
+        Updates.decoder
+
+
+installUpdate : Updates.Version -> (Updates.Report -> msg) -> (ApiError -> msg) -> Effect msg
+installUpdate version =
+    send Post [ "updates" ] [ ( "version", Encode.string (Updates.toString version) ) ] Updates.decoder
+
+
+runningVersion : (Updates.Version -> msg) -> (ApiError -> msg) -> Effect msg
+runningVersion =
+    get [ "about" ] [] (Decode.field "version" Updates.versionDecoder)
 
 
 

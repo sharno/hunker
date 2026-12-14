@@ -3,11 +3,12 @@ module Main exposing (Model, Msg(..), init, main, update, view)
 import Browser
 import Browser.Events
 import Browser.Navigation as Navigation
-import Html exposing (Html, a, button, div, form, h2, header, input, kbd, li, main_, p, section, span, strong, text, ul)
+import Html exposing (Html, a, button, div, form, h2, header, input, li, main_, p, section, span, strong, text, ul)
 import Html.Attributes exposing (attribute, class, classList, href, placeholder, type_, value)
 import Html.Events exposing (onClick, onInput, onSubmit)
 import Hunker.Api as Api
 import Hunker.ApiError as ApiError exposing (ApiError)
+import Hunker.CommandPalette as Palette
 import Hunker.Domain.Git as Git
 import Hunker.Domain.Repository as RepositoryDomain
 import Hunker.Domain.ReviewRequests as Requests
@@ -21,8 +22,10 @@ import Hunker.Page.ReviewRequests as ReviewRequests
 import Hunker.Page.Settings as SettingsPage
 import Hunker.Route as Route exposing (Route)
 import Hunker.Settings.Sync as SettingsSync
+import Hunker.Updates as Updates
 import Hunker.View.Icon as Icon
 import Json.Decode as Decode
+import Time
 import Url exposing (Url)
 
 
@@ -48,11 +51,19 @@ type GithubInput
     | Rejected String Route.GithubInputError
 
 
+type Overlay
+    = Closed
+    | Shortcuts
+    | Commands Palette.Model
+    | UpdateDialog
+
+
 type alias Model =
     { state : AppState
     , githubInput : GithubInput
     , chord : Keyboard.Chord
-    , help : Keyboard.Help
+    , overlay : Overlay
+    , updates : Updates.Model
     , visit : Int
     }
 
@@ -79,6 +90,11 @@ type Msg
     | ViewportReset
     | PressedKey String
     | ToggledHelp
+    | OpenedPalette
+    | PaletteMsg Palette.Msg
+    | OpenedUpdates
+    | UpdatesMsg Updates.Msg
+    | ClosedOverlay
     | ShortcutFocusSettled
     | HomeMsg Home.Msg
     | ReviewRequestsMsg ReviewRequests.Msg
@@ -101,8 +117,8 @@ main =
 
 init : () -> Url -> ignoredKey -> ( Model, Effect Msg )
 init _ url _ =
-    ( { state = Booting (Route.fromUrl url), githubInput = Editing "", chord = Keyboard.idle, help = Keyboard.HelpHidden, visit = 0 }
-    , Api.loadSettings SettingsLoaded SettingsLoadFailed
+    ( { state = Booting (Route.fromUrl url), githubInput = Editing "", chord = Keyboard.idle, overlay = Closed, updates = Updates.init, visit = 0 }
+    , Effect.batch [ Api.loadSettings SettingsLoaded SettingsLoadFailed, Effect.map UpdatesMsg Updates.check ]
     )
 
 
@@ -128,7 +144,7 @@ subscriptions : Model -> Sub Msg
 subscriptions model =
     case model.state of
         Ready _ page ->
-            Sub.batch [ Browser.Events.onKeyDown (Decode.map PressedKey Keyboard.decoder), pageSubscriptions page ]
+            Sub.batch [ Time.every (6 * 60 * 60 * 1000) (always (UpdatesMsg Updates.Poll)), Browser.Events.onKeyDown (Decode.map PressedKey Keyboard.decoder), pageSubscriptions page ]
 
         Booting _ ->
             Sub.none
@@ -169,7 +185,7 @@ update msg model =
             ( model, Effect.LoadExternal url )
 
         ( UrlChanged url, Ready sync page ) ->
-            enterRoute sync (Route.fromUrl url) (Just page) model
+            enterRoute sync (Route.fromUrl url) (Just page) { model | overlay = Closed, chord = Keyboard.idle }
 
         ( UrlChanged url, BootFailed _ error ) ->
             ( { model | state = BootFailed (Route.fromUrl url) error }, Effect.none )
@@ -234,12 +250,55 @@ update msg model =
             unchanged model
 
         ( PressedKey key, Ready sync page ) ->
-            case Keyboard.step (keyboardPage page) key model.chord of
-                ( chord, Just command ) ->
-                    runShortcut sync page command { model | chord = chord }
+            case ( model.overlay, key ) of
+                ( UpdateDialog, "Escape" ) ->
+                    update ClosedOverlay model
 
-                ( chord, Nothing ) ->
-                    unchanged { model | chord = chord }
+                ( UpdateDialog, _ ) ->
+                    unchanged model
+
+                ( Commands _, "Escape" ) ->
+                    update ClosedOverlay model
+
+                ( Commands _, _ ) ->
+                    unchanged model
+
+                _ ->
+                    case Keyboard.step (keyboardPage page) key model.chord of
+                        ( chord, Just command ) ->
+                            runShortcut sync page command { model | chord = chord }
+
+                        ( chord, Nothing ) ->
+                            unchanged { model | chord = chord }
+
+        ( OpenedPalette, _ ) ->
+            ( { model | overlay = Commands Palette.init, chord = Keyboard.idle }, Effect.Focus "command-query" ShortcutFocusSettled )
+
+        ( PaletteMsg message, Ready sync page ) ->
+            case model.overlay of
+                Commands palette ->
+                    case Palette.update message palette of
+                        ( _, Just chosen ) ->
+                            runShortcut sync page chosen { model | overlay = Closed }
+
+                        ( next, Nothing ) ->
+                            unchanged { model | overlay = Commands next }
+
+                _ ->
+                    unchanged model
+
+        ( OpenedUpdates, _ ) ->
+            unchanged { model | overlay = UpdateDialog, chord = Keyboard.idle }
+
+        ( UpdatesMsg message, _ ) ->
+            let
+                ( updates, effect ) =
+                    Updates.update message model.updates
+            in
+            ( { model | updates = updates }, Effect.map UpdatesMsg effect )
+
+        ( ClosedOverlay, _ ) ->
+            unchanged { model | overlay = Closed, chord = Keyboard.idle }
 
         ( ToggledHelp, _ ) ->
             toggleHelp model
@@ -314,7 +373,7 @@ keyboardPage page =
             Keyboard.OtherPage
 
         ReviewRequestsPage _ ->
-            Keyboard.OtherPage
+            Keyboard.InboxPage
 
         SettingsPage _ ->
             Keyboard.OtherPage
@@ -330,7 +389,7 @@ runShortcut : SettingsSync.Sync -> Page -> Keyboard.Command -> Model -> ( Model,
 runShortcut sync page command model =
     let
         closed =
-            { model | help = Keyboard.HelpHidden }
+            { model | overlay = Closed }
 
         visit route =
             ( closed, Effect.PushUrl (Route.toPath route) )
@@ -364,6 +423,41 @@ runShortcut sync page command model =
                     unchanged closed
     in
     case command of
+        Keyboard.Global Keyboard.OpenPalette ->
+            update OpenedPalette closed
+
+        Keyboard.Global Keyboard.ShowUpdates ->
+            update OpenedUpdates closed
+
+        Keyboard.Global Keyboard.ToggleBar ->
+            update
+                (ChangedTopBar
+                    (if (SettingsSync.value sync).topBar == Expanded then
+                        Collapsed
+
+                     else
+                        Expanded
+                    )
+                )
+                closed
+
+        Keyboard.Global Keyboard.GoHistory ->
+            toRepository (Route.CommitsView Nothing)
+
+        Keyboard.Global Keyboard.Refresh ->
+            case page of
+                ReviewRequestsPage _ ->
+                    update (ReviewRequestsMsg ReviewRequests.Refresh) closed
+
+                _ ->
+                    onReview Review.Refreshed
+
+        Keyboard.Global Keyboard.FilterRequests ->
+            ( closed, Effect.Focus ReviewRequests.filterId ShortcutFocusSettled )
+
+        Keyboard.Global (Keyboard.SetScope scope) ->
+            visit (Route.ReviewRequests scope)
+
         Keyboard.Global Keyboard.ToggleHelp ->
             toggleHelp model
 
@@ -405,12 +499,12 @@ runShortcut sync page command model =
 
 toggleHelp : Model -> ( Model, Effect Msg )
 toggleHelp model =
-    case model.help of
-        Keyboard.HelpHidden ->
-            ( { model | help = Keyboard.HelpShown }, Effect.Focus closeHelpId ShortcutFocusSettled )
+    case model.overlay of
+        Shortcuts ->
+            unchanged { model | overlay = Closed }
 
-        Keyboard.HelpShown ->
-            unchanged { model | help = Keyboard.HelpHidden }
+        _ ->
+            ( { model | overlay = Shortcuts, chord = Keyboard.idle }, Effect.Focus closeHelpId ShortcutFocusSettled )
 
 
 pageRepository : Page -> Maybe Git.RepositoryId
@@ -572,7 +666,7 @@ view model =
             [ topBarView model
             , saveFailureBanner model
             , pageView model
-            , helpView model
+            , overlayView model
             ]
         ]
     }
@@ -629,16 +723,18 @@ topBarView model =
             button
                 [ type_ "button"
                 , attribute "id" "show-top-bar"
-                , class "top-bar-reveal"
+                , classList [ ( "top-bar-reveal", True ), ( "has-update", Updates.needsAttention model.updates ) ]
                 , attribute "aria-label" "Show top bar"
                 , attribute "title" "Show top bar"
                 , onClick (ChangedTopBar Expanded)
                 ]
-                [ Icon.view Icon.ArrowDown ]
+                [ Icon.view Icon.ArrowDown, Keyboard.hint (Keyboard.Global Keyboard.ToggleBar) ]
 
         Just Expanded ->
             appBar model
-                [ a
+                [ button [ class "app-bar-button command-trigger", type_ "button", attribute "aria-label" "Command palette", attribute "title" "Command palette", onClick OpenedPalette ]
+                    [ Icon.view Icon.Search, Keyboard.hint (Keyboard.Global Keyboard.OpenPalette) ]
+                , a
                     [ class "app-bar-button"
                     , href (Route.toPath (Route.ReviewRequests Requests.All))
                     , attribute "aria-label" "Review requests"
@@ -654,7 +750,9 @@ topBarView model =
                     ]
                     [ Icon.view Icon.PullRequest
                     , span [ class "app-bar-label" ] [ text "Review requests" ]
+                    , Keyboard.hint (Keyboard.Global Keyboard.GoReviewRequests)
                     ]
+                , Updates.indicator model.updates OpenedUpdates (Keyboard.hint (Keyboard.Global Keyboard.ShowUpdates))
                 , button
                     [ type_ "button"
                     , class "app-bar-button app-bar-help"
@@ -666,6 +764,7 @@ topBarView model =
                 , a [ class "app-bar-button", href "/settings", attribute "aria-label" "Settings", attribute "title" "Settings" ]
                     [ span [ class "app-bar-label" ] [ text "Settings" ]
                     , span [ class "app-bar-settings-icon", attribute "aria-hidden" "true" ] [ Icon.view Icon.Gear ]
+                    , Keyboard.hint (Keyboard.Global Keyboard.GoSettings)
                     ]
                 , button
                     [ type_ "button"
@@ -675,7 +774,7 @@ topBarView model =
                     , attribute "title" "Hide top bar"
                     , onClick (ChangedTopBar Collapsed)
                     ]
-                    [ Icon.view Icon.ArrowUp ]
+                    [ Icon.view Icon.ArrowUp, Keyboard.hint (Keyboard.Global Keyboard.ToggleBar) ]
                 ]
 
         Nothing ->
@@ -697,6 +796,7 @@ appBar model actions =
         [ a [ class "brand", href "/" ]
             [ span [ class "brand-mark" ] [ text "H" ]
             , span [ class "brand-name" ] [ text "hunker" ]
+            , Keyboard.hint (Keyboard.Global Keyboard.GoHome)
             ]
         , pageToolbar model
         , form [ class "github-location-form", onSubmit SubmittedGitHubInput ]
@@ -717,7 +817,8 @@ appBar model actions =
                     )
                 ]
                 []
-            , button [ type_ "submit" ] [ text "Open" ]
+            , Keyboard.hint (Keyboard.Global Keyboard.FocusLocation)
+            , button [ type_ "submit" ] [ text "Open", Keyboard.keycap "↵" ]
             , case rejection of
                 Just error ->
                     span [ class "github-location-error", attribute "role" "alert" ] [ text (githubInputErrorMessage error) ]
@@ -732,25 +833,39 @@ appBar model actions =
 {-| The shortcuts that work on the current page, from the same table the
 dispatcher reads.
 -}
-helpView : Model -> Html Msg
-helpView model =
-    case ( model.help, model.state ) of
-        ( Keyboard.HelpShown, Ready _ page ) ->
-            div [ class "keyboard-help-layer" ]
-                [ button [ type_ "button", class "keyboard-help-backdrop", attribute "aria-label" "Close keyboard shortcuts", attribute "tabindex" "-1", onClick ToggledHelp ] []
-                , section [ class "keyboard-help", attribute "role" "dialog", attribute "aria-modal" "true", attribute "aria-labelledby" "keyboard-help-title" ]
-                    [ header []
-                        [ h2 [ attribute "id" "keyboard-help-title" ] [ text "Keyboard shortcuts" ]
-                        , button [ type_ "button", attribute "id" closeHelpId, attribute "aria-label" "Close", onClick ToggledHelp ] [ text "×" ]
-                        ]
-                    , div [ class "keyboard-help-sections" ] (List.map helpSection (Keyboard.sections (keyboardPage page)))
+overlayView : Model -> Html Msg
+overlayView model =
+    let
+        modal title style children =
+            Html.node "hunker-modal"
+                []
+                [ Html.node "dialog"
+                    [ class ("keyboard-help-layer " ++ style), attribute "aria-label" title ]
+                    [ div [ class "keyboard-help-backdrop", attribute "aria-hidden" "true", onClick ClosedOverlay ] []
+                    , section [ class "keyboard-help" ] children
                     ]
                 ]
 
-        ( Keyboard.HelpShown, _ ) ->
-            text ""
+        closeButton =
+            button [ type_ "button", attribute "id" closeHelpId, attribute "aria-label" "Close", onClick ClosedOverlay ] [ text "×" ]
+    in
+    case ( model.overlay, model.state ) of
+        ( Shortcuts, Ready _ page ) ->
+            modal "Keyboard shortcuts"
+                "shortcuts-dialog"
+                [ header [] [ h2 [] [ text "Keyboard shortcuts" ], closeButton ]
+                , div [ class "keyboard-help-sections" ] (List.map helpSection (Keyboard.sections (keyboardPage page)))
+                ]
 
-        ( Keyboard.HelpHidden, _ ) ->
+        ( Commands palette, Ready _ page ) ->
+            modal "Command palette"
+                "palette-dialog"
+                [ Html.map PaletteMsg (Palette.view (keyboardPage page) palette) ]
+
+        ( UpdateDialog, _ ) ->
+            modal "Hunker updates" "update-dialog" [ closeButton, Html.map UpdatesMsg (Updates.view model.updates) ]
+
+        _ ->
             text ""
 
 
@@ -763,7 +878,7 @@ helpSection { title, bindings } =
                 (\binding ->
                     li []
                         [ span [] [ text binding.description ]
-                        , span [ class "keyboard-keys" ] (List.map (\key -> kbd [] [ text key ]) (Keyboard.keyLabels binding.keys))
+                        , span [ class "keyboard-keys", attribute "aria-label" (String.join " " (Keyboard.keyLabels binding.keys) |> String.replace "Mod" "Command or Control") ] (Keyboard.keyLabels binding.keys |> List.map Keyboard.keycap)
                         ]
                 )
                 bindings

@@ -195,7 +195,10 @@
 
   .app-bar {
     @apply sticky top-0 z-40 grid h-16 items-center gap-3 border-b border-line bg-subtle px-4 text-ink;
-    grid-template-columns: auto minmax(0, 1fr) minmax(300px, 520px) auto;
+    grid-template-columns: auto minmax(0, 1fr) minmax(
+        224px,
+        min(26vw, 480px)
+      ) auto;
   }
 
   .brand {
@@ -309,7 +312,7 @@
   }
 
   .repository-search {
-    @apply grid min-w-0 grid-cols-[auto_minmax(80px,1fr)_auto] items-center gap-1 rounded-md border border-line bg-white p-0.5 focus-within:border-accent focus-within:shadow-[inset_0_0_0_1px_var(--color-accent)];
+    @apply grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto_auto] items-center gap-1 rounded-md border border-line bg-white p-0.5 focus-within:border-accent focus-within:shadow-[inset_0_0_0_1px_var(--color-accent)];
   }
 
   .repository-search.is-active {
@@ -1039,6 +1042,16 @@
     overflow-wrap: anywhere;
   }
 
+  .review-kicker,
+  .review-header h1,
+  .review-app-location span {
+    overflow-wrap: anywhere;
+  }
+
+  .review-kicker {
+    flex-wrap: wrap;
+  }
+
   .review-kicker a {
     @apply font-semibold text-ink no-underline hover:text-accent hover:underline;
   }
@@ -1210,15 +1223,15 @@
   }
 
   .review-tab-picker {
-    @apply flex shrink-0 rounded-md bg-track p-0.5;
+    @apply flex shrink-0 items-center gap-0.5;
   }
 
   .review-tab-picker .segmented-button {
-    @apply px-3 text-sm text-ink;
+    @apply inline-flex h-8 items-center gap-1.5 px-2 text-sm text-ink;
   }
 
   .review-tab-picker .segmented-button.is-active {
-    @apply bg-white text-ink;
+    @apply border-line bg-subtle text-ink;
   }
 
   .review-search {
@@ -1972,7 +1985,7 @@
 
   .inline-comment-composer,
   .github-review-composer {
-    @apply mt-3 grid gap-2 rounded-md border border-line bg-white p-3;
+    @apply mt-3 grid min-w-0 grid-cols-1 gap-2 rounded-md border border-line bg-white p-3;
   }
 
   .inline-comment-composer {
@@ -2025,7 +2038,7 @@
 
   .github-review-composer > div,
   .inline-comment-composer > div {
-    @apply flex justify-end gap-2;
+    @apply flex flex-wrap justify-end gap-2;
   }
 
   .github-review-composer button:nth-last-child(2) {
@@ -2084,16 +2097,173 @@
     @apply font-mono text-base font-semibold;
   }
 
+  .shortcut-hint {
+    @apply inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-sm border border-line bg-white px-0.5 align-middle font-mono text-[11px] leading-none font-normal whitespace-pre text-muted;
+    pointer-events: none;
+  }
+
+  .shortcut-hint::before {
+    content: attr(data-keys);
+  }
+
+  html[data-mac] .shortcut-hint::before {
+    content: attr(data-mac);
+  }
+
+  .app-bar-button,
+  .github-location-form > button {
+    @apply gap-1.5 px-2;
+  }
+
+  .github-location-form > .shortcut-hint {
+    @apply pointer-events-none absolute right-[5.75rem];
+  }
+  .github-location-form input {
+    @apply pr-8;
+  }
+  .review-search > .shortcut-hint {
+    @apply mr-2;
+  }
+
+  .review-nav-tabs button {
+    @apply flex flex-col items-center gap-1 px-0.5;
+  }
+
+  .sidebar-toggle,
+  .top-bar-toggle,
+  .top-bar-reveal {
+    @apply w-auto gap-0.5 px-1;
+  }
+  .file-sidebar-content > header {
+    @apply pr-14;
+  }
+  .sidebar-collapsed .sidebar-toggle {
+    @apply h-auto w-7 flex-col py-1;
+  }
+
+  .request-scopes a {
+    @apply inline-flex items-center gap-1.5;
+  }
+
+  .filter-toggle:focus-within,
+  :is(button, a, select, summary):focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 1px;
+  }
+
+  .filter-toggle input:focus-visible {
+    outline: none;
+  }
+
+  .keyboard-keys .shortcut-hint {
+    @apply min-w-5;
+  }
+  .app-bar-button.command-trigger {
+    @apply text-muted;
+  }
+  .top-bar-reveal.has-update::after {
+    content: "";
+    @apply absolute -top-1 -right-1 size-3 rounded-full border-2 border-white bg-accent;
+  }
+
+  .update-indicator {
+    @apply relative text-muted;
+  }
+  .update-indicator.available {
+    @apply border-accent-border bg-accent-muted text-accent;
+  }
+  .update-indicator:is(.available, .failed, .busy)::after {
+    content: "";
+    @apply absolute -top-1 -right-1 size-2.5 rounded-full border-2 border-white bg-accent;
+  }
+  .update-indicator.failed::after {
+    @apply bg-attention;
+  }
+  .update-dialog .keyboard-help {
+    @apply w-[min(420px,calc(100vw-32px))] p-5;
+  }
+  .update-dialog #close-keyboard-help {
+    @apply btn btn-icon absolute top-3 right-3 border-transparent bg-transparent text-lg text-muted;
+  }
+  .update-content {
+    @apply grid justify-items-start gap-3 text-sm;
+  }
+  .update-content h2 {
+    @apply pr-8 text-base font-semibold;
+  }
+  .update-content p {
+    @apply wrap-anywhere text-muted;
+  }
+  .update-content p a {
+    @apply text-accent hover:underline;
+  }
+  .update-content [role="alert"] {
+    @apply text-danger;
+  }
+  .update-content button {
+    @apply btn;
+  }
+  .update-content .update-primary {
+    @apply btn btn-primary;
+  }
+  .update-actions,
+  .update-working {
+    @apply flex flex-wrap items-center gap-2;
+  }
+
+  .command-search button {
+    @apply inline-flex cursor-pointer rounded-md;
+  }
+  .palette-dialog {
+    @apply items-start pt-[min(12vh,7rem)];
+  }
+  .palette-dialog .keyboard-help {
+    @apply w-[min(672px,calc(100vw-32px))];
+  }
+  .command-search {
+    @apply flex items-center gap-2 border-b border-line px-4 py-3 text-muted;
+  }
+  .command-search input {
+    @apply min-w-0 flex-1 border-0 bg-transparent text-sm text-ink outline-none placeholder:text-muted;
+  }
+  #command-list {
+    @apply max-h-[min(50dvh,420px)] overflow-auto overscroll-contain p-2 empty:hidden;
+    scroll-padding: 8px;
+  }
+  #command-list [role="option"] {
+    @apply relative flex cursor-pointer items-center justify-between gap-2 rounded-md px-3 py-1.5 text-sm hover:bg-hover;
+  }
+  #command-list [aria-selected="true"] {
+    @apply bg-accent-muted;
+  }
+  #command-list [aria-selected="true"]::before {
+    content: "";
+    @apply absolute top-1 bottom-1 left-0 w-1 rounded-full bg-accent;
+  }
+  .command-empty {
+    @apply p-6 text-center text-sm text-muted;
+  }
+  .command-footer {
+    @apply border-t border-line bg-subtle px-4 py-2 text-xs whitespace-pre-wrap text-muted;
+  }
   .app-bar-help {
     @apply btn-icon text-muted;
   }
 
   .keyboard-help-layer {
-    @apply fixed inset-0 z-[60] grid place-items-center p-4;
+    @apply fixed inset-0 z-[60] m-0 grid h-dvh max-h-none w-full max-w-none place-items-center border-0 bg-transparent p-4 text-ink;
+  }
+
+  .keyboard-help-layer::backdrop {
+    background: rgb(31 35 40 / 36%);
+  }
+
+  body:has(dialog[open]) {
+    overflow: hidden;
   }
 
   .keyboard-help-backdrop {
-    @apply absolute inset-0 cursor-default border-0 bg-[rgb(31_35_40_/_50%)] p-0;
+    @apply absolute inset-0 cursor-default border-0 bg-transparent p-0;
   }
 
   .keyboard-help {
@@ -2136,7 +2306,7 @@
     @apply flex shrink-0;
   }
 
-  .keyboard-help kbd {
+  .keyboard-help-sections kbd {
     @apply ml-1 inline-block min-w-5 rounded-md border border-line border-b-line-muted bg-subtle px-[5px] py-[3px] text-center font-mono text-[11px] leading-[10px] text-ink shadow-[inset_0_-1px_0_var(--color-line-muted)];
   }
 }
@@ -2176,15 +2346,12 @@
     grid-row: 1;
     grid-column: 4;
   }
-  .diff-options-group:nth-child(3) {
+  .diff-switches {
+    @apply flex min-w-0 items-center justify-between gap-1;
     grid-row: 2;
     grid-column: 1 / -1;
-    justify-self: start;
   }
-  .diff-options-group:last-child {
-    grid-row: 2;
-    grid-column: 1 / -1;
-    justify-self: end;
+  .diff-switches .diff-options-group:last-child {
     @apply border-l border-line pl-1;
   }
   .diff-option-field,
@@ -2196,6 +2363,38 @@
   }
   .diff-option-field select {
     @apply h-8 w-auto;
+  }
+}
+
+@media (min-width: 1040px) and (max-width: 1320px) {
+  .diff-options-group,
+  .filter-toggle,
+  .diff-option-field {
+    gap: 2px;
+    padding-inline: 2px;
+  }
+  .compact-review-toolbar {
+    padding-inline: 8px;
+  }
+  .review-tab-picker .segmented-button {
+    @apply gap-1 px-1.5 text-xs;
+  }
+  .compact-review-toolbar .review-progress-label {
+    @apply sr-only;
+  }
+}
+
+@media (min-width: 1040px) and (max-width: 1179px) {
+  .diff-switches strong {
+    @apply sr-only;
+  }
+}
+
+@media (max-width: 1320px) {
+  .brand > .shortcut-hint,
+  .app-bar-button:not(.command-trigger) .shortcut-hint,
+  .top-bar-toggle .shortcut-hint {
+    display: none;
   }
 }
 
@@ -2236,6 +2435,38 @@
   }
 }
 
+@media (max-width: 1039px) {
+  .diff-file-header {
+    flex-wrap: wrap;
+  }
+  .file-header-main {
+    flex-basis: 100%;
+  }
+  .file-actions {
+    max-width: 100%;
+    flex-wrap: wrap;
+  }
+  .filter-toggle .shortcut-hint {
+    @apply ml-auto;
+  }
+  .review-tab-picker .segmented-button {
+    @apply px-1.5 text-xs;
+  }
+}
+
+@media (max-width: 930px) {
+  .app-bar-label,
+  .review-tab-picker .shortcut-hint {
+    display: none;
+  }
+  .app-bar-settings-icon {
+    display: inline-flex;
+  }
+  .app-bar-button:not(.command-trigger) {
+    @apply btn-icon;
+  }
+}
+
 @media (max-width: 760px) {
   .app-bar {
     position: static;
@@ -2250,16 +2481,25 @@
   }
 
   .app-bar-button {
-    @apply btn-icon grid size-8 place-items-center overflow-hidden p-0;
+    @apply btn-icon grid size-8 place-items-center p-0;
   }
 
-  .app-bar-label {
+  .app-bar .shortcut-hint,
+  .repository-tab .shortcut-hint,
+  .requests-controls > .shortcut-hint {
     display: none;
   }
-
-  .app-bar-settings-icon {
-    display: inline;
-    font-size: 14px;
+  .repository-search {
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+  }
+  .request-scopes a {
+    @apply px-2.5;
+  }
+  .github-location-form input {
+    @apply pr-2;
+  }
+  .sidebar-collapsed .sidebar-toggle {
+    @apply flex-row;
   }
 
   .repository-source-control {
@@ -2337,14 +2577,6 @@
 
   .review-header h1 {
     @apply text-2xl;
-  }
-
-  .diff-file-header {
-    @apply flex-wrap;
-  }
-
-  .file-header-main {
-    flex-basis: 100%;
   }
 
   .review-summary {
@@ -2434,6 +2666,26 @@
     gap: 6px;
   }
 
+  .github-location-form:not(:focus-within) input::placeholder {
+    color: transparent;
+  }
+  .github-location-form:not(:focus-within):has(input:placeholder-shown)::after {
+    content: "URL";
+    top: 6px;
+    @apply pointer-events-none absolute left-2 text-sm text-muted;
+  }
+  .github-location-form:not(:focus-within) {
+    display: block;
+  }
+  .github-location-form:not(:focus-within) > button {
+    display: none;
+  }
+  .app-bar:has(.github-location-form:focus-within) {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .app-bar:has(.github-location-form:focus-within) .app-bar-actions {
+    display: none;
+  }
   .requests-size {
     grid-column: 2;
     justify-content: start;
@@ -2442,10 +2694,6 @@
 
   .diff-options-trigger span:not(.octicon) {
     @apply sr-only;
-  }
-
-  .file-actions {
-    @apply max-w-full flex-wrap;
   }
 
   .review-tab-picker .segmented-button {

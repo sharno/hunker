@@ -152,6 +152,9 @@ function savedSettings(payload: unknown): unknown {
 }
 
 test.beforeEach(async ({ page }) => {
+  await page.route("**/api/updates*", (route) =>
+    fulfillJson(route, { status: "current", current: "1.0.0" }),
+  );
   await page.route("**/api/activity?**", (route) =>
     fulfillJson(route, {
       headOid,
@@ -582,6 +585,27 @@ test("scrolls a selected full-diff file below the sticky toolbar without refetch
   await expect(page).toHaveURL("/example/hunker/pull/42/files/src/other.ts");
   expect(reviewRequests).toHaveLength(1);
 });
+
+for (const width of [1040, 1101, 1180, 1321, 1440]) {
+  test(`keeps the diff options and shortcuts on screen at ${width}px`, async ({
+    page,
+  }) => {
+    await page.route("**/api/diff?**", (route) =>
+      fulfillJson(route, reviewResponse),
+    );
+    await mockReviewAnalysis(page);
+    await page.setViewportSize({ width, height: 720 });
+    await page.goto("/example/hunker/pull/42/files/src/long.ts");
+    await expect(page.locator(".diff-switches")).toBeVisible();
+    await expectNoHorizontalOverflow(page);
+    const overflows = await page
+      .locator(".app-bar, .compact-review-toolbar, .diff-switches")
+      .evaluateAll((elements) =>
+        elements.map((element) => element.scrollWidth - element.clientWidth),
+      );
+    expect(Math.max(...overflows)).toBeLessThanOrEqual(LAYOUT_TOLERANCE);
+  });
+}
 
 test("keeps review controls reachable and metadata inside narrow viewports", async ({
   page,
@@ -1449,6 +1473,88 @@ test("highlights the latest hunk without changing the diff and fades after a sec
     el.getAnimations({ subtree: true }).forEach((a) => a.finish()),
   );
   await expect(page.locator("[data-jump]")).toHaveCount(0);
+});
+
+test("finds and runs commands, keeps focus in the palette and shows the matching keys", async ({
+  page,
+}) => {
+  await page.route("**/api/diff?**", (route) =>
+    fulfillJson(route, reviewResponse),
+  );
+  await mockReviewAnalysis(page);
+  await page.setViewportSize({ width: 1440, height: 850 });
+  await page.goto("/example/hunker/pull/42/files/src/long.ts");
+  const tab = page.getByRole("button", { name: "Description", exact: true });
+  await expect(tab.locator("kbd")).toHaveAttribute("data-keys", "d");
+  const search = page.getByRole("combobox", { name: "Search commands" });
+  const trigger = page.getByRole("button", { name: "Command palette" });
+  await trigger.click();
+  await expect(search).toBeFocused();
+  await search.press("ArrowUp");
+  await expect(
+    page
+      .getByRole("listbox", { name: "Commands" })
+      .getByRole("option", { selected: true }),
+  ).toBeInViewport();
+  await search.fill("zxyzzzz");
+  await expect(page.getByText("No matching commands")).toBeVisible();
+  await search.press("Escape");
+  await expect(trigger).toBeFocused();
+  await page.keyboard.press("Control+Shift+p");
+  await expect(search).toBeFocused();
+  await search.fill("> nxthnk");
+  await expect(page.getByRole("option", { name: "Next hunk" })).toHaveCount(1);
+  await search.fill("description");
+  await search.press("Enter");
+  await expect(page).toHaveURL("/example/hunker/pull/42/description");
+  await expect(search).toBeHidden();
+  await page.setViewportSize({ width: 360, height: 720 });
+  await page.keyboard.press("Control+k");
+  await expect(search).toBeFocused();
+  await expectNoHorizontalOverflow(page);
+  await search.fill("changed files");
+  await page.getByRole("option", { name: "Show the changed files" }).click();
+  await expect(page.locator(".diff-panel").first()).toBeVisible();
+});
+
+test("keeps update progress visible through restart and leaves reload to the reviewer", async ({
+  page,
+}) => {
+  const install = deferred();
+  await page.route("**/api/updates", async (route) => {
+    if (route.request().method() === "POST") {
+      expect(route.request().postDataJSON()).toEqual({ version: "1.1.0" });
+      await install.promise;
+      await fulfillJson(route, { status: "restarting", latest: "1.1.0" });
+      return;
+    }
+    await fulfillJson(route, {
+      status: "available",
+      current: "1.0.0",
+      latest: "1.1.0",
+      method: "binary",
+    });
+  });
+  await page.route("**/api/about", (route) =>
+    fulfillJson(route, { application: "hunker", version: "1.1.0" }),
+  );
+  await page.goto("/settings");
+  const draft = page.getByLabel("GitHub URL");
+  await draft.fill("unfinished");
+  await page.getByRole("button", { name: /Hunker updates.*available/ }).click();
+  const dialog = page.getByRole("dialog", { name: "Hunker updates" });
+  await dialog.getByRole("button", { name: "Update to v1.1.0" }).click();
+  await expect(dialog.getByRole("status")).toContainText("Installing");
+  await expect(dialog.getByText("Update to v1.1.0")).toHaveCount(0);
+  install.resolve();
+  await expect(
+    dialog.getByRole("link", { name: "Reload Hunker" }),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(draft).toHaveValue("unfinished");
+  await page.setViewportSize({ width: 360, height: 740 });
+  await page.getByRole("button", { name: /Hunker updates.*Reload/ }).click();
+  await expectNoHorizontalOverflow(page);
 });
 
 test("drives a review from the keyboard without stealing typed keys", async ({

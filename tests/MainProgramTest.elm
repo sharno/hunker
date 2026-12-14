@@ -558,6 +558,43 @@ suite =
                 rolesReview
                     |> ProgramTest.update (reviewSetting (Settings.SetRoleVisibility FileRole.Test Settings.Expanded))
                     |> ProgramTest.expectView (panelExpanded "src/lib.test.ts" "true")
+        , describe "updating Hunker"
+            [ test "the update remains pending until the restarted server reports the expected version" <|
+                \() ->
+                    greetingReview
+                        |> ProgramTest.simulateHttpOk "GET" "/api/updates" ContractFixtures.updateAvailable
+                        |> pressKeys [ "g", "u" ]
+                        |> ProgramTest.clickButton "Update to v1.1.0"
+                        |> ProgramTest.ensureViewHas [ text "Installing Hunker" ]
+                        |> ProgramTest.simulateHttpOk "POST" "/api/updates" ContractFixtures.updateRestarting
+                        |> ProgramTest.advanceTime 1000
+                        |> ProgramTest.simulateHttpOk "GET" "/api/about" "{\"version\":\"1.0.0\"}"
+                        |> ProgramTest.ensureViewHas [ text "Waiting for Hunker" ]
+                        |> ProgramTest.advanceTime 1000
+                        |> ProgramTest.simulateHttpOk "GET" "/api/about" "{\"version\":\"1.1.0\"}"
+                        |> ProgramTest.expectViewHas [ text "Reload Hunker" ]
+            , test "manual builds can check again and see the current version" <|
+                \() ->
+                    greetingReview
+                        |> ProgramTest.simulateHttpOk "GET" "/api/updates" ContractFixtures.updateManual
+                        |> ProgramTest.update Main.OpenedUpdates
+                        |> ProgramTest.ensureViewHas [ text "development build" ]
+                        |> ProgramTest.clickButton "Check for updates"
+                        |> ProgramTest.simulateHttpOk "GET" "/api/updates?refresh=true" ContractFixtures.updateCurrent
+                        |> ProgramTest.expectViewHas [ text "is up to date" ]
+            , test "Homebrew failures stay visible after closing and reopening the dialog" <|
+                \() ->
+                    greetingReview
+                        |> ProgramTest.simulateHttpOk "GET" "/api/updates" ContractFixtures.updateHomebrew
+                        |> ProgramTest.update Main.OpenedUpdates
+                        |> ProgramTest.ensureViewHas [ text "Homebrew" ]
+                        |> ProgramTest.clickButton "Update to v1.1.0"
+                        |> ProgramTest.simulateHttpResponse "POST"
+                            "/api/updates"
+                            (TestHttp.httpResponse { statusCode = 409, headers = [], body = "{\"code\":\"conflict\",\"message\":\"Check the tap.\"}" })
+                        |> pressKeys [ "Escape", "g", "u" ]
+                        |> ProgramTest.expectViewHas [ text "Check the tap." ]
+            ]
         , describe "keyboard shortcuts"
             [ test "j and k step through the changed files" <|
                 \() ->
@@ -834,8 +871,8 @@ simulateEffect effect =
         AppEffect.Focus _ message ->
             SimulatedTask.perform identity (SimulatedTask.succeed message)
 
-        AppEffect.ScrollIntoView _ message ->
-            SimulatedTask.perform identity (SimulatedTask.succeed message)
+        AppEffect.ScrollIntoView _ ->
+            SimulatedCmd.none
 
         AppEffect.ResetViewport message ->
             SimulatedTask.perform identity (SimulatedTask.succeed message)

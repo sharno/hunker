@@ -35,6 +35,7 @@ use crate::{
         BranchName, FileChange, FileStatus, Oid, PullCommit, RelativePath, RepositorySlug,
         ReviewDocument, ReviewRevision, ReviewSource, Side, SourceRange, Timestamp,
     },
+    updates::{Method, Report},
 };
 
 fn fixture_path() -> PathBuf {
@@ -68,6 +69,35 @@ pub fn check() -> AppResult<()> {
 type Fixture = (&'static str, fn() -> AppResult<String>);
 
 const FIXTURES: &[Fixture] = &[
+    ("updateCurrent", || {
+        json(&Report::Current { current: "1.0.0" })
+    }),
+    ("updateAvailable", || {
+        json(&Report::Available {
+            current: "1.0.0",
+            latest: semver::Version::new(1, 1, 0),
+            method: Method::Binary,
+        })
+    }),
+    ("updateHomebrew", || {
+        json(&Report::Available {
+            current: "1.0.0",
+            latest: semver::Version::new(1, 1, 0),
+            method: Method::Homebrew,
+        })
+    }),
+    ("updateManual", || {
+        json(&Report::Available {
+            current: "1.0.0",
+            latest: semver::Version::new(1, 1, 0),
+            method: Method::Manual,
+        })
+    }),
+    ("updateRestarting", || {
+        json(&Report::Restarting {
+            latest: semver::Version::new(1, 1, 0),
+        })
+    }),
     ("analysisSnapshot", || json(&analysis_snapshot())),
     ("pullCommits", || json(&pull_commits())),
     ("pullStatus", || {

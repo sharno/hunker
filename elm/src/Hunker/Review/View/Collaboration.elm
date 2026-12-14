@@ -70,6 +70,7 @@ inlineComposer actions collaboration fileAnchor path =
                              else
                                 "Add comment"
                             )
+                        , Keyboard.submitHint
                         ]
                     ]
                 , apiErrorView error
@@ -134,7 +135,13 @@ reviewButton actions draft body action =
             )
         , onClick (actions.submitReview action)
         ]
-        [ text label ]
+        [ text label
+        , if action == CommentReview then
+            Keyboard.submitHint
+
+          else
+            text ""
+        ]
 
 
 submittingAction : ReviewDraft -> Maybe ReviewAction
@@ -340,6 +347,7 @@ replyComposer actions collaboration path threadId =
                  else
                     "Reply"
                 )
+            , Keyboard.submitHint
             ]
         , apiErrorView error
         ]

@@ -1,4 +1,4 @@
-module Hunker.Review.View.DiffPanel exposing (Actions, Layout, LineOptions, Panel, fileAnchor, hunkAnchor, layout, lineAnchor, lineOptions, view)
+module Hunker.Review.View.DiffPanel exposing (Actions, Layout, LineOptions, Panel, Selection(..), fileAnchor, hunkAnchor, layout, lineAnchor, lineOptions, view)
 
 import Html exposing (Attribute, Html, a, article, button, code, div, footer, header, section, span, strong, text)
 import Html.Attributes exposing (attribute, class, classList, disabled, href, id, style, type_)
@@ -10,6 +10,7 @@ import Hunker.Domain.FileRole as FileRole exposing (FileRole)
 import Hunker.Domain.Review as Review exposing (AnalysisFeature(..), CommentSide(..), DependencyChange(..), FileChange, FileStatus(..), FullFile, HunkKind(..), MoveMatch(..))
 import Hunker.Domain.Settings exposing (Feature(..), ViewMode(..), Visibility(..), Whitespace(..))
 import Hunker.Domain.Source as Source exposing (FilePresentation, Presentation)
+import Hunker.Keyboard as Keyboard
 import Hunker.PreparedDiff as PreparedDiff
 import Hunker.Remote exposing (Remote(..))
 import Hunker.Review.Collaboration as Collaboration exposing (Anchor)
@@ -104,15 +105,28 @@ lineOptions whitespace syntax =
             PreserveWhitespaceWithoutSyntax
 
 
+type Selection
+    = Selected
+    | Unselected
+
+
 type alias Panel msg =
     Maybe Target -> Layout -> LineOptions -> Visibility -> String -> FileIndex.File -> DiffView.FileState -> Collaboration.FileState -> Html msg
 
 
-view : Actions msg -> Panel msg
-view actions selection layout_ lineOptions_ defaultVisibility githubFileUrl fileModel diff collaboration =
+view : Actions msg -> Selection -> Panel msg
+view actions selection target layout_ lineOptions_ defaultVisibility githubFileUrl fileModel diff collaboration =
     let
+        hint command =
+            case selection of
+                Selected ->
+                    Keyboard.hint (Keyboard.Review command)
+
+                Unselected ->
+                    text ""
+
         config =
-            { target = selection
+            { target = target
             , highlighted = \_ _ -> False
             , canComment = \_ _ -> isReview layout_
             , layout = layout_
@@ -149,6 +163,7 @@ view actions selection layout_ lineOptions_ defaultVisibility githubFileUrl file
                 , onClick (config.actions.setFileVisibility file.path (opposite visibility))
                 ]
                 [ span [ class "file-collapse" ] [ Icon.disclosure collapsed ]
+                , hint Keyboard.ToggleFile
                 , span [ class ("file-status status-" ++ Review.fileStatusToString file.status), attribute "title" (Review.fileStatusToString file.status) ] [ Icon.view (Icon.fileStatus file.status) ]
                 , strong [] [ text file.path ]
                 , case file.status of
@@ -171,7 +186,7 @@ view actions selection layout_ lineOptions_ defaultVisibility githubFileUrl file
                 ]
             , div [ class "file-actions", attribute "data-ignore-file-collapse" "true" ]
                 [ functionPicker config file.path
-                , fullFileButton config.actions file.path fullFile
+                , fullFileButton (hint Keyboard.ToggleFullFile) config.actions file.path fullFile
                 , a [ href config.githubFileUrl, attribute "title" "Open on GitHub", attribute "aria-label" "Open on GitHub" ] [ Icon.view Icon.LinkExternal ]
                 , if DiffView.dismissed config.diff then
                     span [ class "changed-review" ] [ text "Changed since review" ]
@@ -189,6 +204,7 @@ view actions selection layout_ lineOptions_ defaultVisibility githubFileUrl file
                          else
                             "Mark reviewed"
                         )
+                    , hint Keyboard.MarkViewed
                     ]
                 ]
             ]
@@ -228,8 +244,8 @@ view actions selection layout_ lineOptions_ defaultVisibility githubFileUrl file
         ]
 
 
-fullFileButton : Actions msg -> String -> Remote request error value -> Html msg
-fullFileButton actions path fullFile =
+fullFileButton : Html msg -> Actions msg -> String -> Remote request error value -> Html msg
+fullFileButton hint actions path fullFile =
     let
         ( label, loading ) =
             case fullFile of
@@ -245,7 +261,7 @@ fullFileButton actions path fullFile =
                 NotAsked ->
                     ( "Full file", False )
     in
-    button [ type_ "button", disabled loading, onClick (actions.toggleFullFile path) ] [ text label ]
+    button [ type_ "button", disabled loading, onClick (actions.toggleFullFile path) ] [ text label, hint ]
 
 
 opposite : Visibility -> Visibility

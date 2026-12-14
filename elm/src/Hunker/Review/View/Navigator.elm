@@ -6,6 +6,7 @@ import Html.Attributes exposing (attribute, class, id, type_, value)
 import Html.Events exposing (onClick, onInput)
 import Hunker.Domain.Navigation as Nav exposing (Usage(..))
 import Hunker.Domain.Review exposing (ReviewComment)
+import Hunker.Keyboard as Keyboard
 import Hunker.Review.Analysis as Analysis
 import Hunker.View.Time as TimeView
 
@@ -33,7 +34,7 @@ symbolFilterId =
 view : Actions msg -> Mode -> Analysis.Status -> Nav.Index -> Maybe (List ReviewComment) -> Html msg -> Html msg
 view actions mode status index discussions tree =
     let
-        tab target active label =
+        tab command target active label =
             button
                 [ type_ "button"
                 , attribute "aria-pressed"
@@ -45,7 +46,7 @@ view actions mode status index discussions tree =
                     )
                 , onClick (actions.select target)
                 ]
-                [ text label ]
+                [ text label, Keyboard.hint (Keyboard.Review command) ]
 
         symbolsActive =
             case mode of
@@ -60,12 +61,12 @@ view actions mode status index discussions tree =
 
         tabs =
             div [ class "review-nav-tabs" ]
-                [ tab Files (mode == Files) "Tree"
-                , tab (Symbols "") symbolsActive "Symbols"
-                , tab Patterns (mode == Patterns) ("Edits (" ++ String.fromInt (List.length index.groups) ++ ")")
+                [ tab Keyboard.ShowTree Files (mode == Files) "Tree"
+                , tab Keyboard.ShowSymbols (Symbols "") symbolsActive "Symbols"
+                , tab Keyboard.ShowEdits Patterns (mode == Patterns) ("Edits (" ++ String.fromInt (List.length index.groups) ++ ")")
                 , case discussions of
                     Just roots ->
-                        tab Threads (mode == Threads) ("Threads (" ++ String.fromInt (List.length roots) ++ ")")
+                        tab Keyboard.ShowThreads Threads (mode == Threads) ("Threads (" ++ String.fromInt (List.length roots) ++ ")")
 
                     Nothing ->
                         text ""

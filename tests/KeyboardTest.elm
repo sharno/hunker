@@ -1,6 +1,7 @@
 module KeyboardTest exposing (suite)
 
 import Expect
+import Hunker.CommandPalette as Palette
 import Hunker.Keyboard as Keyboard exposing (Command(..), GlobalCommand(..), Page(..), ReviewCommand(..))
 import Json.Decode as Decode
 import Json.Encode as Encode
@@ -33,7 +34,7 @@ suite =
                         |> Expect.equal [ Nothing, Just (Global ToggleHelp) ]
             , test "every page binds each key sequence once" <|
                 \() ->
-                    [ ReviewPage, PullOverview, StandaloneDiff, RepositoryPage, OtherPage ]
+                    [ ReviewPage, PullOverview, StandaloneDiff, RepositoryPage, InboxPage, OtherPage ]
                         |> List.map
                             (\page ->
                                 let
@@ -42,11 +43,26 @@ suite =
                                 in
                                 List.length keys - List.length (unique keys)
                             )
-                        |> Expect.equal [ 0, 0, 0, 0, 0 ]
+                        |> Expect.equal [ 0, 0, 0, 0, 0, 0 ]
             , test "description and commits only offer PR navigation, standalone diffs only offer diff controls" <|
                 \() ->
                     ( press PullOverview [ "j", "f" ], press StandaloneDiff [ "j", "d" ] )
                         |> Expect.equal ( [ Nothing, Just (Review ShowFiles) ], [ Just (Review NextFile), Nothing ] )
+            ]
+        , describe "command palette"
+            [ test "filters by subsequence and collapses aliases" <|
+                \() ->
+                    Palette.results ReviewPage "> nxthnk"
+                        |> List.map .command
+                        |> Expect.equal [ Review NextHunk ]
+            , test "only commands for the current page are included" <|
+                \() ->
+                    Palette.results OtherPage "hunk" |> List.map .command |> Expect.equal [ Global ShowUpdates ]
+            , test "modifier shortcuts work in an editor without capturing normal text" <|
+                \() ->
+                    [ keyEvent "k" [ ( "ctrlKey", True ) ] "TEXTAREA", keyEvent "P" [ ( "metaKey", True ), ( "shiftKey", True ) ] "INPUT" ]
+                        |> List.map (decode >> Result.toMaybe)
+                        |> Expect.equal [ Just "Mod+K", Just "Mod+Shift+P" ]
             ]
         , describe "key events"
             [ test "a plain key on the page is a shortcut" <|

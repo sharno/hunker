@@ -19,10 +19,12 @@ mod semantic;
 mod settings;
 mod source_presentation;
 mod types;
+mod updates;
 
 use std::{
     env,
     io::{self, IsTerminal},
+    os::unix::process::CommandExt,
     process::ExitCode,
     sync::Arc,
 };
@@ -53,6 +55,7 @@ struct AppState {
     local: Local,
     revisions: revision::RevisionCache,
     settings: SettingsStore,
+    updater: updates::Updater,
 }
 
 impl AppState {
@@ -64,6 +67,7 @@ impl AppState {
             local: Local::new(settings.clone()),
             revisions: revision::cache(),
             settings,
+            updater: updates::Updater::new()?,
         })
     }
 }
@@ -147,19 +151,34 @@ async fn serve() -> AppResult<()> {
         })?,
         Err(_) => DEFAULT_PORT,
     };
-    let app = router(Arc::new(AppState::new().await?));
+    let state = Arc::new(AppState::new().await?);
+    let mut restart = state.updater.restart_signal();
+    let signal = restart.clone();
+    let app = router(state);
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port))
         .await
         .map_err(|error| AppError::internal(format!("Could not bind port {port}: {error}")))?;
     tracing::info!("Hunker listening on http://127.0.0.1:{port}");
+    // Drain the update response and any pending review writes before exec.
     axum::serve(listener, app)
+        .with_graceful_shutdown(async move {
+            let _ = restart.changed().await;
+        })
         .await
-        .map_err(|error| AppError::internal(format!("Hunker server stopped: {error}")))
+        .map_err(|error| AppError::internal(format!("Hunker server stopped: {error}")))?;
+    if let Some(path) = signal.borrow().as_ref() {
+        let error = std::process::Command::new(path).exec();
+        return Err(AppError::internal(format!(
+            "Could not restart Hunker: {error}"
+        )));
+    }
+    Ok(())
 }
 
 fn router(state: Arc<AppState>) -> Router {
     Router::new()
         .merge(api::about::routes())
+        .merge(api::updates::routes())
         .merge(api::settings::routes())
         .merge(api::repository::routes())
         .merge(api::review::routes())

@@ -1,6 +1,6 @@
 [package]
 name = "hunker"
-version = "0.3.0"
+version = "0.4.0"
 edition.workspace = true
 rust-version.workspace = true
 
@@ -41,6 +41,9 @@ tracing-subscriber = { version = "0.3.22", features = ["env-filter"] }
 url = "2.5.8"
 similar = "2"
 sha2 = "0.10"
+semver = { version = "1.0.28", features = ["serde"] }
+flate2 = "1.1.11"
+tar = "0.4.46"
 
 [dev-dependencies]
 pretty_assertions = "1.4.1"

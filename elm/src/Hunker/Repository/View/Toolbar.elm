@@ -3,6 +3,7 @@ module Hunker.Repository.View.Toolbar exposing (Config, Tab(..), identity, tabs)
 import Html exposing (Html, button, div, nav, span, strong, text)
 import Html.Attributes exposing (attribute, class, classList, type_)
 import Html.Events exposing (onClick)
+import Hunker.Keyboard as Keyboard
 import Hunker.View.Icon as Icon exposing (Icon)
 
 
@@ -33,14 +34,14 @@ identity repository =
 tabs : Config msg -> Html msg
 tabs config =
     nav [ class "repository-tabs", attribute "aria-label" "Repository view" ]
-        [ tabButton config Icon.Code "Code" FilesTab
-        , tabButton config Icon.PullRequest "Pull requests" PullsTab
-        , tabButton config Icon.Commit "Commits" CommitsTab
+        [ tabButton config Keyboard.GoCode Icon.Code "Code" FilesTab
+        , tabButton config Keyboard.GoPulls Icon.PullRequest "Pull requests" PullsTab
+        , tabButton config Keyboard.GoHistory Icon.Commit "Commits" CommitsTab
         ]
 
 
-tabButton : Config msg -> Icon -> String -> Tab -> Html msg
-tabButton config icon label tab =
+tabButton : Config msg -> Keyboard.GlobalCommand -> Icon -> String -> Tab -> Html msg
+tabButton config command icon label tab =
     button
         [ type_ "button"
         , classList [ ( "repository-tab", True ), ( "is-active", tab == config.activeTab ) ]
@@ -53,4 +54,4 @@ tabButton config icon label tab =
             )
         , onClick (config.selectedTab tab)
         ]
-        [ Icon.view icon, span [] [ text label ] ]
+        [ Icon.view icon, span [] [ text label ], Keyboard.hint (Keyboard.Global command) ]

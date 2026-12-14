@@ -1,4 +1,4 @@
-module Hunker.Page.ReviewRequests exposing (Model, Msg, init, update, view)
+module Hunker.Page.ReviewRequests exposing (Model, Msg(..), filterId, init, update, view)
 
 import Html exposing (Html, a, button, div, h1, header, input, main_, nav, p, span, strong, text)
 import Html.Attributes exposing (attribute, class, disabled, href, placeholder, type_, value)
@@ -7,6 +7,7 @@ import Hunker.Api as Api
 import Hunker.ApiError as ApiError exposing (ApiError)
 import Hunker.Domain.ReviewRequests exposing (Filter, Inbox, Scope(..), Team)
 import Hunker.Effect as Effect exposing (Effect)
+import Hunker.Keyboard as Keyboard
 import Hunker.Route as Route
 import Hunker.View.ReviewRequests as ListView
 
@@ -152,6 +153,7 @@ view model =
                     , onInput ChangedQuery
                     ]
                     []
+                , Keyboard.hint (Keyboard.Global Keyboard.FilterRequests)
                 , refresh
                 ]
             ]
@@ -179,9 +181,9 @@ scopeLink active ( scope, label ) =
                 "false"
             )
         ]
-        [ text label ]
+        [ text label, Keyboard.hint (Keyboard.Global (Keyboard.SetScope scope)) ]
 
 
 refreshButton : Bool -> String -> Html Msg
 refreshButton busy label =
-    button [ type_ "button", disabled busy, onClick Refresh ] [ text label ]
+    button [ type_ "button", disabled busy, onClick Refresh ] [ text label, Keyboard.hint (Keyboard.Global Keyboard.Refresh) ]

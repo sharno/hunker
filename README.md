@@ -42,6 +42,19 @@ commit you reviewed.
 
 Homebrew works on macOS and Linux. Git must be on `PATH`.
 
+## Update Hunker
+
+Click the version in the top bar or press `g u`. Hunker checks the public GitHub
+release feed on startup and every six hours. Choose **Check for updates** for a
+fresh check. When an update is available, choose **Update to v…** to install it
+and restart the server. Finish any drafts before reloading the tab.
+
+Homebrew installs use `brew upgrade sharno/tap/hunker`. Standalone binaries and
+the local launchd install verify the release archive’s SHA-256 and binary
+version before replacing the executable. The checkout and unpacked Chrome
+extension are separate. Cargo builds show the release link so you can rebuild
+from source.
+
 ## Open GitHub links in Hunker
 
 The Hunker Chrome extension sends pull requests, commits, and comparisons you
@@ -122,26 +135,32 @@ It assumes the default port, 5173; edit the URL if you run Hunker elsewhere.
 
 ### Keyboard shortcuts
 
-Press `?` anywhere for the full list.
+Press `?` for the shortcuts on this page. Open the command palette with `⌘⇧P` /
+`Ctrl+Shift+P` or `⌘K` / `Ctrl+K`. Type part of a command, use the arrow keys to
+select it, then press Enter. Escape closes the palette. Uppercase letters on
+buttons include Shift.
 
-| Keys                      | Action                                                  |
-| ------------------------- | ------------------------------------------------------- |
-| `j` / `k`                 | Next / previous file                                    |
-| Right / Left or `n` / `p` | Next / previous hunk                                    |
-| `]` / `[`                 | Next / previous unreviewed file                         |
-| `.` / `,`                 | Next / previous unresolved thread                       |
-| `}` / `{`                 | Next / previous changed function                        |
-| `'` / `;`                 | Next / previous matching diff line                      |
-| `s` / `o`                 | Find a symbol / open Conversation                       |
-| `v`                       | Mark the file reviewed and open the next unreviewed one |
-| `x` / `e`                 | Collapse the file / show the full file                  |
-| `u` / `w` / `i`           | Split or unified / whitespace / GitHub comments         |
-| `t`                       | Filter changed files                                    |
-| `d` / `c` / `f`           | PR description / commits / changed files                |
-| `/`                       | Open a GitHub URL                                       |
-| `g c` / `g p`             | Repository code / pull requests                         |
-| `g r`                     | Review requests across repositories                     |
-| `⌘ Enter` / `Ctrl Enter`  | Submit a comment                                        |
+| Keys                        | Action                                                  |
+| --------------------------- | ------------------------------------------------------- |
+| `j` / `k`                   | Next / previous file                                    |
+| Right / Left or `n` / `p`   | Next / previous hunk                                    |
+| `]` / `[`                   | Next / previous unreviewed file                         |
+| `.` / `,`                   | Next / previous unresolved thread                       |
+| `}` / `{`                   | Next / previous changed function                        |
+| `'` / `;`                   | Next / previous matching diff line                      |
+| `s` / `o`                   | Find a symbol / open Conversation                       |
+| `v`                         | Mark the file reviewed and open the next unreviewed one |
+| `x` / `e`                   | Collapse the file / show the full file                  |
+| `u` / `w` / `i`             | Split or unified / whitespace / GitHub comments         |
+| `a` / `l`                   | Cycle diff scope / inline diff mode                     |
+| `T` / `I` / `F` / `M` / `G` | Fold tests / imports / formatting / moves / generated   |
+| `g u`                       | Open Hunker updates                                     |
+| `t`                         | Filter changed files                                    |
+| `d` / `c` / `f`             | PR description / commits / changed files                |
+| `/`                         | Open a GitHub URL                                       |
+| `g c` / `g p`               | Repository code / pull requests                         |
+| `g r`                       | Review requests across repositories                     |
+| `⌘ Enter` / `Ctrl Enter`    | Submit a comment                                        |
 
 URLs mirror GitHub's (`/:owner/:repo/pull/:number/files`, `/commit/:sha`,
 `/compare/:range`, `/blob/:ref/:path`), so links are safe to share and reload.

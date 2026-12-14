@@ -34,7 +34,7 @@ type Effect msg
     | ReplaceUrl String
     | LoadExternal String
     | Focus String msg
-    | ScrollIntoView String msg
+    | ScrollIntoView String
     | ResetViewport msg
     | After Float msg
 
@@ -105,7 +105,7 @@ isSome effect =
         Focus _ _ ->
             True
 
-        ScrollIntoView _ _ ->
+        ScrollIntoView _ ->
             True
 
         ResetViewport _ ->
@@ -180,8 +180,8 @@ map transform effect =
         Focus id message ->
             Focus id (transform message)
 
-        ScrollIntoView id message ->
-            ScrollIntoView id (transform message)
+        ScrollIntoView id ->
+            ScrollIntoView id
 
         ResetViewport message ->
             ResetViewport (transform message)
@@ -229,11 +229,8 @@ perform key effect =
             Browser.Dom.focus id
                 |> Task.attempt (always message)
 
-        ScrollIntoView id message ->
-            Cmd.batch
-                [ highlightJump id
-                , scrollIntoView id |> Task.attempt (always message)
-                ]
+        ScrollIntoView id ->
+            highlightJump id
 
         ResetViewport message ->
             Browser.Dom.setViewport 0 0
@@ -252,57 +249,6 @@ settled result =
 
         Err message ->
             message
-
-
-scrollIntoView : String -> Task.Task Browser.Dom.Error ()
-scrollIntoView id =
-    let
-        -- Matches the sticky app bar plus review toolbar heights in
-        -- styles.css at the narrow and wide breakpoints.
-        stickyOffset element =
-            if element.viewport.width <= 760 then
-                92
-
-            else if element.viewport.width < 1040 then
-                120
-
-            else
-                156
-
-        -- Lazily rendered chunks near the target take their real height
-        -- only once a scroll brings them into view, which moves the target.
-        -- Each `getElement` waits for the next frame, so align until the
-        -- target stays put, a few frames at most.
-        --
-        -- `placed` is where the previous frame left the page, clamped as the
-        -- browser clamps it. If the page is elsewhere now, a newer jump or the
-        -- reader's own scroll moved it, and that one wins: two quick `n`
-        -- presses would otherwise keep pulling the page back and forth.
-        settle attempts placed =
-            Browser.Dom.getElement id
-                |> Task.andThen
-                    (\element ->
-                        let
-                            target =
-                                max 0 (element.element.y - stickyOffset element)
-
-                            displaced =
-                                placed
-                                    |> Maybe.map (\y -> abs (element.viewport.y - y) >= 1)
-                                    |> Maybe.withDefault False
-                        in
-                        -- Always place the first frame. An earlier key press may
-                        -- already have queued a scroll for the following frame,
-                        -- even when this target is currently aligned.
-                        if attempts == 0 || displaced || (placed /= Nothing && abs (target - element.viewport.y) < 1) then
-                            Task.succeed ()
-
-                        else
-                            Browser.Dom.setViewport element.viewport.x target
-                                |> Task.andThen (\_ -> settle (attempts - 1) (Just (min target (element.scene.height - element.viewport.height))))
-                    )
-    in
-    settle 6 Nothing
 
 
 {-| Interprets an HTTP response for both the browser runtime and the

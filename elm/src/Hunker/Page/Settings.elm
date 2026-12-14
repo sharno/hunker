@@ -10,6 +10,7 @@ import Html.Attributes exposing (attribute, checked, class, disabled, type_, val
 import Html.Events exposing (onCheck, onInput, onSubmit)
 import Hunker.ApiError as ApiError
 import Hunker.Domain.Settings as Settings exposing (Change, Select, Settings, Toggle(..))
+import Hunker.Keyboard as Keyboard
 import Hunker.Settings.Sync as SettingsSync
 import Hunker.View.Settings as SettingsView
 
@@ -63,7 +64,7 @@ settingsForm status settings =
         saving =
             status == SettingsSync.SaveInProgress
     in
-    form [ class "settings-form", onSubmit Submitted ]
+    form [ class "settings-form", onSubmit Submitted, Keyboard.onSubmitShortcut Submitted ]
         [ section [ class "settings-section" ]
             [ h1 [] [ text "Repository storage" ]
             , p [] [ text "Hunker discovers normal checkouts in the repos root and keeps disposable shallow clones in the cache root." ]
@@ -95,6 +96,7 @@ settingsForm status settings =
                      else
                         "Save settings"
                     )
+                , Keyboard.submitHint
                 ]
             ]
         ]

@@ -1,4 +1,29 @@
-module Hunker.Generated.ContractFixtures exposing (activity, analysisSnapshot, pullCommits, pullStatus, pullStatusAutoMerge, pullStatusQueued, pullStatusWaiting, repositoryCommits, repositoryPulls, reviewComments, reviewDocument, reviewRequests, revisionBehind, settingsDocument, sourceControl, sourceControlNotChecked, threadStatus, viewResult)
+module Hunker.Generated.ContractFixtures exposing (activity, analysisSnapshot, pullCommits, pullStatus, pullStatusAutoMerge, pullStatusQueued, pullStatusWaiting, repositoryCommits, repositoryPulls, reviewComments, reviewDocument, reviewRequests, revisionBehind, settingsDocument, sourceControl, sourceControlNotChecked, threadStatus, updateAvailable, updateCurrent, updateHomebrew, updateManual, updateRestarting, viewResult)
+
+
+updateCurrent : String
+updateCurrent =
+    "{\"status\":\"current\",\"current\":\"1.0.0\"}"
+
+
+updateAvailable : String
+updateAvailable =
+    "{\"status\":\"available\",\"current\":\"1.0.0\",\"latest\":\"1.1.0\",\"method\":\"binary\"}"
+
+
+updateHomebrew : String
+updateHomebrew =
+    "{\"status\":\"available\",\"current\":\"1.0.0\",\"latest\":\"1.1.0\",\"method\":\"homebrew\"}"
+
+
+updateManual : String
+updateManual =
+    "{\"status\":\"available\",\"current\":\"1.0.0\",\"latest\":\"1.1.0\",\"method\":\"manual\"}"
+
+
+updateRestarting : String
+updateRestarting =
+    "{\"status\":\"restarting\",\"latest\":\"1.1.0\"}"
 
 
 analysisSnapshot : String
