@@ -45,11 +45,17 @@ type Page
     | NotFoundPage String
 
 
-{-| The pasted-URL field: a draft, or a draft the router rejected.
+{-| An earlier timer must never hide a newer error, even on the same URL.
 -}
-type GithubInput
-    = Editing String
-    | Rejected String Route.GithubInputError
+type GithubAttempt
+    = GithubAttempt Int
+
+
+type alias GithubInput =
+    { draft : String
+    , attempt : GithubAttempt
+    , error : Maybe Route.GithubInputError
+    }
 
 
 type Overlay
@@ -86,6 +92,7 @@ type Msg
     | RetriedSettingsSave
     | ChangedGitHubInput String
     | SubmittedGitHubInput
+    | DismissedGitHubError GithubAttempt
     | ChangedTopBar Visibility
     | TopBarFocusSettled
     | ViewportReset
@@ -118,7 +125,7 @@ main =
 
 init : () -> Url -> ignoredKey -> ( Model, Effect Msg )
 init _ url _ =
-    ( { state = Booting (Route.fromUrl url), githubInput = Editing "", chord = Keyboard.idle, overlay = Closed, updates = Updates.init, visit = 0 }
+    ( { state = Booting (Route.fromUrl url), githubInput = { draft = "", attempt = GithubAttempt 0, error = Nothing }, chord = Keyboard.idle, overlay = Closed, updates = Updates.init, visit = 0 }
     , Effect.batch [ Api.loadSettings SettingsLoaded SettingsLoadFailed, Effect.map UpdatesMsg Updates.check ]
     )
 
@@ -178,6 +185,13 @@ pageSubscriptions page =
 
 update : Msg -> Model -> ( Model, Effect Msg )
 update msg model =
+    let
+        field =
+            model.githubInput
+
+        clearWarning =
+            { model | githubInput = { field | error = Nothing } }
+    in
     case ( msg, model.state ) of
         ( LinkClicked (Browser.Internal url), _ ) ->
             ( model, Effect.PushUrl (Url.toString url) )
@@ -186,13 +200,13 @@ update msg model =
             ( model, Effect.LoadExternal url )
 
         ( UrlChanged url, Ready sync page ) ->
-            enterRoute sync (Route.fromUrl url) (Just page) { model | overlay = Closed, chord = Keyboard.idle }
+            enterRoute sync (Route.fromUrl url) (Just page) { clearWarning | overlay = Closed, chord = Keyboard.idle }
 
         ( UrlChanged url, BootFailed _ error ) ->
-            ( { model | state = BootFailed (Route.fromUrl url) error }, Effect.none )
+            ( { clearWarning | state = BootFailed (Route.fromUrl url) error }, Effect.none )
 
         ( UrlChanged url, Booting _ ) ->
-            ( { model | state = Booting (Route.fromUrl url) }, Effect.none )
+            ( { clearWarning | state = Booting (Route.fromUrl url) }, Effect.none )
 
         ( SettingsLoaded document, Booting route ) ->
             enterRoute (SettingsSync.loaded document) route Nothing model
@@ -216,22 +230,34 @@ update msg model =
             applySettingsTransition page model (SettingsSync.queue (SettingsSync.value sync) sync)
 
         ( ChangedGitHubInput draft, _ ) ->
-            ( { model | githubInput = Editing draft }, Effect.none )
+            unchanged { model | githubInput = { field | draft = draft, error = Nothing } }
 
         ( SubmittedGitHubInput, _ ) ->
-            let
-                draft =
-                    githubDraft model.githubInput
-            in
-            case Route.fromGithubString (String.trim draft) of
+            case Route.fromGithubString (String.trim field.draft) of
                 Ok route ->
-                    ( { model | githubInput = Editing draft }, Effect.PushUrl (Route.toPath route) )
+                    ( clearWarning, Effect.PushUrl (Route.toPath route) )
 
                 Err error ->
-                    ( { model | githubInput = Rejected draft error }, Effect.none )
+                    let
+                        (GithubAttempt previous) =
+                            field.attempt
+
+                        attempt =
+                            GithubAttempt (previous + 1)
+                    in
+                    ( { model | githubInput = { field | attempt = attempt, error = Just error } }
+                    , Effect.After 6000 (DismissedGitHubError attempt)
+                    )
+
+        ( DismissedGitHubError attempt, _ ) ->
+            if attempt == field.attempt then
+                unchanged clearWarning
+
+            else
+                unchanged model
 
         ( ChangedTopBar visibility, Ready _ _ ) ->
-            queueChanges [ Settings.SetTopBar visibility ] model
+            queueChanges [ Settings.SetTopBar visibility ] clearWarning
                 |> addEffect
                     (Effect.Focus
                         (case visibility of
@@ -267,13 +293,13 @@ update msg model =
                 _ ->
                     case Keyboard.step (keyboardPage page) key model.chord of
                         ( chord, Just command ) ->
-                            runShortcut sync page command { model | chord = chord }
+                            runShortcut sync page command { clearWarning | chord = chord }
 
                         ( chord, Nothing ) ->
                             unchanged { model | chord = chord }
 
         ( OpenedPalette, _ ) ->
-            ( { model | overlay = Commands Palette.init, chord = Keyboard.idle }, Effect.Focus "command-query" ShortcutFocusSettled )
+            ( { clearWarning | overlay = Commands Palette.init, chord = Keyboard.idle }, Effect.Focus "command-query" ShortcutFocusSettled )
 
         ( PaletteMsg message, Ready sync page ) ->
             case model.overlay of
@@ -289,7 +315,7 @@ update msg model =
                     unchanged model
 
         ( OpenedUpdates, _ ) ->
-            unchanged { model | overlay = UpdateDialog, chord = Keyboard.idle }
+            unchanged { clearWarning | overlay = UpdateDialog, chord = Keyboard.idle }
 
         ( UpdatesMsg message, _ ) ->
             let
@@ -553,16 +579,6 @@ closeHelpId =
     "close-keyboard-help"
 
 
-githubDraft : GithubInput -> String
-githubDraft input =
-    case input of
-        Editing draft ->
-            draft
-
-        Rejected draft _ ->
-            draft
-
-
 mapPage : (childModel -> Page) -> (childMsg -> Msg) -> SettingsSync.Sync -> Model -> ( childModel, Effect childMsg ) -> ( Model, Effect Msg )
 mapPage toPage toMsg sync model ( childModel, childEffect ) =
     ( { model | state = Ready sync (toPage childModel) }, Effect.map toMsg childEffect )
@@ -806,13 +822,23 @@ topBarView model =
 appBar : Model -> List (Html Msg) -> Html Msg
 appBar model actions =
     let
-        rejection =
-            case model.githubInput of
-                Editing _ ->
-                    Nothing
+        field =
+            model.githubInput
 
-                Rejected _ error ->
-                    Just error
+        dismiss =
+            DismissedGitHubError field.attempt
+
+        -- Tabbing to Open or Dismiss is still inside this form.
+        leftForm =
+            Decode.oneOf [ Decode.at [ "relatedTarget", "form", "id" ] Decode.string, Decode.succeed "" ]
+                |> Decode.andThen
+                    (\formId ->
+                        if formId == "github-url-form" then
+                            Decode.fail "still in the URL form"
+
+                        else
+                            Decode.succeed dismiss
+                    )
     in
     header [ class "app-bar" ]
         [ a [ class "brand", href "/" ]
@@ -821,16 +847,16 @@ appBar model actions =
             , Keyboard.hint (Keyboard.Global Keyboard.GoHome)
             ]
         , pageToolbar model
-        , form [ class "github-location-form", onSubmit SubmittedGitHubInput ]
+        , form [ class "github-location-form", attribute "id" "github-url-form", onSubmit SubmittedGitHubInput, Html.Events.on "focusout" leftForm ]
             [ input
                 [ type_ "text"
                 , attribute "id" githubLocationId
                 , attribute "aria-label" "GitHub URL"
                 , placeholder "Paste any GitHub URL"
-                , value (githubDraft model.githubInput)
+                , value field.draft
                 , onInput ChangedGitHubInput
                 , attribute "aria-invalid"
-                    (case rejection of
+                    (case field.error of
                         Just _ ->
                             "true"
 
@@ -841,9 +867,12 @@ appBar model actions =
                 []
             , Keyboard.hint (Keyboard.Global Keyboard.FocusLocation)
             , button [ type_ "submit" ] [ text "Open", Keyboard.keycap "↵" ]
-            , case rejection of
+            , case field.error of
                 Just error ->
-                    span [ class "github-location-error", attribute "role" "alert" ] [ text (githubInputErrorMessage error) ]
+                    div [ class "github-location-error", attribute "role" "alert" ]
+                        [ span [] [ text (githubInputErrorMessage error) ]
+                        , button [ type_ "button", attribute "aria-label" "Dismiss URL error", onClick dismiss ] [ text "×" ]
+                        ]
 
                 Nothing ->
                     text ""

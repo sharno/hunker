@@ -291,7 +291,15 @@
   }
 
   .github-location-error {
-    @apply absolute top-full right-0 left-0 z-50 mt-1 rounded-md border border-danger-border bg-danger-muted px-2 py-1 text-xs text-ink shadow-[0_8px_24px_rgb(140_149_159_/_20%)];
+    @apply absolute top-full right-0 left-0 z-50 mt-1 flex items-start gap-2 rounded-md border border-danger-border bg-danger-muted py-1 pr-1 pl-2 text-xs text-ink primer-overlay-shadow;
+  }
+
+  .github-location-error > span {
+    @apply flex-1 py-1;
+  }
+
+  .github-location-error > button {
+    @apply grid size-6 shrink-0 cursor-pointer place-items-center rounded-md text-lg leading-none text-muted hover:bg-white hover:text-ink;
   }
 
   .repository-toolbar {

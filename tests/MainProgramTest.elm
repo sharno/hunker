@@ -595,6 +595,29 @@ suite =
                         |> pressKeys [ "Escape", "g", "u" ]
                         |> ProgramTest.expectViewHas [ text "Check the tap." ]
             ]
+        , describe "GitHub URL warnings"
+            [ test "a resubmission gets its full timeout even when the draft is unchanged" <|
+                \() ->
+                    greetingReview
+                        |> ProgramTest.update (Main.ChangedGitHubInput "bad URL")
+                        |> ProgramTest.update Main.SubmittedGitHubInput
+                        |> ProgramTest.ensureViewHas [ class "github-location-error" ]
+                        |> ProgramTest.advanceTime 4000
+                        |> ProgramTest.update Main.SubmittedGitHubInput
+                        |> ProgramTest.advanceTime 2000
+                        |> ProgramTest.ensureViewHas [ class "github-location-error" ]
+                        |> ProgramTest.advanceTime 4000
+                        |> ProgramTest.ensureViewHasNot [ class "github-location-error" ]
+                        |> ProgramTest.expectViewHas [ attribute (Html.Attributes.value "bad URL") ]
+            , test "navigating clears a warning even when the field did not blur" <|
+                \() ->
+                    greetingReview
+                        |> ProgramTest.update (Main.ChangedGitHubInput "https://github.com/settings")
+                        |> ProgramTest.update Main.SubmittedGitHubInput
+                        |> ProgramTest.ensureViewHas [ class "github-location-error" ]
+                        |> ProgramTest.clickLink "example/hunker" "/example/hunker"
+                        |> ProgramTest.expectViewHasNot [ class "github-location-error" ]
+            ]
         , describe "keyboard shortcuts"
             [ test "j and k step through the changed files" <|
                 \() ->

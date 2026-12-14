@@ -155,6 +155,17 @@ test.beforeEach(async ({ page }) => {
   await page.route("**/api/updates*", (route) =>
     fulfillJson(route, { status: "current", current: "1.0.0" }),
   );
+  // A live status response for the fixture PR can shift the diff mid-drag.
+  await page.route("**/api/pull/status?**", (route) =>
+    fulfillJson(route, {
+      merge: {
+        _tag: "Open",
+        readiness: "Ready",
+        landing: { _tag: "Merge", methods: ["SQUASH"] },
+      },
+      stack: { trunk: "main", pulls: [] },
+    }),
+  );
   await page.route("**/api/activity?**", (route) =>
     fulfillJson(route, {
       headOid,
@@ -224,6 +235,37 @@ test("serves Elm on history routes and keeps browser Back and Forward canonical"
   await page.goBack();
   await expect(page).toHaveURL("/");
   await page.goForward();
+  await expect(page).toHaveURL("/effect-ts/effect/tree/main");
+});
+
+test("dismisses URL warnings without losing the draft or blocking the next attempt", async ({
+  page,
+}) => {
+  await mockRepository(page);
+  await page.goto("/settings");
+  const input = page.getByRole("textbox", { name: "GitHub URL" });
+  const warning = page.locator(".github-location-error");
+  const reject = async (draft: string) => {
+    await input.fill(draft);
+    await input.press("Enter");
+    await expect(warning).toBeVisible();
+    await expect(input).toHaveAttribute("aria-invalid", "true");
+  };
+  await reject("bad URL");
+  await input.press("Escape");
+  await expect(warning).toHaveCount(0);
+  await expect(input).toHaveValue("bad URL");
+  await expect(input).toHaveAttribute("aria-invalid", "false");
+  await reject("https://github.com/settings");
+  await page.getByRole("button", { name: "Dismiss URL error" }).click();
+  await expect(warning).toHaveCount(0);
+  await reject("https://example.org/user/repo");
+  await page.locator(".app-bar").click({ position: { x: 2, y: 2 } });
+  await expect(warning).toHaveCount(0);
+  await reject("bad again");
+  await input.fill("https://github.com/effect-ts/effect");
+  await expect(warning).toHaveCount(0);
+  await page.getByRole("button", { name: "Open", exact: true }).click();
   await expect(page).toHaveURL("/effect-ts/effect/tree/main");
 });
 
