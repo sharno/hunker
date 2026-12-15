@@ -63,6 +63,7 @@ enum Matcher {
     NameSuffix(&'static str),
     Extension(&'static str),
     Directory(&'static str),
+    DirectoryPattern(&'static LazyLock<Regex>),
     Root(&'static str),
 }
 
@@ -76,6 +77,10 @@ impl Matcher {
             Self::Directory(directory) => {
                 path.directories.iter().any(|segment| segment == directory)
             }
+            Self::DirectoryPattern(pattern) => path
+                .directories
+                .iter()
+                .any(|segment| pattern.is_match(segment)),
             Self::Root(directory) => path
                 .directories
                 .first()
@@ -107,11 +112,17 @@ impl PathParts {
     }
 }
 
+// A parallel test suite can live in testV2/ or tests-v3/. Match the whole
+// lowercased directory so production modules such as testValues/ stay visible.
+static TEST_DIRECTORY: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^tests?(?:[-_]?v[0-9]+)?$").expect("test directory expression is valid")
+});
+
 /// Path rules, first match wins. More specific roles come first, so a
 /// fixture under `tests/` is a fixture and a lockfile is never config.
 const RULES: &[(Matcher, FileRole)] = {
     use FileRole::{Config, Docs, Fixture, Generated, Lockfile, Snapshot, Test, Vendored};
-    use Matcher::{Directory, Extension, Name, NamePrefix, NameSuffix, Root};
+    use Matcher::{Directory, DirectoryPattern, Extension, Name, NamePrefix, NameSuffix, Root};
     &[
         (Name("cargo.lock"), Lockfile),
         (Name("bun.lock"), Lockfile),
@@ -165,8 +176,7 @@ const RULES: &[(Matcher, FileRole)] = {
         (NameSuffix("_test.go"), Test),
         (NameSuffix("_test.py"), Test),
         (NamePrefix("test_"), Test),
-        (Directory("tests"), Test),
-        (Directory("test"), Test),
+        (DirectoryPattern(&TEST_DIRECTORY), Test),
         (Directory("__tests__"), Test),
         (Directory("e2e"), Test),
         (Directory("benches"), Test),
@@ -318,6 +328,13 @@ mod tests {
             ("src/app.test.tsx", FileRole::Test),
             ("src/__tests__/app.ts", FileRole::Test),
             ("tests/e2e/fixture.ts", FileRole::Test),
+            ("testV2/helpers/client.ts", FileRole::Test),
+            ("server/tests-v12/helpers/setup.ts", FileRole::Test),
+            ("server/test_v3/helpers/setup.ts", FileRole::Test),
+            ("server/test_v3/fixtures/input.json", FileRole::Fixture),
+            ("src/testValues/client.ts", FileRole::Source),
+            ("src/testV2Extra/client.ts", FileRole::Source),
+            ("src/testV2.ts", FileRole::Source),
             ("tests/fixtures/review.json", FileRole::Fixture),
             ("src/__snapshots__/app.test.ts.snap", FileRole::Snapshot),
             ("server/src/snapshots/diff__parses.snap", FileRole::Snapshot),
