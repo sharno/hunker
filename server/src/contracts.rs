@@ -425,6 +425,7 @@ fn review_comments() -> CommentsResponse {
         created_at: timestamp("2026-08-10T12:00:00Z"),
         anchor,
         resolved,
+        viewer_did_author: false,
     };
     CommentsResponse {
         comments: vec![

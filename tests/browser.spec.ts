@@ -1485,6 +1485,7 @@ function reviewComment(id: number, body: string) {
     createdAt: Date.parse("2026-08-07T12:00:00Z"),
     anchor: { _tag: "Current", line: 1, side: "RIGHT" },
     resolved: false,
+    viewerDidAuthor: false,
   };
 }
 
@@ -2241,6 +2242,64 @@ test("restores file progress, opens a linked conversation and compares the last 
   ).toHaveCount(0);
   await page.getByRole("button", { name: "All files", exact: true }).click();
   await expect(page).toHaveURL("/example/hunker/pull/42/files/src/long.ts");
+});
+
+test("filters resolved threads and jumps to my reply from the keyboard", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.route("**/api/diff?**", (route) =>
+    fulfillJson(route, reviewResponse),
+  );
+  await mockReviewAnalysis(page);
+  await page.route("**/api/reviews?**", (route) =>
+    fulfillJson(route, {
+      comments: [
+        reviewComment(90, "Open question"),
+        { ...reviewComment(91, "Original question"), resolved: true },
+        {
+          ...reviewComment(92, "My answer"),
+          rootId: 91,
+          author: "me",
+          viewerDidAuthor: true,
+          resolved: true,
+        },
+        { ...reviewComment(93, "Closed question"), resolved: true },
+      ],
+    }),
+  );
+  await page.goto("/example/hunker/pull/42/files/src/other.ts");
+  const sidebar = page.locator(".file-sidebar");
+  const select = (name: string) =>
+    sidebar.getByRole("button", { name, exact: true }).click();
+  await select("Threads (1)");
+  await select("All");
+  await expect(sidebar.locator(".thread-jump")).toHaveCount(3);
+  await select("Resolved");
+  await expect(sidebar.locator(".thread-jump")).toHaveCount(2);
+  await select("Mine");
+  await expect(sidebar.locator(".thread-jump")).toContainText("My answer");
+  await expect(sidebar.getByRole("button", { name: "Mine" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+  await page.keyboard.press(".");
+  await expect(page).toHaveURL(
+    "/example/hunker/pull/42/files/src/long.ts#discussion_r92",
+  );
+  await expect(page.locator("#discussion_r92.is-linked")).toBeInViewport();
+  await select("Tree");
+  await select("Threads (1)");
+  await expect(sidebar.locator(".thread-jump")).toContainText("My answer");
+  await select("Unresolved");
+  await expect(sidebar.locator(".thread-jump")).toHaveCount(0);
+  await select("Mine");
+  await expect(sidebar.locator(".thread-jump")).toContainText("Open question");
 });
 
 test("navigates unresolved conversations, resolves once and reopens in place", async ({

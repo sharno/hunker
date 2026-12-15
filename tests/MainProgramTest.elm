@@ -1386,4 +1386,4 @@ analysisJson =
 
 resolvedCommentsJson : String
 resolvedCommentsJson =
-    """{"comments":[{"id":7,"rootId":7,"path":"src/greet.ts","bodyText":"This thread is resolved.","bodyHtml":"<p>This <strong>thread</strong> is resolved.</p>","author":"reviewer","avatarUrl":null,"htmlUrl":"https://github.com/example/hunker/pull/42#discussion_r7","createdAt":1786104000000,"anchor":{"_tag":"Current","line":1,"side":"RIGHT"},"resolved":true}]}"""
+    """{"comments":[{"id":7,"rootId":7,"path":"src/greet.ts","bodyText":"This thread is resolved.","bodyHtml":"<p>This <strong>thread</strong> is resolved.</p>","author":"reviewer","avatarUrl":null,"htmlUrl":"https://github.com/example/hunker/pull/42#discussion_r7","createdAt":1786104000000,"anchor":{"_tag":"Current","line":1,"side":"RIGHT"},"resolved":true,"viewerDidAuthor":true}]}"""

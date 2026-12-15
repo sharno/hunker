@@ -170,6 +170,7 @@ type ReadyMsg
     | GenerateHighlights
     | HighlightsCompleted Highlights.Request (Result ApiError Highlights.Report)
     | SelectedThread ReviewComment
+    | ChangedThreadFilter Collaboration.ThreadFilter
     | LoadedActivity Session.Id Activity.Activity
     | ActivityFailed Session.Id ApiError
     | ViewedResult Session.Id String (Result ApiError Bool)
@@ -1077,13 +1078,16 @@ updateReady settings msg ready model =
                 []
             )
 
-        SelectedThread root ->
+        ChangedThreadFilter filter ->
+            mapPull (Collaboration.setThreadFilter filter)
+
+        SelectedThread comment ->
             let
                 selected =
-                    Route.selectFile root.path model.location
+                    Route.selectFile comment.path model.location
 
                 next =
-                    { selected | target = Just (Comment root.id) }
+                    { selected | target = Just (Comment comment.id) }
             in
             if next == model.location then
                 withoutChanges (land next ready model)
@@ -1479,18 +1483,18 @@ runShortcut settings command ready model =
             case ready.kind of
                 PullReview collaboration ->
                     let
-                        roots =
-                            Collaboration.openThreads collaboration
+                        matches =
+                            Navigator.discussions ready.sidebar collaboration
 
                         current =
                             case model.location.target of
                                 Just (Comment id) ->
-                                    roots |> List.filter (.id >> (==) id) |> List.head
+                                    matches |> List.filter (.thread >> Collaboration.containsComment id) |> List.head
 
                                 _ ->
                                     Nothing
                     in
-                    neighbour direction current roots |> Maybe.map (SelectedThread >> again) |> Maybe.withDefault (unchanged model)
+                    neighbour direction current matches |> Maybe.map (.comment >> SelectedThread >> again) |> Maybe.withDefault (unchanged model)
 
                 ChangeReview ->
                     unchanged model
@@ -2716,13 +2720,13 @@ reviewWorkspace settings reviewLocation ready =
                     [ header [] [ strong [] [ text "Changed files" ], span [ class "count-badge" ] [ text (String.fromInt (List.length ready.document.files)) ] ]
                     , Html.map ReadyMsg
                         (Navigator.view
-                            { select = SelectedSidebar, jump = \location_ -> SelectedLine location_.path location_.side location_.line, comment = SelectedThread }
+                            { select = SelectedSidebar, jump = \location_ -> SelectedLine location_.path location_.side location_.line, comment = SelectedThread, filterThreads = ChangedThreadFilter }
                             ready.sidebar
                             (Analysis.status ready.analysis)
                             (FileIndex.navigation (Analysis.files ready.analysis))
                             (case ready.kind of
                                 PullReview collaboration ->
-                                    Just (Collaboration.openThreads collaboration)
+                                    Just collaboration
 
                                 ChangeReview ->
                                     Nothing

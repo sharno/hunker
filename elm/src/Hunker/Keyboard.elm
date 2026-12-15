@@ -253,8 +253,8 @@ refresh =
 pullBindings : List Binding
 pullBindings =
     [ { keys = Key "o", command = Review ShowConversation, description = "Show the conversation" }
-    , { keys = Key ".", command = Review NextThread, description = "Next unresolved thread" }
-    , { keys = Key ",", command = Review PreviousThread, description = "Previous unresolved thread" }
+    , { keys = Key ".", command = Review NextThread, description = "Next thread in the current filter" }
+    , { keys = Key ",", command = Review PreviousThread, description = "Previous thread in the current filter" }
     , { keys = Key "c", command = Review ShowCommits, description = "Show the commits" }
     , { keys = Key "d", command = Review ShowDescription, description = "Show the pull request description" }
     ]

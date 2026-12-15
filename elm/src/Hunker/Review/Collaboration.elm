@@ -6,6 +6,7 @@ module Hunker.Review.Collaboration exposing
     , InlineRequest
     , InlineSubmission
     , Model
+    , Participation(..)
     , ReplyDraft(..)
     , ReplyRequest
     , ReplySubmission
@@ -15,6 +16,9 @@ module Hunker.Review.Collaboration exposing
     , ReviewRequest
     , ReviewSubmission
     , Thread
+    , ThreadFilter
+    , ThreadMatch
+    , ThreadStatus(..)
     , Work(..)
     , activity
     , activityFailed
@@ -34,6 +38,8 @@ module Hunker.Review.Collaboration exposing
     , commits
     , commitsFailed
     , commitsLoaded
+    , containsComment
+    , defaultFilter
     , detachedThreads
     , fileState
     , finishResolution
@@ -45,9 +51,9 @@ module Hunker.Review.Collaboration exposing
     , isThreadCollapsed
     , landing
     , mapLanding
+    , matchingThreads
     , noFileState
     , openInline
-    , openThreads
     , pull
     , readingActivity
     , refreshActivity
@@ -66,9 +72,11 @@ module Hunker.Review.Collaboration exposing
     , revisionFailed
     , revisionLoaded
     , session
+    , setThreadFilter
     , snapshot
     , startLanding
     , submitInline
+    , threadFilter
     , threadsAt
     , toggleThread
     , unresolved
@@ -110,6 +118,7 @@ type alias Details =
     , commits : Read (List PullCommit)
     , revision : Read Revision
     , comments : Read ()
+    , threadFilter : ThreadFilter
     , files : Dict String FileState
     , review : ReviewDraft
     , landing : Landing.Model
@@ -137,6 +146,25 @@ type alias FileThreads =
     , right : Dict Int (List Thread)
     , detached : List Thread
     }
+
+
+type ThreadStatus
+    = AllThreads
+    | Unresolved
+    | Resolved
+
+
+type Participation
+    = Everyone
+    | Mine
+
+
+type alias ThreadFilter =
+    { status : ThreadStatus, participation : Participation }
+
+
+type alias ThreadMatch =
+    { thread : Thread, comment : ReviewComment }
 
 
 type alias Thread =
@@ -221,6 +249,7 @@ init sessionId pullRequest =
         , commits = Unread
         , revision = Unread
         , comments = Unread
+        , threadFilter = defaultFilter
         , files = Dict.empty
         , review = DraftingReview "" Nothing
         , landing = Landing.init sessionId pullRequest
@@ -724,19 +753,69 @@ revealComment id ((Model details) as model) =
     details.files
         |> Dict.values
         |> List.concatMap (\(FileState file) -> allThreads file.threads)
-        |> List.filter (\thread -> thread.root.id == id || List.any (.id >> (==) id) thread.replies)
+        |> List.filter (containsComment id)
         |> List.head
         |> Maybe.map (\{ root } -> ( root, updateFile root.path (\file -> { file | collapsed = Set.remove root.id file.collapsed }) model ))
+
+
+containsComment : Int -> Thread -> Bool
+containsComment id thread =
+    thread.root.id == id || List.any (.id >> (==) id) thread.replies
+
+
+defaultFilter : ThreadFilter
+defaultFilter =
+    { status = Unresolved, participation = Everyone }
+
+
+threadFilter : Model -> ThreadFilter
+threadFilter (Model details) =
+    details.threadFilter
+
+
+setThreadFilter : ThreadFilter -> Model -> Model
+setThreadFilter filter (Model details) =
+    Model { details | threadFilter = filter }
+
+
+{-| Keep each conversation once. A participant who replied to someone
+else's thread should land on their own comment, even after resolution.
+-}
+matchingThreads : ThreadFilter -> Model -> List ThreadMatch
+matchingThreads filter (Model details) =
+    let
+        matches { root } =
+            case filter.status of
+                AllThreads ->
+                    True
+
+                Unresolved ->
+                    not root.resolved
+
+                Resolved ->
+                    root.resolved
+
+        preview thread =
+            case filter.participation of
+                Everyone ->
+                    Just (ThreadMatch thread thread.root)
+
+                Mine ->
+                    (thread.root :: thread.replies)
+                        |> List.filter .viewerDidAuthor
+                        |> List.head
+                        |> Maybe.map (ThreadMatch thread)
+    in
+    details.files
+        |> Dict.values
+        |> List.concatMap (\(FileState file) -> allThreads file.threads)
+        |> List.filter matches
+        |> List.filterMap preview
 
 
 unresolved : FileState -> List ReviewComment
 unresolved (FileState file) =
     allThreads file.threads |> List.map .root |> List.filter (.resolved >> not)
-
-
-openThreads : Model -> List ReviewComment
-openThreads (Model details) =
-    details.files |> Dict.values |> List.concatMap unresolved
 
 
 type alias ResolutionRequest =

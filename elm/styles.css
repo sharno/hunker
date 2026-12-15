@@ -1443,6 +1443,34 @@
     @apply border-[#fd8c73] font-semibold;
   }
 
+  .thread-controls {
+    @apply flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-line px-3 py-2;
+  }
+  .thread-status {
+    @apply flex flex-1;
+  }
+  .thread-controls button {
+    @apply btn btn-sm;
+  }
+  .thread-status button {
+    @apply flex-1 rounded-none bg-white first:rounded-l-md last:rounded-r-md;
+  }
+  .thread-status button + button {
+    @apply -ml-px;
+  }
+  .thread-status button[aria-pressed="true"] {
+    @apply z-10 border-accent bg-accent text-white hover:bg-accent;
+  }
+  .thread-controls .thread-mine[aria-pressed="true"] {
+    @apply border-accent-border bg-accent-muted text-accent hover:bg-accent-muted;
+  }
+  .thread-jump {
+    @apply border-b border-line-muted;
+  }
+  .thread-jump small {
+    @apply ml-2 inline-block rounded-full border border-line px-1.5 text-xs font-medium;
+  }
+
   .review-overview,
   .commits-view {
     @apply mx-auto w-full min-w-0 max-w-[1248px] p-6 text-sm;

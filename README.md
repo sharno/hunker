@@ -145,9 +145,11 @@ It assumes the default port, 5173; edit the URL if you run Hunker elsewhere.
 
 ![A review thread on a diff line, with a reply box](docs/screenshots/conversation.png)
 
-- Use **Threads** to jump to unresolved conversations. Hunks with open
-  discussions stay expanded by default. Reply, resolve, reopen, comment, approve
-  or request changes from Hunker.
+- **Threads** starts with unresolved conversations. Choose **All** or
+  **Resolved** to see closed discussions. **Mine** limits any filter to threads
+  you started or replied to. Selecting a match opens your comment in the diff.
+- Hunks with open discussions stay expanded by default. Reply, resolve, reopen,
+  comment, approve or request changes from Hunker.
 - Merge, squash, or rebase a PR, add it to the merge queue, or turn on
   auto-merge, as `gh pr merge` does. Every merge is pinned to the head you
   reviewed, so GitHub refuses it if the branch moved.
@@ -214,7 +216,7 @@ buttons include Shift.
 | `j` / `k`                   | Next / previous file                                    |
 | Right / Left or `n` / `p`   | Next / previous hunk                                    |
 | `]` / `[`                   | Next / previous unreviewed file                         |
-| `.` / `,`                   | Next / previous unresolved thread                       |
+| `.` / `,`                   | Next / previous thread in the current filter            |
 | `}` / `{`                   | Next / previous changed function                        |
 | `'` / `;`                   | Next / previous matching diff line                      |
 | `h` / `H`                   | Deterministic / local AI highlights                     |

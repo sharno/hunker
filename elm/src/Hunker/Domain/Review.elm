@@ -238,6 +238,7 @@ type alias ReviewComment =
     , createdAt : Time.Posix
     , anchor : CommentAnchor
     , resolved : Bool
+    , viewerDidAuthor : Bool
     }
 
 
@@ -599,6 +600,7 @@ commentDecoder =
         |> andMap (Decode.field "createdAt" Hunker.Decode.posix)
         |> andMap (Decode.field "anchor" commentAnchorDecoder)
         |> andMap (Decode.field "resolved" Decode.bool)
+        |> andMap (Decode.field "viewerDidAuthor" Decode.bool)
 
 
 commentAnchorDecoder : Decoder CommentAnchor

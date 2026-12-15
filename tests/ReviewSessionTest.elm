@@ -14,7 +14,7 @@ import Hunker.Domain.Settings exposing (AnalysisOptions, Feature(..), HighlightM
 import Hunker.Domain.Source as Source
 import Hunker.Remote exposing (Remote(..))
 import Hunker.Review.Analysis as Analysis
-import Hunker.Review.Collaboration as Collaboration exposing (Inline(..), ReplyDraft(..))
+import Hunker.Review.Collaboration as Collaboration exposing (Inline(..), Participation(..), ReplyDraft(..), ThreadStatus(..))
 import Hunker.Review.DiffView as DiffView
 import Hunker.Review.FileIndex as FileIndex
 import Hunker.Review.Highlights as Highlights
@@ -156,6 +156,40 @@ suite =
                                     , \_ -> Expect.equal [ ( path, error ) ] (DiffView.saveErrors failed)
                                     ]
                                     ()
+        , test "status and participation filter whole threads, including my replies, once" <|
+            \() ->
+                withSessions <|
+                    \session _ ->
+                        let
+                            myReply id =
+                                let
+                                    response =
+                                        reply id firstComment.id firstComment.path
+                                in
+                                { response | viewerDidAuthor = True }
+
+                            loaded =
+                                loadedCollaboration session
+                                    [ { firstComment | resolved = True, anchor = OutdatedLines (Target.single Diff.NewSide 1) }
+                                    , myReply 12
+                                    , myReply 13
+                                    , { secondComment | viewerDidAuthor = True }
+                                    , comment 33 "src/third.elm"
+                                    ]
+
+                            ids status participation =
+                                Collaboration.matchingThreads { status = status, participation = participation } loaded
+                                    |> List.map (.comment >> .id)
+                        in
+                        Expect.equal
+                            [ [ 11, 22, 33 ], [ 22, 33 ], [ 11 ], [ 12, 22 ], [ 22 ], [ 12 ] ]
+                            [ ids AllThreads Everyone
+                            , ids Unresolved Everyone
+                            , ids Resolved Everyone
+                            , ids AllThreads Mine
+                            , ids Unresolved Mine
+                            , ids Resolved Mine
+                            ]
         , test "only the active request resolves a thread and reopening reveals its replies" <|
             \() ->
                 withSessions <|
@@ -182,10 +216,10 @@ suite =
                                         Expect.all
                                             [ \_ -> Expect.equal Nothing (toggle sending)
                                             , \_ -> Expect.equal (loaded second) (Collaboration.finishResolution request (Ok True) (loaded second))
-                                            , \_ -> Expect.equal [] (Collaboration.openThreads done)
+                                            , \_ -> Expect.equal [] (Collaboration.matchingThreads Collaboration.defaultFilter done |> List.map .comment)
                                             , \_ -> Expect.equal Activity.Reopen reopen.action
                                             , \_ -> Expect.equal opening (Collaboration.finishResolution request (Ok True) opening)
-                                            , \_ -> Expect.equal [ firstComment ] (Collaboration.openThreads restored)
+                                            , \_ -> Expect.equal [ firstComment ] (Collaboration.matchingThreads Collaboration.defaultFilter restored |> List.map .comment)
                                             , \_ -> Expect.equal False (Collaboration.isThreadCollapsed 11 (Collaboration.fileState firstComment.path restored))
                                             ]
                                             ()
@@ -561,6 +595,7 @@ reply id rootId path =
     , createdAt = Time.millisToPosix 0
     , anchor = OnLines (Target.single Diff.NewSide 1)
     , resolved = False
+    , viewerDidAuthor = False
     }
 
 

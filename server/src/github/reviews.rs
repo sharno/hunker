@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use futures::{StreamExt, stream};
+use futures::{TryStreamExt, stream};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -8,16 +8,16 @@ use crate::{
     types::{LineNumber, NonEmptyText, Oid, RelativePath, Timestamp},
 };
 
-use super::{GitHub, PullTarget};
+use super::{GitHub, PullTarget, review_requests::Account};
 
 const COMMENT_PAGE_SIZE: usize = 100;
 const MAX_COMMENT_PAGES: usize = 30;
 
-const REVIEW_THREADS_QUERY: &str = "query HunkerReviewThreads($owner: String!, $repo: String!, $number: Int!, $cursor: String) { repository(owner: $owner, name: $repo) { pullRequest(number: $number) { reviewThreads(first: 100, after: $cursor) { nodes { id isResolved viewerCanResolve viewerCanUnresolve comments(first: 1) { nodes { fullDatabaseId } } } pageInfo { hasNextPage endCursor } } } } }";
+const REVIEW_THREADS_QUERY: &str = "query HunkerReviewThreads($owner: String!, $repo: String!, $number: Int!, $cursor: String) { viewer { login } repository(owner: $owner, name: $repo) { pullRequest(number: $number) { reviewThreads(first: 100, after: $cursor) { nodes { id isResolved viewerCanResolve viewerCanUnresolve comments(first: 1) { nodes { fullDatabaseId } } } pageInfo { hasNextPage endCursor } } } } }";
 
 impl GitHub {
     pub async fn review_comments(&self, target: &PullTarget) -> AppResult<Vec<ReviewComment>> {
-        let (values, resolutions) = futures::try_join!(
+        let (values, threads) = futures::try_join!(
             self.paged::<ReviewCommentResponse>(
                 super::transport::FULL,
                 |page| {
@@ -33,30 +33,33 @@ impl GitHub {
         )?;
         Ok(values
             .into_iter()
-            .map(|value| ReviewComment::new(value, &resolutions))
+            .map(|value| ReviewComment::new(value, CommentSource::Existing(&threads)))
             .collect())
     }
 
-    async fn resolutions(&self, target: &PullTarget) -> AppResult<HashMap<CommentId, Thread>> {
-        let pages = stream::unfold(Some(None::<String>), |cursor| async move {
-            let cursor = cursor?;
-            let page = self.thread_page(target, cursor.as_deref()).await;
-            let next = match &page {
-                Ok(Some(threads)) if threads.page_info.has_next_page => {
-                    threads.page_info.end_cursor.clone().map(Some)
-                }
-                Ok(_) | Err(_) => None,
+    async fn resolutions(&self, target: &PullTarget) -> AppResult<ReviewThreads> {
+        let (viewer, first) = self.thread_page(target, None).await?;
+        let pages = stream::try_unfold(first, |page| async move {
+            let Some(threads) = page else {
+                return Ok::<_, AppError>(None);
             };
-            Some((page, next))
+            let next = match (
+                threads.page_info.has_next_page,
+                threads.page_info.end_cursor,
+            ) {
+                (true, Some(cursor)) => self.thread_page(target, Some(&cursor)).await?.1,
+                (true, None) => {
+                    return Err(AppError::upstream("GitHub omitted the next thread cursor."));
+                }
+                (false, _) => None,
+            };
+            Ok(Some((threads.nodes, next)))
         })
-        .collect::<Vec<_>>()
-        .await;
-        Ok(pages
-            .into_iter()
-            .collect::<AppResult<Vec<_>>>()?
+        .try_collect::<Vec<_>>()
+        .await?;
+        let by_root = pages
             .into_iter()
             .flatten()
-            .flat_map(|threads| threads.nodes)
             .filter_map(|thread| {
                 let root = thread
                     .comments
@@ -67,15 +70,16 @@ impl GitHub {
                     .id()?;
                 Some((root, thread))
             })
-            .collect())
+            .collect();
+        Ok(ReviewThreads { viewer, by_root })
     }
 
-    /// Returns `None` when GitHub no longer exposes the pull request's threads.
+    /// The viewer is available even when GitHub no longer exposes the PR's threads.
     async fn thread_page(
         &self,
         target: &PullTarget,
         cursor: Option<&str>,
-    ) -> AppResult<Option<Threads>> {
+    ) -> AppResult<(Account, Option<Threads>)> {
         let body = GraphQlRequest {
             query: REVIEW_THREADS_QUERY,
             variables: ThreadVariables {
@@ -91,11 +95,13 @@ impl GitHub {
             .json()
             .await
             .map_err(|_| AppError::upstream("GitHub returned malformed review thread data."))?;
-        Ok(page
-            .data
-            .repository
-            .and_then(|repository| repository.pull_request)
-            .map(|pull| pull.review_threads))
+        Ok((
+            page.data.viewer,
+            page.data
+                .repository
+                .and_then(|repository| repository.pull_request)
+                .map(|pull| pull.review_threads),
+        ))
     }
 
     pub async fn set_resolution(
@@ -120,6 +126,7 @@ impl GitHub {
         // node on this PR, so a stale or foreign id cannot change a thread.
         let threads = self.resolutions(target).await?;
         let thread = threads
+            .by_root
             .get(&root)
             .ok_or_else(|| AppError::conflict("This thread is no longer on the pull request."))?;
         if thread.is_resolved == (action == Resolution::Resolve) {
@@ -163,7 +170,7 @@ impl GitHub {
                 },
             )
             .await?;
-        Ok(ReviewComment::new(value, &HashMap::new()))
+        Ok(ReviewComment::new(value, CommentSource::Posted))
     }
 
     pub async fn create_comment(&self, comment: &InlineComment) -> AppResult<ReviewComment> {
@@ -183,7 +190,7 @@ impl GitHub {
                 },
             )
             .await?;
-        Ok(ReviewComment::new(value, &HashMap::new()))
+        Ok(ReviewComment::new(value, CommentSource::Posted))
     }
 
     pub(super) async fn require_head(&self, target: &PullTarget, expected: &Oid) -> AppResult<()> {
@@ -367,6 +374,7 @@ pub struct ReviewComment {
     pub created_at: Timestamp,
     pub anchor: CommentAnchor,
     pub resolved: bool,
+    pub viewer_did_author: bool,
 }
 
 /// Where a review comment sits. GitHub keeps a comment's original position
@@ -434,9 +442,33 @@ impl CommentAnchor {
     }
 }
 
+struct ReviewThreads {
+    viewer: Account,
+    by_root: HashMap<CommentId, Thread>,
+}
+
+#[derive(Clone, Copy)]
+enum CommentSource<'a> {
+    Posted,
+    Existing(&'a ReviewThreads),
+}
+
 impl ReviewComment {
-    fn new(value: ReviewCommentResponse, resolutions: &HashMap<CommentId, Thread>) -> Self {
+    fn new(value: ReviewCommentResponse, source: CommentSource<'_>) -> Self {
         let root_id = value.in_reply_to_id.unwrap_or(value.id);
+        let (resolved, viewer_did_author) = match source {
+            CommentSource::Posted => (false, true),
+            CommentSource::Existing(threads) => (
+                threads
+                    .by_root
+                    .get(&root_id)
+                    .is_some_and(|thread| thread.is_resolved),
+                value
+                    .user
+                    .as_ref()
+                    .is_some_and(|user| user.login.eq_ignore_ascii_case(&threads.viewer.login)),
+            ),
+        };
         let (author, avatar_url) = match value.user {
             Some(user) => (user.login, user.avatar_url),
             None => ("GitHub user".to_owned(), None),
@@ -459,9 +491,8 @@ impl ReviewComment {
                 value.start_line.zip(value.start_side),
                 value.original_start_line.zip(value.start_side),
             ),
-            resolved: resolutions
-                .get(&root_id)
-                .is_some_and(|thread| thread.is_resolved),
+            resolved,
+            viewer_did_author,
         }
     }
 }
@@ -545,6 +576,7 @@ struct ThreadsResponse {
 
 #[derive(Deserialize)]
 struct ThreadsData {
+    viewer: Account,
     repository: Option<ThreadsRepository>,
 }
 
@@ -614,6 +646,35 @@ struct PageInfo {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mine_uses_the_viewer_for_loaded_comments_and_includes_new_posts() {
+        let threads = ReviewThreads {
+            viewer: Account {
+                login: "Reviewer".to_owned(),
+            },
+            by_root: HashMap::new(),
+        };
+        let comment = |login: Option<&str>| {
+            serde_json::from_value(serde_json::json!({
+                "id": 11, "in_reply_to_id": 10, "path": "src/main.rs",
+                "body_text": "Agreed", "body_html": "<p>Agreed</p>",
+                "html_url": "https://github.com/example/repo/pull/1#discussion_r11",
+                "created_at": "2026-08-10T12:00:00Z",
+                "user": login.map(|login| serde_json::json!({ "login": login })),
+            }))
+            .unwrap()
+        };
+        let mine = |login| {
+            ReviewComment::new(comment(login), CommentSource::Existing(&threads)).viewer_did_author
+        };
+        assert!(mine(Some("reviewer")));
+        assert!(!mine(Some("author")));
+        assert!(!mine(None));
+        assert!(
+            ReviewComment::new(comment(Some("reviewer")), CommentSource::Posted).viewer_did_author
+        );
+    }
 
     #[test]
     fn every_review_action_is_pinned() {
