@@ -93,7 +93,7 @@ jobs:
             [[ "$(file package/hunker)" == *static* ]]
           else
             arch=${TARGET%%-*}
-            lipo -verify_arch "${arch/aarch64/arm64}" package/hunker
+            lipo package/hunker -verify_arch "${arch/aarch64/arm64}"
             [[ "$(otool -L package/hunker)" != */nix/store/* ]]
           fi
           mkdir dist
