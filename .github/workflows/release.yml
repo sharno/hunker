@@ -1,88 +1,76 @@
-# Pushing a vX.Y.Z tag that matches server/Cargo.toml builds a self-contained
-# `hunker` binary per platform, publishes them as a GitHub release, and points
-# the sharno/homebrew-tap formula at them. The release also carries the
-# extension as a zip ready to upload to the Chrome Web Store.
 name: Release
 
 on:
   push:
     tags: ["v*"]
+  # Manual runs exercise the full promotion path without publishing.
+  workflow_dispatch:
 
 permissions:
   contents: write
+  actions: read
+  checks: read
 
 jobs:
-  build:
-    name: Build ${{ matrix.target }}
-    strategy:
-      matrix:
-        include:
-          - { target: aarch64-apple-darwin, runner: macos-15 }
-          - { target: x86_64-apple-darwin, runner: macos-15 }
-          - { target: aarch64-unknown-linux-gnu, runner: ubuntu-22.04-arm }
-          - { target: x86_64-unknown-linux-gnu, runner: ubuntu-22.04 }
-    runs-on: ${{ matrix.runner }}
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-      - uses: oven-sh/setup-bun@v2
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.target }}
-      - run: bun install --frozen-lockfile
-      - name: Check the tag matches every version
-        run: |
-          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "hunker") | .version')
-          test "$GITHUB_REF_NAME" = "v$version"
-          test "$(jq -r .version extension/manifest.json)" = "$version"
-          test "$(jq -r .version package.json)" = "$version"
-      - run:
-          cargo build --release --locked -p hunker --target ${{ matrix.target }}
-      - run: bun run extension:build
-      - name: Package the binary and the browser extension
-        run: |
-          mkdir package
-          cp "target/${{ matrix.target }}/release/hunker" package/
-          cp -R extension/dist package/extension
-          tar -czf "hunker-$GITHUB_REF_NAME-${{ matrix.target }}.tar.gz" -C package hunker extension
-      - uses: actions/upload-artifact@v7
-        with:
-          name: ${{ matrix.target }}
-          path: hunker-*.tar.gz
-          if-no-files-found: error
-
   release:
-    needs: build
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
-      - uses: actions/download-artifact@v8
-        with:
-          path: dist
-          merge-multiple: true
-      - run: bun install --frozen-lockfile
-      - name: Package the extension for the Chrome Web Store
-        run: |
-          bun run extension:build
-          (cd extension/dist && zip -qr "$GITHUB_WORKSPACE/dist/hunker-extension-$GITHUB_REF_NAME.zip" .)
-      - name: Publish the GitHub release
+      - name: Find the main build for this exact commit
+        id: build
+        timeout-minutes: 45
         env:
           GH_TOKEN: ${{ github.token }}
-        run:
-          gh release create "$GITHUB_REF_NAME" dist/*.tar.gz dist/*.zip
-          --verify-tag --generate-notes
+        run: |
+          tag="v$(jq -r .version package.json)"
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            test "$GITHUB_REF_NAME" = "$tag"
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          # The tag can arrive before the main push has registered its run.
+          for _ in {1..12}; do
+            run=$(gh run list --workflow build.yml --branch main --commit "$(git rev-parse HEAD)" \
+              --json databaseId,event --jq '[.[] | select(.event == "push" or .event == "workflow_dispatch")][0].databaseId // empty')
+            if [[ -n "$run" ]]; then break; fi
+            sleep 5
+          done
+          if [[ -z "$run" ]]; then
+            echo "::error::No matching main build. Run Build on this commit before releasing."
+            exit 1
+          fi
+          gh run watch "$run" --exit-status --interval 10 --compact
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.build.outputs.run }}
+          pattern: hunker-*
+          merge-multiple: true
+          path: dist
+      - name: Check the release files and render Homebrew formula
+        env:
+          TAG: ${{ steps.build.outputs.tag }}
+        run: |
+          (cd dist && sha256sum --check --strict ./*.sha256)
+          unzip -tq "dist/hunker-extension-$TAG.zip"
+          bun scripts/homebrew-formula.ts "$TAG" dist > hunker.rb
+      - name: Publish the verified build
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/*.tar.gz dist/*.zip --verify-tag --generate-notes
       - uses: actions/checkout@v7
+        if: github.event_name == 'push'
         with:
           repository: sharno/homebrew-tap
           ssh-key: ${{ secrets.TAP_DEPLOY_KEY }}
           path: tap
       - name: Point the Homebrew formula at the release
+        if: github.event_name == 'push'
         run: |
-          mkdir -p tap/Formula
-          bun scripts/homebrew-formula.ts "$GITHUB_REF_NAME" dist > tap/Formula/hunker.rb
+          mv hunker.rb tap/Formula/hunker.rb
           git -C tap config user.name "github-actions[bot]"
           git -C tap config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git -C tap add Formula/hunker.rb

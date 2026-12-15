@@ -1,7 +1,7 @@
 //! Rust-generated JSON payloads that Elm decoder tests consume, so the wire
 //! format cannot drift between the two languages unnoticed.
 
-use std::{fs, path::PathBuf, sync::Arc};
+use std::{fs, path::Path, sync::Arc};
 
 use serde::Serialize;
 
@@ -41,20 +41,13 @@ use crate::{
     updates::{Method, Report},
 };
 
-fn fixture_path() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../elm/src/Hunker/Generated/ContractFixtures.elm")
-}
-
-pub fn write() -> AppResult<()> {
-    let path = fixture_path();
-    fs::write(&path, render()?)
+pub fn write(path: &Path) -> AppResult<()> {
+    fs::write(path, render()?)
         .map_err(|error| AppError::internal(format!("Could not write contract fixtures: {error}")))
 }
 
-pub fn check() -> AppResult<()> {
-    let path = fixture_path();
-    let actual = fs::read_to_string(&path).map_err(|error| {
+pub fn check(path: &Path) -> AppResult<()> {
+    let actual = fs::read_to_string(path).map_err(|error| {
         AppError::internal(format!(
             "Could not read {}: {error}. Run bun run contracts:write.",
             path.display()

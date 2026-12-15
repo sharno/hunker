@@ -18,10 +18,10 @@ use tokio::{
     sync::{Mutex, watch},
 };
 
-use crate::error::{AppError, AppResult};
-
-const CURRENT: &str = env!("CARGO_PKG_VERSION");
-const TARGET: &str = env!("HUNKER_TARGET");
+use crate::{
+    Build,
+    error::{AppError, AppResult},
+};
 
 #[derive(Deserialize)]
 struct Release {
@@ -66,7 +66,7 @@ enum Installation {
 }
 
 impl Installation {
-    fn detect(exe: &Path) -> Self {
+    fn detect(exe: &Path, target: &str) -> Self {
         if let Some(prefix) = exe.ancestors().nth(5)
             && exe.starts_with(prefix.join("Cellar/hunker"))
         {
@@ -76,7 +76,7 @@ impl Installation {
         if exe.file_name().is_some_and(|name| name == "hunker")
             && !exe.ancestors().any(|dir| dir.ends_with("target"))
             && matches!(
-                TARGET,
+                target,
                 "aarch64-apple-darwin"
                     | "x86_64-apple-darwin"
                     | "aarch64-unknown-linux-gnu"
@@ -100,6 +100,7 @@ impl Installation {
 
 #[derive(Clone)]
 pub struct Updater {
+    build: Build,
     client: reqwest::Client,
     installation: Arc<Installation>,
     cache: Arc<Mutex<Option<(Instant, Report)>>>,
@@ -107,9 +108,9 @@ pub struct Updater {
 }
 
 impl Updater {
-    pub fn new() -> AppResult<Self> {
+    pub fn new(build: Build) -> AppResult<Self> {
         let client = reqwest::Client::builder()
-            .user_agent(concat!("hunker/", env!("CARGO_PKG_VERSION")))
+            .user_agent(format!("hunker/{}", build.version))
             .https_only(true)
             .timeout(Duration::from_secs(120))
             .build()
@@ -119,8 +120,9 @@ impl Updater {
             .and_then(fs::canonicalize)
             .map_err(local)?;
         Ok(Self {
+            build,
             client,
-            installation: Arc::new(Installation::detect(&exe)),
+            installation: Arc::new(Installation::detect(&exe, build.target)),
             cache: Arc::default(),
             restart: watch::Sender::new(None),
         })
@@ -152,7 +154,11 @@ impl Updater {
         {
             return Ok(report.clone());
         }
-        let report = report(&self.release().await?.tag_name, self.installation.method())?;
+        let report = report(
+            self.build.version,
+            &self.release().await?.tag_name,
+            self.installation.method(),
+        )?;
         *cache = Some((Instant::now(), report.clone()));
         Ok(report)
     }
@@ -166,8 +172,11 @@ impl Updater {
             return Err(AppError::conflict("Hunker is restarting."));
         }
         let release = self.release().await?;
-        let Report::Available { latest, .. } =
-            report(&release.tag_name, self.installation.method())?
+        let Report::Available { latest, .. } = report(
+            self.build.version,
+            &release.tag_name,
+            self.installation.method(),
+        )?
         else {
             return Err(stale());
         };
@@ -199,7 +208,7 @@ impl Updater {
                 path
             }
             Installation::Binary(path) => {
-                let name = format!("hunker-v{latest}-{TARGET}.tar.gz");
+                let name = format!("hunker-v{latest}-{}.tar.gz", self.build.target);
                 let digest = release
                     .assets
                     .iter()
@@ -236,20 +245,23 @@ impl Updater {
     }
 }
 
-fn report(tag: &str, method: Method) -> AppResult<Report> {
+fn report(current: &'static str, tag: &str, method: Method) -> AppResult<Report> {
     let latest = tag
         .strip_prefix('v')
         .and_then(|value| Version::parse(value).ok())
         .filter(|version| version.pre.is_empty() && version.build.is_empty())
         .ok_or_else(|| AppError::upstream("Invalid Hunker release version."))?;
-    if latest > Version::parse(CURRENT).expect("Cargo version") {
+    if latest
+        > Version::parse(current)
+            .map_err(|_| AppError::internal("Invalid Hunker build version."))?
+    {
         Ok(Report::Available {
-            current: CURRENT,
+            current,
             latest,
             method,
         })
     } else {
-        Ok(Report::Current { current: CURRENT })
+        Ok(Report::Current { current })
     }
 }
 
@@ -317,18 +329,18 @@ mod tests {
 
     #[test]
     fn stable_upgrades_only() {
-        for tag in ["v0.0.1".to_owned(), format!("v{CURRENT}")] {
+        for tag in ["v0.0.1", "v1.0.0"] {
             assert!(matches!(
-                report(&tag, Method::Binary),
+                report("1.0.0", tag, Method::Binary),
                 Ok(Report::Current { .. })
             ));
         }
         assert!(matches!(
-            report("v100.0.0", Method::Binary),
+            report("1.0.0", "v100.0.0", Method::Binary),
             Ok(Report::Available { .. })
         ));
         for tag in ["v1.0.0-rc", "v9.9.9/extra", "latest"] {
-            assert!(report(tag, Method::Binary).is_err());
+            assert!(report("1.0.0", tag, Method::Binary).is_err());
         }
     }
 
@@ -342,7 +354,10 @@ mod tests {
             ("/Users/me/.local/bin/hunker", Method::Binary),
             ("/src/hunker/target/release/hunker", Method::Manual),
         ] {
-            assert_eq!(Installation::detect(Path::new(path)).method(), method);
+            assert_eq!(
+                Installation::detect(Path::new(path), "aarch64-apple-darwin").method(),
+                method
+            );
         }
     }
 

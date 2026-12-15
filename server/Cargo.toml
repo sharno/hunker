@@ -5,49 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-ast-grep-core = "0.45.0"
-ast-grep-language = { version = "0.45.0", default-features = false, features = [
-  "tree-sitter-hcl",
-  "tree-sitter-javascript",
-  "tree-sitter-python",
-  "tree-sitter-rust",
-  "tree-sitter-typescript",
-] }
-tree-sitter = "0.26.11"
-tree-sitter-hcl = "1.1.0"
-tree-sitter-javascript = "0.25.0"
-tree-sitter-python = "0.25.0"
-tree-sitter-rust = "0.24.2"
-tree-sitter-typescript = "0.23.2"
-axum = { version = "0.8.9", features = ["json"] }
-dirs = "6.0.0"
-futures = "0.3.31"
-fff-search = "0.10.2-nightly.fde8c52"
-percent-encoding = "2.3.2"
-regex = "1.12.2"
-reqwest = { version = "0.13.1", default-features = false, features = [
-  "json",
-  "rustls",
-] }
-serde = { version = "1.0.228", features = ["derive", "rc"] }
-serde_json = "1.0.149"
-tempfile = "3.23.0"
-thiserror = "2.0.18"
-time = { version = "0.3.55", features = ["parsing"] }
-tokio = { version = "1.49.0", features = ["full"] }
-tower-http = { version = "0.6.8", features = ["trace"] }
-tracing = "0.1.44"
-tracing-subscriber = { version = "0.3.22", features = ["env-filter"] }
-url = "2.5.8"
-similar = "2"
-sha2 = "0.10"
-semver = { version = "1.0.28", features = ["serde"] }
-flate2 = "1.1.11"
-tar = "0.4.46"
-schemars = "1"
-
-[dev-dependencies]
-pretty_assertions = "1.4.1"
+hunker-core = { path = "src" }
 
 [lints]
 workspace = true

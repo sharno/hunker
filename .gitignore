@@ -32,6 +32,8 @@ yarn-error.log*
 /dist/
 /elm-stuff/
 /target/
+/result
+/result-*
 /outputs/
 /work/
 /extension/dist/

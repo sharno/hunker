@@ -1,0 +1,110 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: oven-sh/setup-bun@v2
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          cache-workspace-crates: true
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.elm
+            ~/.cache/ms-playwright
+          key: browser-${{ hashFiles('bun.lock', 'elm.json') }}
+      - run: bun install --frozen-lockfile
+      - run: bun run --parallel format:check typecheck lint
+      - run: bun run test
+      - run: bun x playwright install chromium
+      - run: bun run test:integration
+
+  build:
+    name: Build ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: aarch64-apple-darwin, runner: macos-15, package: default }
+          - { target: x86_64-apple-darwin, runner: macos-15, package: intel }
+          - {
+              target: aarch64-unknown-linux-gnu,
+              runner: ubuntu-22.04-arm,
+              package: default,
+            }
+          - {
+              target: x86_64-unknown-linux-gnu,
+              runner: ubuntu-22.04,
+              package: default,
+            }
+    runs-on: ${{ matrix.runner }}
+    env:
+      TARGET: ${{ matrix.target }}
+      PACKAGE: ${{ matrix.package }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: nixbuild/nix-quick-install-action@e0ea8f6061c766e5c1d927cea8be769a1c5108a9 # v36
+      - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
+        if: vars.CACHIX_CACHE == ''
+        with:
+          primary-key:
+            nix-${{ matrix.target }}-${{ hashFiles('flake.*', 'nix/**',
+            'Cargo.*', 'server/**', 'elm.json', 'elm/**', 'extension/**',
+            'package.json') }}
+          restore-prefixes-first-match: nix-${{ matrix.target }}-
+          gc-max-store-size: 1G
+      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+        if: vars.CACHIX_CACHE != ''
+        with:
+          name: ${{ vars.CACHIX_CACHE }}
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+      - name: Build and retain intermediate outputs for the next commit
+        run: |
+          nix build -L ".#$PACKAGE" ".#$PACKAGE.core" ".#$PACKAGE.deps" .#assets .#extension
+          mkdir package
+          cp "$(nix path-info ".#$PACKAGE")/bin/hunker" package/
+          cp -R "$(nix path-info .#extension)" package/extension
+      - name: Verify portability and package the release
+        shell: bash
+        run: |
+          version=$(jq -r .version package.json)
+          test "$(jq -r .version package/extension/manifest.json)" = "$version"
+          test "$(package/hunker --version)" = "hunker $version"
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            [[ "$(file package/hunker)" == *static* ]]
+          else
+            arch=${TARGET%%-*}
+            lipo -verify_arch "${arch/aarch64/arm64}" package/hunker
+            [[ "$(otool -L package/hunker)" != */nix/store/* ]]
+          fi
+          mkdir dist
+          tar -czf "dist/hunker-v$version-$TARGET.tar.gz" -C package hunker extension
+          if [[ "$TARGET" == x86_64-unknown-linux-gnu ]]; then
+            (cd package/extension && zip -qr "../../dist/hunker-extension-v$version.zip" .)
+          fi
+          (cd dist && shasum -a 256 hunker-* > "$TARGET.sha256")
+      - uses: actions/upload-artifact@v7
+        with:
+          name: hunker-${{ matrix.target }}
+          path: dist/*
+          compression-level: 0
+          if-no-files-found: error

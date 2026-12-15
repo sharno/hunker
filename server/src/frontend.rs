@@ -1,8 +1,3 @@
-use axum::{
-    http::header,
-    response::{Html, IntoResponse},
-};
-
 const APPLICATION_JAVASCRIPT: &str = include_str!(concat!(env!("OUT_DIR"), "/app.js"));
 const APPLICATION_CSS: &str = include_str!(concat!(env!("OUT_DIR"), "/app.css"));
 const VIEWPORT_JAVASCRIPT: &str = include_str!("../../elm/viewport.js");
@@ -39,39 +34,14 @@ const INDEX: &str = r#"<!doctype html>
 </html>
 "#;
 
-pub async fn index() -> Html<&'static str> {
-    Html(INDEX)
-}
-
-pub async fn javascript() -> impl IntoResponse {
-    asset("text/javascript; charset=utf-8", APPLICATION_JAVASCRIPT)
-}
-
-pub async fn highlight() -> impl IntoResponse {
-    asset("text/javascript; charset=utf-8", HIGHLIGHT_JAVASCRIPT)
-}
-
-pub async fn viewport() -> impl IntoResponse {
-    asset("text/javascript; charset=utf-8", VIEWPORT_JAVASCRIPT)
-}
-
-pub async fn time() -> impl IntoResponse {
-    asset("text/javascript; charset=utf-8", TIME_JAVASCRIPT)
-}
-
-pub async fn stylesheet() -> impl IntoResponse {
-    asset("text/css; charset=utf-8", APPLICATION_CSS)
-}
-
-fn asset(content_type: &'static str, content: &'static str) -> impl IntoResponse {
-    (
-        [
-            (header::CONTENT_TYPE, content_type),
-            (header::CACHE_CONTROL, "no-cache"),
-        ],
-        content,
-    )
-}
+pub const ASSETS: hunker_core::Assets = hunker_core::Assets {
+    index: INDEX,
+    javascript: APPLICATION_JAVASCRIPT,
+    highlight: HIGHLIGHT_JAVASCRIPT,
+    viewport: VIEWPORT_JAVASCRIPT,
+    time: TIME_JAVASCRIPT,
+    stylesheet: APPLICATION_CSS,
+};
 
 #[cfg(test)]
 mod tests {

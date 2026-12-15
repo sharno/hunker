@@ -5,8 +5,16 @@ use serde::Serialize;
 
 use crate::AppState;
 
-pub fn routes() -> Router<Arc<AppState>> {
-    Router::new().route("/api/about", get(about))
+pub fn routes(version: &'static str) -> Router<Arc<AppState>> {
+    Router::new().route(
+        "/api/about",
+        get(move || async move {
+            Json(About {
+                application: "hunker",
+                version,
+            })
+        }),
+    )
 }
 
 /// Identifies a running Hunker to local clients. The browser extension only
@@ -16,11 +24,4 @@ pub fn routes() -> Router<Arc<AppState>> {
 struct About {
     application: &'static str,
     version: &'static str,
-}
-
-async fn about() -> Json<About> {
-    Json(About {
-        application: "hunker",
-        version: env!("CARGO_PKG_VERSION"),
-    })
 }

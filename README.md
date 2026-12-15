@@ -323,14 +323,38 @@ bun run lint
 bun run typecheck
 ```
 
+## Release builds
+
+Run `nix build` on Apple Silicon or Linux to build `result/bin/hunker`. On Apple
+Silicon, `nix build .#intel` cross-compiles the Intel Mac binary.
+`nix build .#extension` builds the unpacked Chrome extension. The usual Cargo
+and Bun commands still work without Nix.
+
+The flake caches Rust dependencies, the server library, Elm, CSS, and the
+extension separately. The executable embeds the assets and version. Linux builds
+use static musl binaries and retain the existing archive names for the updater.
+When changing Elm dependencies, update the corresponding archive hashes in
+`nix/elm-hashes.nix`.
+
+Every push to `main` runs **Build**. It checks the code and prepares four
+archives and the extension ZIP. GitHub Actions caches the Nix store by target.
+To share build outputs through Cachix, set the repository variable
+`CACHIX_CACHE` and secret `CACHIX_AUTH_TOKEN`.
+
 ## Releases
 
-Bump the version in `server/Cargo.toml`, `extension/manifest.json`, and
-`package.json`, then push a matching `vX.Y.Z` tag.
-`.github/workflows/release.yml` builds macOS and Linux binaries, publishes a
-GitHub release with the Chrome Web Store zip, and points the
-[sharno/homebrew-tap](https://github.com/sharno/homebrew-tap) formula at it.
-[`docs/chrome-web-store.md`](docs/chrome-web-store.md) holds the store listing.
+1. Bump Hunker's version in `server/Cargo.toml`, `Cargo.lock`,
+   `extension/manifest.json`, and `package.json`. Push the commit to `main`.
+2. Wait for **Build** to pass, then push a matching `vX.Y.Z` tag on that commit.
+   An early tag waits for the build.
+3. **Release** verifies the artifacts from that exact commit, publishes them on
+   GitHub, and updates the
+   [sharno/homebrew-tap](https://github.com/sharno/homebrew-tap) formula.
+
+Run **Release** manually on `main` to verify the downloads and formula without
+publishing. If the artifacts have expired, rerun **Build** for the same commit
+first. [`docs/chrome-web-store.md`](docs/chrome-web-store.md) holds the store
+listing.
 
 Refresh the README screenshots with `bun scripts/readme-screenshots.ts` and the
 extension icons with `bun scripts/extension-icons.ts`.
