@@ -21,6 +21,7 @@ jobs:
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_INCREMENTAL: "0"
+      HUNKER_ASSETS: ${{ github.workspace }}/dist/assets
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -42,6 +43,18 @@ jobs:
             ~/.cache/ms-playwright
           key: ${{ matrix.suite }}-${{ hashFiles('bun.lock', 'elm.json') }}
       - run: bun install --frozen-lockfile
+      # Clippy, the fixture check and the test binaries each run build.rs.
+      # Share one optimized frontend across those builds and the browser shards.
+      - uses: actions/cache@v5
+        id: frontend
+        with:
+          path: dist/assets
+          key: frontend-${{ hashFiles('bun.lock', 'elm.json', 'elm/**') }}
+      - if: steps.frontend.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "$HUNKER_ASSETS"
+          bun x elm make elm/src/Main.elm --optimize --output="$HUNKER_ASSETS/app.js"
+          bun x tailwindcss --cwd elm -i styles.css -o "$HUNKER_ASSETS/app.css" --minify
       - name: Check code and run unit tests
         if: matrix.suite == 'unit'
         run: |
@@ -79,22 +92,31 @@ jobs:
       PACKAGE: ${{ matrix.package }}
     steps:
       - uses: actions/checkout@v7
-      - uses: nixbuild/nix-quick-install-action@e0ea8f6061c766e5c1d927cea8be769a1c5108a9 # v36
-      - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
-        if: vars.CACHIX_CACHE == ''
+      - name: Identify the exact release inputs, including filenames and modes
+        id: inputs
+        run: |
+          tree=$(git ls-tree HEAD -- flake.nix flake.lock nix Cargo.toml Cargo.lock server elm.json elm extension package.json | git hash-object --stdin)
+          echo "key=$TARGET-$tree" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v5
+        id: package
         with:
-          primary-key:
-            nix-${{ matrix.target }}-${{ hashFiles('flake.*', 'nix/**',
-            'Cargo.*', 'server/**', 'elm.json', 'elm/**', 'extension/**',
-            'package.json') }}
+          path: package
+          key: package-${{ steps.inputs.outputs.key }}
+      - uses: nixbuild/nix-quick-install-action@e0ea8f6061c766e5c1d927cea8be769a1c5108a9 # v36
+        if: steps.package.outputs.cache-hit != 'true'
+      - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
+        if: steps.package.outputs.cache-hit != 'true' && vars.CACHIX_CACHE == ''
+        with:
+          primary-key: nix-${{ steps.inputs.outputs.key }}
           restore-prefixes-first-match: nix-${{ matrix.target }}-
           gc-max-store-size: 1G
       - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
-        if: vars.CACHIX_CACHE != ''
+        if: steps.package.outputs.cache-hit != 'true' && vars.CACHIX_CACHE != ''
         with:
           name: ${{ vars.CACHIX_CACHE }}
           authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
       - name: Build and retain intermediate outputs for the next commit
+        if: steps.package.outputs.cache-hit != 'true'
         run: |
           nix build -L ".#$PACKAGE" ".#$PACKAGE.core" ".#$PACKAGE.deps" .#assets .#extension
           mkdir package
