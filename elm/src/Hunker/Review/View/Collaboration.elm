@@ -327,7 +327,7 @@ threadView selection actions collaboration path thread =
                     _ ->
                         []
                  )
-                    ++ [ GitHubMarkdown.view root.body ]
+                    ++ [ GitHubMarkdown.view root.bodyHtml ]
                     ++ List.map (commentBody selection) thread.replies
                     ++ [ replyComposer actions collaboration path root.id ]
                 )
@@ -352,7 +352,7 @@ commentBody : Maybe Target.Target -> ReviewComment -> Html msg
 commentBody selection comment =
     div [ classList [ ( "github-review-reply", True ), ( "is-linked", selection == Just (Target.Comment comment.id) ) ], id (Target.commentAnchor comment.id) ]
         [ header [] [ commentMeta comment ]
-        , GitHubMarkdown.view comment.body
+        , GitHubMarkdown.view comment.bodyHtml
         ]
 
 

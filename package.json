@@ -1,6 +1,6 @@
 {
   "name": "hunker",
-  "version": "0.9.1",
+  "version": "0.10.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -32,6 +32,7 @@
     "@tailwindcss/cli": "4.3.3",
     "@types/chrome": "0.3.7",
     "@types/node": "22.19.19",
+    "dompurify": "3.5.1",
     "elm": "0.19.2-0",
     "elm-format": "0.8.8",
     "elm-test": "0.19.2-0",

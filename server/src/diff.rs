@@ -167,53 +167,59 @@ pub struct PatchLines {
     pub new: BTreeSet<usize>,
 }
 
-/// Indexes which old and new line numbers a patch shows.
-pub fn patch_lines(patch: &str) -> PatchLines {
-    enum Cursor {
-        Outside,
-        Inside { old: usize, new: usize },
-    }
+pub enum PatchRow<'a> {
+    Header,
+    Context { old: usize, new: usize },
+    Removed { old: usize, text: &'a str },
+    Added { new: usize, text: &'a str },
+}
+
+/// Keep preview anchors and visible-line indexing on the same Git coordinates.
+pub fn patch_rows(patch: &str) -> impl Iterator<Item = PatchRow<'_>> {
     patch
         .lines()
-        .fold(
-            (PatchLines::default(), Cursor::Outside),
-            |(mut lines, cursor), line| {
-                if let Some(header) = HunkHeader::parse(line) {
-                    return (
-                        lines,
-                        Cursor::Inside {
-                            old: header.old_start,
-                            new: header.new_start,
-                        },
-                    );
+        .scan(None, |cursor, line| {
+            if let Some(header) = HunkHeader::parse(line) {
+                *cursor = Some((header.old_start, header.new_start));
+                return Some(Some(PatchRow::Header));
+            }
+            let Some((old, new)) = *cursor else {
+                return Some(None);
+            };
+            let (next, row) = match line.split_at_checked(1) {
+                Some((" ", _)) => ((old + 1, new + 1), PatchRow::Context { old, new }),
+                Some(("-", text)) => ((old + 1, new), PatchRow::Removed { old, text }),
+                Some(("+", text)) => ((old, new + 1), PatchRow::Added { new, text }),
+                Some(("\\", _)) => return Some(None),
+                _ => {
+                    *cursor = None;
+                    return Some(None);
                 }
-                let Cursor::Inside { old, new } = cursor else {
-                    return (lines, Cursor::Outside);
-                };
-                let next = match line.as_bytes().first() {
-                    Some(b' ') => {
-                        lines.old.insert(old);
-                        lines.new.insert(new);
-                        Cursor::Inside {
-                            old: old + 1,
-                            new: new + 1,
-                        }
-                    }
-                    Some(b'-') => {
-                        lines.old.insert(old);
-                        Cursor::Inside { old: old + 1, new }
-                    }
-                    Some(b'+') => {
-                        lines.new.insert(new);
-                        Cursor::Inside { old, new: new + 1 }
-                    }
-                    Some(b'\\') => Cursor::Inside { old, new },
-                    _ => Cursor::Outside,
-                };
-                (lines, next)
-            },
-        )
-        .0
+            };
+            *cursor = Some(next);
+            Some(Some(row))
+        })
+        .flatten()
+}
+
+/// Indexes which old and new line numbers a patch shows.
+pub fn patch_lines(patch: &str) -> PatchLines {
+    patch_rows(patch).fold(PatchLines::default(), |mut lines, row| {
+        match row {
+            PatchRow::Header => {}
+            PatchRow::Context { old, new } => {
+                lines.old.insert(old);
+                lines.new.insert(new);
+            }
+            PatchRow::Removed { old, .. } => {
+                lines.old.insert(old);
+            }
+            PatchRow::Added { new, .. } => {
+                lines.new.insert(new);
+            }
+        }
+        lines
+    })
 }
 
 #[cfg(test)]

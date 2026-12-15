@@ -18,8 +18,8 @@ query ReviewActivity($owner:String!, $repo:String!, $number:Int!, $events:String
       pageInfo { hasNextPage endCursor }
       nodes {
         __typename
-        ... on IssueComment { author { login } createdAt body url }
-        ... on PullRequestReview { author { login } submittedAt body url state viewerDidAuthor commit { oid } }
+        ... on IssueComment { author { login } createdAt bodyHtml: bodyHTML url }
+        ... on PullRequestReview { author { login } submittedAt bodyHtml: bodyHTML url state viewerDidAuthor commit { oid } }
         ... on PullRequestCommit { commit { oid committedDate messageHeadline author { name } } }
         ... on MergedEvent { actor { login } createdAt }
         ... on ClosedEvent { actor { login } createdAt }
@@ -151,13 +151,13 @@ enum Item {
     IssueComment {
         author: Option<Actor>,
         created_at: Timestamp,
-        body: String,
+        body_html: String,
         url: String,
     },
     PullRequestReview {
         author: Option<Actor>,
         submitted_at: Option<Timestamp>,
-        body: String,
+        body_html: String,
         url: String,
         state: String,
         viewer_did_author: bool,
@@ -200,14 +200,14 @@ pub struct Event {
     pub detail: Detail,
 }
 #[derive(Serialize)]
-#[serde(tag = "_tag")]
+#[serde(tag = "_tag", rename_all_fields = "camelCase")]
 pub enum Detail {
     Comment {
-        body: String,
+        body_html: String,
         url: String,
     },
     Review {
-        body: String,
+        body_html: String,
         state: String,
         url: String,
     },
@@ -231,24 +231,28 @@ impl Item {
             Self::IssueComment {
                 author: actor,
                 created_at,
-                body,
+                body_html,
                 url,
             } => Event {
                 author: author(actor),
                 at: created_at,
-                detail: Detail::Comment { body, url },
+                detail: Detail::Comment { body_html, url },
             },
             Self::PullRequestReview {
                 author: actor,
                 submitted_at,
-                body,
+                body_html,
                 state,
                 url,
                 ..
             } => Event {
                 author: author(actor),
                 at: submitted_at?,
-                detail: Detail::Review { body, url, state },
+                detail: Detail::Review {
+                    body_html,
+                    url,
+                    state,
+                },
             },
             Self::PullRequestCommit { commit } => Event {
                 author: commit

@@ -2204,7 +2204,70 @@
   }
 
   .github-markdown {
-    @apply leading-normal wrap-anywhere;
+    @apply block min-w-0 leading-normal wrap-anywhere;
+  }
+
+  .github-markdown details {
+    @apply mb-4;
+  }
+
+  .github-markdown summary {
+    @apply cursor-pointer;
+  }
+
+  .github-markdown hr {
+    @apply my-6 h-1 border-0 bg-line;
+  }
+
+  .github-markdown .markdown-alert {
+    --alert: var(--color-accent);
+    @apply mb-4 border-l-4 px-4 py-2 text-ink;
+    border-color: var(--alert);
+  }
+
+  .github-markdown .markdown-alert-title {
+    @apply flex items-center gap-2 leading-none font-medium;
+    color: var(--alert);
+  }
+
+  .github-markdown .markdown-alert > :last-child {
+    @apply mb-0;
+  }
+
+  .github-markdown .markdown-alert svg {
+    @apply fill-current;
+  }
+
+  .github-markdown .task-list-item {
+    @apply list-none;
+  }
+
+  .github-markdown .task-list-item input {
+    @apply -ml-5 mr-1;
+  }
+
+  .github-markdown kbd {
+    @apply rounded-md border border-line bg-subtle px-1.5 py-0.5 text-xs;
+  }
+
+  .github-markdown .user-mention {
+    @apply font-semibold text-ink;
+  }
+
+  .github-markdown .markdown-alert-tip {
+    --alert: var(--color-success-fg);
+  }
+
+  .github-markdown .markdown-alert-important {
+    --alert: var(--color-done);
+  }
+
+  .github-markdown .markdown-alert-warning {
+    --alert: var(--color-attention);
+  }
+
+  .github-markdown .markdown-alert-caution {
+    --alert: var(--color-danger);
   }
 
   .github-markdown :is(p, blockquote, ul, ol, pre, table) {
@@ -2282,7 +2345,7 @@
   }
 
   .github-markdown table {
-    @apply block w-fit max-w-full overflow-x-auto;
+    @apply block w-max max-w-full overflow-x-auto wrap-normal;
   }
 
   .github-markdown :is(th, td) {

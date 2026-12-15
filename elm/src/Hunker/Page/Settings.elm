@@ -82,7 +82,7 @@ settingsForm status settings =
         , section [ class "settings-section" ]
             [ h1 [] [ text "Highlights" ]
             , selectField saving Settings.highlightSelect settings
-            , p [] [ text "Code changes use semantic analysis. AI questions run only when you click Generate. Hunker sends function excerpts to Ollama on this computer." ]
+            , p [] [ text "With semantic analysis on, opening AI Highlights sends up to three code or configuration excerpts to Ollama on this computer." ]
             , case settings.highlightModel of
                 Just selected ->
                     p [] [ text "Install the model with ", Html.code [] [ text ("ollama pull " ++ Settings.highlightModelKey selected) ], text " and keep Ollama running." ]

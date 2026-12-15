@@ -50,6 +50,10 @@ impl Regions {
         self.tests.covers(line)
     }
 
+    pub(crate) fn is_import(&self, line: usize) -> bool {
+        self.imports.covers(line)
+    }
+
     pub fn read(language: Language, tree: &tree_sitter::Tree, source: &str) -> Self {
         let root = tree.root_node();
         let whole_file = (1, source.lines().count().max(1));

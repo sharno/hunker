@@ -2,12 +2,17 @@ const APPLICATION_JAVASCRIPT: &str = include_str!(concat!(env!("OUT_DIR"), "/app
 const APPLICATION_CSS: &str = include_str!(concat!(env!("OUT_DIR"), "/app.css"));
 const VIEWPORT_JAVASCRIPT: &str = include_str!("../../elm/viewport.js");
 const TIME_JAVASCRIPT: &str = include_str!("../../elm/time.js");
-// elm-explorations/markdown uses the global hljs when rendering labeled fences.
-const HIGHLIGHT_JAVASCRIPT: &str = concat!(
+const MARKDOWN_JAVASCRIPT: &str = concat!(
     "/*\n",
     include_str!("../../node_modules/@highlightjs/cdn-assets/LICENSE"),
     "*/\n",
-    include_str!("../../node_modules/@highlightjs/cdn-assets/highlight.min.js")
+    include_str!("../../node_modules/@highlightjs/cdn-assets/highlight.min.js"),
+    "\n;/*\n",
+    include_str!("../../node_modules/dompurify/LICENSE"),
+    "*/\n",
+    include_str!("../../node_modules/dompurify/dist/purify.min.js"),
+    "\n;\n",
+    include_str!("../../elm/markdown.js")
 );
 
 const INDEX: &str = r#"<!doctype html>
@@ -21,7 +26,7 @@ const INDEX: &str = r#"<!doctype html>
   </head>
   <body>
     <div id="root"></div>
-    <script src="/assets/highlight.js"></script>
+    <script src="/assets/markdown.js"></script>
     <script src="/assets/app.js"></script>
     <script type="module">
       import { highlightJump } from "/assets/viewport.js";
@@ -37,7 +42,7 @@ const INDEX: &str = r#"<!doctype html>
 pub const ASSETS: hunker_core::Assets = hunker_core::Assets {
     index: INDEX,
     javascript: APPLICATION_JAVASCRIPT,
-    highlight: HIGHLIGHT_JAVASCRIPT,
+    markdown: MARKDOWN_JAVASCRIPT,
     viewport: VIEWPORT_JAVASCRIPT,
     time: TIME_JAVASCRIPT,
     stylesheet: APPLICATION_CSS,

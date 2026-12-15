@@ -186,7 +186,7 @@ const FIXTURES: &[Fixture] = &[
                     label: "requested a review",
                 }),
                 event(Detail::Comment {
-                    body: "Please check".into(),
+                    body_html: "<p>Please check</p>".into(),
                     url: "https://github.com/acme/demo/pull/42#issuecomment-5".into(),
                 }),
                 event(Detail::Commit {
@@ -194,7 +194,7 @@ const FIXTURES: &[Fixture] = &[
                     oid: oid('1'),
                 }),
                 event(Detail::Review {
-                    body: "Looks good".into(),
+                    body_html: "<p>Looks good</p>".into(),
                     url: "https://github.com/acme/demo/pull/42#pullrequestreview-7".into(),
                     state: "APPROVED".into(),
                 }),
@@ -277,7 +277,9 @@ fn range(start_line: usize, end_line: usize) -> SourceRange {
 fn review_document() -> ReviewDocument {
     ReviewDocument {
         title: "Keep Rust and Elm contracts aligned".to_owned(),
-        description: Some("## Summary\n\nVerify **typed** fixtures.".to_owned()),
+        description_html: Some(
+            "<h2>Summary</h2><p>Verify <strong>typed</strong> fixtures.</p>".to_owned(),
+        ),
         author: "agent".to_owned(),
         base: "main".to_owned(),
         head: "typed-contracts".to_owned(),
@@ -415,7 +417,8 @@ fn review_comments() -> CommentsResponse {
         id: serde_json::from_str(id).expect("fixture comment ID is valid"),
         root_id: serde_json::from_str(id).expect("fixture comment ID is valid"),
         path: "src/main.rs".to_owned(),
-        body: "Please keep this typed.".to_owned(),
+        body_text: "Please keep this typed.".to_owned(),
+        body_html: "<p>Please keep this typed.</p>".to_owned(),
         author: "reviewer".to_owned(),
         avatar_url: Some("https://avatars.example/reviewer".to_owned()),
         html_url: format!("https://github.com/acme/hunker/pull/42#discussion_r{id}"),
@@ -550,6 +553,15 @@ fn analysis_snapshot() -> AnalysisSnapshot {
     };
     AnalysisSnapshot {
         navigation: Navigation {
+            edits: vec![crate::semantic::navigation::Edit {
+                location: Location {
+                    path: path("values.yaml"),
+                    line: 7,
+                    side: Side::New,
+                },
+                before: Some("version: 1".into()),
+                after: "version: 2".into(),
+            }],
             symbols: vec![Symbol {
                 declaration: Some(crate::semantic::navigation::Declaration {
                     header: "fn run()".into(),

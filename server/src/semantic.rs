@@ -500,6 +500,14 @@ fn collect_units(root: &SgNode<'_>, kinds: &UnitKinds) -> Vec<AstUnit> {
                     .join("|")
             };
             let label = node_label(node);
+            let function_value = |binding: &SgNode<'_>| {
+                binding.children().any(|child| {
+                    matches!(
+                        child.kind().as_ref(),
+                        "arrow_function" | "function_expression"
+                    )
+                })
+            };
             let callable = match kind.as_str() {
                 "function_item"
                 | "function_definition"
@@ -514,11 +522,8 @@ fn collect_units(root: &SgNode<'_>, kinds: &UnitKinds) -> Vec<AstUnit> {
                 "lexical_declaration" | "variable_declaration" => node
                     .children()
                     .filter(|n| n.kind() == "variable_declarator")
-                    .any(|n| {
-                        n.children().any(|v| {
-                            matches!(v.kind().as_ref(), "arrow_function" | "function_expression")
-                        })
-                    }),
+                    .any(|n| function_value(&n)),
+                "public_field_definition" | "field_definition" => function_value(node),
                 _ => false,
             };
             units.push(AstUnit {

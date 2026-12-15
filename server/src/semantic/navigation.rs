@@ -5,6 +5,7 @@ use super::{
     signals::{Signal, Signals, declaration},
 };
 use crate::{
+    diff::{PatchRow, patch_rows},
     file_role::FileRole,
     hunks,
     types::{FileChange, RelativePath, Side},
@@ -15,9 +16,70 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Debug, Default, Serialize)]
 pub struct Navigation {
     pub symbols: Vec<Symbol>,
+    pub edits: Vec<Edit>,
     pub references: BTreeMap<String, Vec<Site>>,
     pub groups: Vec<Group>,
 }
+
+/// One concrete edit per configuration file or source file without a changed function.
+/// Keep an old value only for an adjacent, one-for-one replacement.
+#[derive(Debug, Serialize)]
+pub struct Edit {
+    pub location: Location,
+    pub before: Option<String>,
+    pub after: String,
+}
+
+fn preview(file: &FileChange, regions: Option<&hunks::Regions>) -> Option<Edit> {
+    // A single removed line immediately followed by a single addition is a
+    // replacement. Don't pair unrelated values across a hunk boundary.
+    enum Prior<'a> {
+        None,
+        One(&'a str),
+        Many,
+    }
+    let mut rows = patch_rows(&file.patch).peekable();
+    let mut prior = Prior::None;
+    while let Some(row) = rows.next() {
+        let (new, after) = match row {
+            PatchRow::Header | PatchRow::Context { .. } => {
+                prior = Prior::None;
+                continue;
+            }
+            PatchRow::Removed { text, .. } => {
+                prior = match prior {
+                    Prior::None => Prior::One(text.trim()),
+                    Prior::One(_) | Prior::Many => Prior::Many,
+                };
+                continue;
+            }
+            PatchRow::Added { new, text } => (new, text.trim()),
+        };
+        let before = match prior {
+            Prior::One(text) if !matches!(rows.peek(), Some(PatchRow::Added { .. })) => Some(text),
+            Prior::None | Prior::One(_) | Prior::Many => None,
+        };
+        prior = Prior::None;
+        if before != Some(after)
+            && super::highlights::quotable(after)
+            && !regions.is_some_and(|r| r.is_import(new) || r.is_test(new))
+        {
+            return Some(Edit {
+                location: Location {
+                    path: file.path.clone(),
+                    side: Side::New,
+                    line: new,
+                },
+                before: before
+                    .filter(|line| !line.is_empty() && line.len() <= 300)
+                    .map(str::to_owned),
+                after: after.to_owned(),
+            });
+        }
+    }
+    None
+}
+
 #[derive(Debug, Serialize)]
 pub struct Symbol {
     pub name: String,
@@ -121,8 +183,33 @@ impl PreparedReview {
         for file in &files {
             file.index(&names, &mut references, &mut edits);
         }
+        let regions = files
+            .iter()
+            .map(|file| (file.path, &file.after.regions))
+            .collect::<BTreeMap<_, _>>();
+        let functions = symbols
+            .iter()
+            .filter(|s| s.kind == Kind::Function)
+            .map(|s| &s.location.path)
+            .collect::<BTreeSet<_>>();
+        let previews = changes
+            .iter()
+            .filter(|file| match file.role {
+                FileRole::Config => true,
+                FileRole::Source => !functions.contains(&file.path),
+                FileRole::Docs
+                | FileRole::Test
+                | FileRole::Fixture
+                | FileRole::Snapshot
+                | FileRole::Generated
+                | FileRole::Vendored
+                | FileRole::Lockfile => false,
+            })
+            .filter_map(|file| preview(file, regions.get(&file.path).copied()))
+            .collect();
         Navigation {
             symbols,
+            edits: previews,
             references,
             groups: groups(edits),
         }
@@ -452,6 +539,75 @@ mod tests {
             ),
             ["@external\ndef read(key):"]
         );
+    }
+
+    #[test]
+    fn previews_pair_only_adjacent_edits_and_skip_generated_files() {
+        let change = |name, role, patch: &str| FileChange {
+            path: RelativePath::parse(name).unwrap(),
+            status: FileStatus::Modified,
+            role,
+            patch: patch.into(),
+            additions: 1,
+            deletions: 1,
+        };
+        let patch = "@@ -3,2 +8,2 @@\n image:\n-  tag: v1\n+  tag: v2";
+        let review = PreparedReview::new(&[]);
+        let nav = review.navigation(
+            &[
+                change("values.yaml", FileRole::Config, patch),
+                change("vendor/values.yaml", FileRole::Generated, patch),
+                change("values.test.yaml", FileRole::Test, patch),
+                change(
+                    "settings.toml",
+                    FileRole::Config,
+                    "@@ -1 +1,0 @@\n-old = 1\n@@ -8,0 +9 @@\n+other = 2",
+                ),
+                change("a.yaml", FileRole::Config, "@@ -1 +1 @@\n- x: 2\n+   x: 2"),
+            ],
+            &Signals::default(),
+        );
+        assert_eq!(nav.edits.len(), 2);
+        let first = nav.edits.first().unwrap();
+        assert_eq!(first.location.line, 9);
+        assert_eq!(first.before.as_deref(), Some("tag: v1"));
+        assert_eq!(first.after, "tag: v2");
+        assert_eq!(nav.edits.last().unwrap().before, None);
+    }
+
+    #[test]
+    fn class_field_arrows_have_signatures_and_are_not_duplicated_as_file_edits() {
+        let path = RelativePath::parse("service.ts").unwrap();
+        let role = FileRole::Source;
+        let source = "class Service { private static run = async <T>(x: T) => { return x; }; }";
+        let review = PreparedReview::new(&[FilePair {
+            path: path.clone(),
+            role,
+            old_text: String::new(),
+            new_text: source.into(),
+        }]);
+        let nav = review.navigation(
+            &[FileChange {
+                path,
+                role,
+                status: FileStatus::Added,
+                additions: 1,
+                deletions: 0,
+                patch: format!("@@ -0,0 +1 @@\n+{source}"),
+            }],
+            &Signals::default(),
+        );
+        let function = nav
+            .symbols
+            .iter()
+            .find(|symbol| symbol.kind == Kind::Function)
+            .unwrap();
+        assert_eq!(function.label, "Service::run");
+        assert_eq!(
+            function.declaration.as_ref().unwrap().header,
+            "private static run = async <T>(x: T) =>"
+        );
+        assert!(nav.edits.is_empty());
     }
 
     #[test]

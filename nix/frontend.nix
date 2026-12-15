@@ -45,10 +45,16 @@ let
     }.tgz";
     hash = "sha512-KvOKXODaiFmId9xaq3xc5xCL66wVLUuOngDbO9B/kewbFTqdGbn2nJxNhN3H5R1cgDTVj6R8vH0zgiNDEGjpDw==";
   };
+  dompurify = pkgs.fetchurl {
+    url = "https://registry.npmjs.org/dompurify/-/dompurify-${package.devDependencies.dompurify}.tgz";
+    hash = "sha512-9fRTM0QJhaSDzR2y4Ym59AW3J3wvNIsQrFQmDilCsExEA/Daks2t5UXh75tE38PB7v8S2/3+JP1UT89Zo9YvEg==";
+  };
 in
 {
   assets = pkgs.runCommand "hunker-assets" { } ''
-    mkdir -p $out/highlight
+    mkdir -p $out/highlight $out/dompurify
+    cp ${../elm/markdown.js} $out/markdown.js
+    tar -xzf ${dompurify} --strip-components=1 -C $out/dompurify package/LICENSE package/dist/purify.min.js
     # Keep both outputs reachable when CI collects the rest of the store.
     ln -s ${javascript} $out/app.js
     ln -s ${css} $out/app.css

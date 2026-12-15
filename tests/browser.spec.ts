@@ -32,7 +32,7 @@ type FileChange = {
 
 type ReviewDocument = {
   title: string;
-  description: string | null;
+  descriptionHtml: string | null;
   author: string;
   base: string;
   head: string;
@@ -99,7 +99,7 @@ const headOid = "2222222222222222222222222222222222222222";
 const longLine = `export const description = "${"long review text ".repeat(18)}";`;
 const reviewResponse = {
   title: "Improve the greeting",
-  description: "## Summary\n\nGreet the **reader**.",
+  descriptionHtml: "<h2>Summary</h2><p>Greet the <strong>reader</strong>.</p>",
   author: "agent",
   base: "main",
   head: "feature/greeting",
@@ -385,14 +385,22 @@ async function openLongReview(page: Page) {
 test("renders sanitized PR Markdown and keeps the diff reachable on mobile", async ({
   page,
 }) => {
-  const description = [
-    reviewResponse.description,
-    "| File | Status |\n| --- | --- |\n| main | Ready |",
-    "```js\n" + longLine + "\n```",
+  const descriptionHtml = [
+    reviewResponse.descriptionHtml,
+    "<markdown-accessiblity-table><table><thead><tr><th>Package</th><th>Change</th><th>Update</th><th>Package file</th></tr></thead><tbody><tr><td>Ready</td><td>v2</td><td>minor</td><td>components/example/values.yaml</td></tr></tbody></table></markdown-accessiblity-table>",
+    "<pre><code>" + longLine + "</code></pre>",
     '<button id="raw-html">Raw HTML</button>',
-  ].join("\n\n");
+    '<div class="markdown-alert markdown-alert-note"><p class="markdown-alert-title">Note</p><p>Release history truncated.</p></div>',
+    '<ul><li class="task-list-item"><input type="checkbox" checked>Ready</li></ul>',
+    "<!-- hidden marker -->",
+    '<details onclick="bad()"><summary><a href="https://example.com">Versions</a></summary>',
+    '<h3>Changes</h3><p><strong>Updated</strong></p><span class="app-bar" style="position:fixed">Safe</span>',
+    '<a href="javascript:bad()">Untrusted</a>',
+    "<pre><code>&lt;details&gt;literal&lt;/details&gt;</code></pre>",
+    // The upstream PR body can be truncated before </details>.
+  ].join("\n");
   await page.route("**/api/diff?**", (route) =>
-    fulfillJson(route, { ...reviewResponse, description }),
+    fulfillJson(route, { ...reviewResponse, descriptionHtml }),
   );
   await mockReviewAnalysis(page);
   await page.setViewportSize({ width: 360, height: 740 });
@@ -406,9 +414,31 @@ test("renders sanitized PR Markdown and keeps the diff reachable on mobile", asy
     name: "Pull request description",
   });
   await expect(article.getByRole("heading", { name: "Summary" })).toBeVisible();
-  await expect(article.locator(".github-markdown strong")).toHaveText("reader");
+  await expect(article.locator(".github-markdown > p strong")).toHaveText(
+    "reader",
+  );
   await expect(article.getByRole("cell", { name: "Ready" })).toBeVisible();
-  await expect(article.locator("pre code")).toContainText(longLine);
+  const table = article.getByRole("table");
+  await expect(table).toHaveCSS("overflow-wrap", "normal");
+  expect(await table.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(
+    true,
+  );
+  await expect(article.locator("pre code").first()).toContainText(longLine);
+  await expect(article.locator(".markdown-alert-title")).toHaveText("Note");
+  await expect(article).not.toContainText("hidden marker");
+  await expect(article.getByRole("checkbox")).toBeChecked();
+  await expect(article.getByRole("checkbox")).toBeDisabled();
+  const details = article.locator("details");
+  await expect(details.locator("summary a")).toHaveText("Versions");
+  await expect(details.locator("strong")).toBeHidden();
+  await details.locator("summary").click({ position: { x: 6, y: 8 } });
+  await expect(details.locator("strong")).toBeVisible();
+  await expect(details.locator("pre code")).toContainText(
+    "<details>literal</details>",
+  );
+  await expect(
+    article.locator('[onclick], .app-bar, [style], a[href^="javascript:"]'),
+  ).toHaveCount(0);
   await expect(page.locator("#raw-html")).toHaveCount(0);
   await expectNoHorizontalOverflow(page);
   await page.reload();
@@ -625,7 +655,7 @@ test("keeps a hunk header with many signal badges on one 28px line", async ({
           ],
         },
       })),
-      navigation: { symbols: [], references: {}, groups: [] },
+      navigation: { edits: [], symbols: [], references: {}, groups: [] },
       moves: [],
     }),
   );
@@ -1203,7 +1233,7 @@ test("folds a large review in one request with only test folding enabled", async
           ],
         },
       })),
-      navigation: { symbols: [], references: {}, groups: [] },
+      navigation: { edits: [], symbols: [], references: {}, groups: [] },
       moves: [],
     }),
   );
@@ -1347,7 +1377,8 @@ function reviewComment(id: number, body: string) {
     id,
     rootId: id,
     path: "src/long.ts",
-    body,
+    bodyText: body,
+    bodyHtml: body,
     author: "reviewer",
     avatarUrl: null,
     htmlUrl: `${reviewUrl}#discussion_r${id}`,
@@ -1404,7 +1435,7 @@ test("follows GitHub ranges, linked replies and history through folded files", a
           },
         },
       ],
-      navigation: { symbols: [], references: {}, groups: [] },
+      navigation: { edits: [], symbols: [], references: {}, groups: [] },
       moves: [],
     }),
   );
@@ -1418,7 +1449,7 @@ test("follows GitHub ranges, linked replies and history through folded files", a
   await page.route("**/api/reviews?**", async (route) => {
     await gate.promise;
     await fulfillJson(route, {
-      comments: [root, { ...root, id: 4902107544, body: "A deep reply" }],
+      comments: [root, { ...root, id: 4902107544, bodyHtml: "A deep reply" }],
     });
   });
   await page.goto("/example/hunker/pull/42#discussion_r4902107544");
@@ -1477,7 +1508,7 @@ test("links both ends of a moved function and compares the edits", async ({
   await page.route("**/api/analysis?**", (route) =>
     fulfillJson(route, {
       files: [],
-      navigation: { symbols: [], references: {}, groups: [] },
+      navigation: { edits: [], symbols: [], references: {}, groups: [] },
       moves: [
         {
           fromPath,
@@ -1555,12 +1586,11 @@ test("keeps highlighted code and the compact reply field inside a review thread"
   );
   await mockReviewAnalysis(page);
   const body = [
-    "Consider `listing`.",
-    "",
-    "```rust",
+    "<p>Consider <code>listing</code>.</p>",
+    '<div class="highlight highlight-source-rust"><pre>',
     `let listing = "${"x".repeat(160)}";`,
-    "```",
-  ].join("\n");
+    "</pre></div>",
+  ].join("");
   await page.route("**/api/reviews?**", (route) =>
     fulfillJson(route, {
       comments: [
@@ -1570,7 +1600,7 @@ test("keeps highlighted code and the compact reply field inside a review thread"
             "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'/>",
         },
         {
-          ...reviewComment(92, "Thanks, **updated**."),
+          ...reviewComment(92, "<p>Thanks, <strong>updated</strong>.</p>"),
           rootId: 91,
           author: "agent",
         },
@@ -2063,7 +2093,7 @@ test("restores file progress, opens a linked conversation and compares the last 
         _tag: "Comment",
         author: "agent",
         at: 1786363200000,
-        body: "See **details**",
+        bodyHtml: "<p>See <strong>details</strong></p>",
         url: reviewUrl + "#issuecomment-920",
       },
     ],
@@ -2197,6 +2227,7 @@ test("jumps to changed symbols, references, edit exceptions and matching lines",
       files: [],
       moves: [],
       navigation: {
+        edits: [],
         symbols: [
           {
             location: first,
@@ -2340,6 +2371,7 @@ test("outline shows signatures, lazily expands one body and jumps into the same 
       files: [],
       moves: [],
       navigation: {
+        edits: [],
         references: {},
         groups: [],
         symbols: [
@@ -2385,7 +2417,7 @@ test("outline shows signatures, lazily expands one body and jumps into the same 
   await expect(page).toHaveURL(/\/outline$/);
 });
 
-test("local highlights are on demand on a standalone commit and keep their code targets", async ({
+test("local highlights start on model selection on a standalone commit and keep their code targets", async ({
   page,
 }) => {
   await page.route("**/api/diff?**", (route) =>
@@ -2424,7 +2456,6 @@ test("local highlights are on demand on a standalone commit and keep their code 
   await expect(selector).toHaveValue("off");
   await expect(page.locator(".highlight-generate")).toHaveCount(0);
   await selector.selectOption("qwen3.5:4b");
-  await page.getByRole("button", { name: "Generate", exact: true }).click();
   await submitted.promise;
   await expect(selector).toBeDisabled();
   await expect(page.locator(".highlight-generate")).toBeDisabled();
@@ -2601,7 +2632,7 @@ function fulfillReviewAnalysis(route: Route) {
   });
   return fulfillJson(route, {
     files: [file("src/long.ts"), file("src/other.ts")],
-    navigation: { symbols: [], references: {}, groups: [] },
+    navigation: { edits: [], symbols: [], references: {}, groups: [] },
     moves: [],
   });
 }

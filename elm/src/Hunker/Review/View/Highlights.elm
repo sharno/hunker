@@ -97,13 +97,28 @@ view actions settings mode status files state outline =
 facts : (Nav.Location -> msg) -> Nav.Index -> Html msg
 facts jump index =
     let
-        group label symbols =
+        group label render symbols =
             if List.isEmpty symbols then
                 text ""
 
             else
                 section [ class "overview-box highlight-group" ]
-                    (header [ class "overview-caption" ] [ text label, span [ class "count-badge" ] [ text (String.fromInt (List.length symbols)) ] ] :: List.map (row jump) symbols)
+                    (header [ class "overview-caption" ] [ text label, span [ class "count-badge" ] [ text (String.fromInt (List.length symbols)) ] ] :: List.map render symbols)
+
+        edit item =
+            button [ class "highlight-row", type_ "button", onClick (jump item.location) ]
+                [ strong [] [ text item.location.path ]
+                , span [ class "highlight-source" ] [ text ("Line " ++ String.fromInt item.location.line) ]
+                , code [ class "decl-lines" ]
+                    [ case item.before of
+                        Just before ->
+                            span [ class "decl-before" ] [ text ("− " ++ before) ]
+
+                        Nothing ->
+                            text ""
+                    , span [ class "decl-after" ] [ text ("+ " ++ item.after) ]
+                    ]
+                ]
 
         ( examples, production ) =
             List.partition (\item -> List.member "examples" (String.split "/" item.location.path)) index.highlights
@@ -111,14 +126,15 @@ facts jump index =
         ( attention, rest ) =
             List.partition (\item -> List.any (Signals.tone >> (==) Signals.Attention) item.signals) production
     in
-    if List.isEmpty index.highlights then
-        p [ class "overview-empty" ] [ text "No function badges in this change." ]
+    if Nav.highlightCount index == 0 then
+        p [ class "overview-empty" ] [ text "No function badges or file previews in this change." ]
 
     else
         div [ class "overview-groups" ]
-            [ group "Review first" attention
-            , group "Other code changes" rest
-            , group "Examples" examples
+            [ group "Review first" (row jump) attention
+            , group "Other code changes" (row jump) rest
+            , group "File changes" edit index.edits
+            , group "Examples" (row jump) examples
             ]
 
 
@@ -174,11 +190,15 @@ summaries actions settings state =
                     ( Just _, Failure _ _ ) ->
                         generate "Retry"
 
-                    ( Just _, Success _ _ ) ->
-                        generate "Rerun"
+                    ( Just _, Success _ report ) ->
+                        if report.eligible > 0 then
+                            generate "Rerun"
+
+                        else
+                            text ""
 
                     ( Just _, NotAsked ) ->
-                        generate "Generate"
+                        text ""
                 ]
     in
     section [ class "overview-box highlight-ai" ]
@@ -188,30 +208,29 @@ summaries actions settings state =
                 p [] [ text "Choose a model to summarize changes locally with Ollama. ", a [ href "/settings" ] [ text "Setup" ] ]
 
             ( Just _, NotAsked ) ->
-                p [] [ text "Generate summaries for up to three changed functions using local Ollama. ", a [ href "/settings" ] [ text "Setup" ] ]
+                p [ attribute "role" "status" ] [ text "Waiting for settings to save…" ]
 
             ( Just _, Loading _ ) ->
-                p [ attribute "role" "status" ] [ text "Reading changed functions locally…" ]
+                p [ attribute "role" "status" ] [ text "Summarizing changes locally…" ]
 
             ( Just _, Failure _ error ) ->
                 p [ class "form-error", attribute "role" "alert" ] [ text (ApiError.message error), text " ", a [ href "/settings" ] [ text "Setup" ] ]
 
             ( Just _, Success _ report ) ->
-                div []
-                    (p [ attribute "role" "status" ]
-                        [ text
-                            ((if List.isEmpty report.items then
-                                "No summaries matched added lines. "
+                if report.eligible == 0 then
+                    p [ attribute "role" "status" ] [ text "No eligible code or configuration edits. Tests, docs and generated files are skipped." ]
 
-                              else
-                                "AI summaries · "
-                             )
-                                ++ String.fromInt report.sampled
-                                ++ " of "
-                                ++ String.fromInt report.eligible
-                                ++ " eligible functions sampled"
-                            )
-                        ]
-                        :: List.map summary report.items
-                    )
+                else
+                    div []
+                        (p [ attribute "role" "status" ]
+                            [ text
+                                ("AI summaries · "
+                                    ++ String.fromInt report.sampled
+                                    ++ " of "
+                                    ++ String.fromInt report.eligible
+                                    ++ " changes sampled"
+                                )
+                            ]
+                            :: List.map summary report.items
+                        )
         ]

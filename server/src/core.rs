@@ -60,7 +60,7 @@ pub struct Build {
 pub struct Assets {
     pub index: &'static str,
     pub javascript: &'static str,
-    pub highlight: &'static str,
+    pub markdown: &'static str,
     pub viewport: &'static str,
     pub time: &'static str,
     pub stylesheet: &'static str,
@@ -220,7 +220,7 @@ fn router(assets: Assets, version: &'static str) -> Router<Arc<AppState>> {
             any(|| async { AppError::not_found("Hunker has no API at this path.") }),
         )
         .route("/assets/app.js", script(assets.javascript))
-        .route("/assets/highlight.js", script(assets.highlight))
+        .route("/assets/markdown.js", script(assets.markdown))
         .route(
             "/assets/app.css",
             asset("text/css; charset=utf-8", assets.stylesheet),
@@ -283,7 +283,7 @@ mod tests {
             Assets {
                 index: "",
                 javascript: "",
-                highlight: "",
+                markdown: "",
                 stylesheet: "",
                 viewport: "",
                 time: "",

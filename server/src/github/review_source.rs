@@ -8,7 +8,7 @@ use crate::{
     },
 };
 
-use super::{GitHub, GitHubChange, GitHubTarget, PullTarget, encode};
+use super::{GitHub, GitHubChange, GitHubTarget, PullTarget, encode, transport};
 
 const PAGE_SIZE: usize = 100;
 const MAX_PAGES: usize = 100;
@@ -16,7 +16,7 @@ const MAX_PAGES: usize = 100;
 #[derive(Debug, Clone)]
 pub struct ReviewMetadata {
     pub title: String,
-    pub description: Option<String>,
+    pub description_html: Option<String>,
     pub author: String,
     pub base: String,
     pub head: String,
@@ -31,13 +31,14 @@ impl GitHub {
         let repository = &target.repository;
         match &target.change {
             GitHubChange::Pull(_) => {
-                let value: PullMetadataResponse = self.json(&target.api_url()).await?;
+                let value: PullMetadataResponse =
+                    self.json_as(&target.api_url(), transport::HTML).await?;
                 let base_oid = self
                     .merge_base(repository, value.base.sha.as_str(), value.head.sha.as_str())
                     .await?;
                 Ok(ReviewMetadata {
                     title: value.title,
-                    description: value.body.filter(|body| !body.trim().is_empty()),
+                    description_html: value.body_html.filter(|body| !body.trim().is_empty()),
                     author: value
                         .user
                         .map_or_else(|| "GitHub".to_owned(), |user| user.login),
@@ -57,7 +58,7 @@ impl GitHub {
                 )?;
                 Ok(ReviewMetadata {
                     title: range.to_string(),
-                    description: None,
+                    description_html: None,
                     author: "GitHub".to_owned(),
                     base: range.base.clone(),
                     head: range.head.clone(),
@@ -79,7 +80,7 @@ impl GitHub {
                         AppError::bad_request("Root commits have no parent to compare against.")
                     })?;
                 Ok(ReviewMetadata {
-                    description: None,
+                    description_html: None,
                     title: value
                         .commit
                         .message
@@ -201,6 +202,7 @@ impl GitHub {
     pub async fn pull_commits(&self, target: &PullTarget) -> AppResult<Vec<PullCommit>> {
         let commits = self
             .paged::<PullCommitResponse>(
+                transport::JSON,
                 |page| {
                     format!(
                         "https://api.github.com/repos/{}/pulls/{}/commits?per_page={PAGE_SIZE}&page={page}",
@@ -237,7 +239,7 @@ struct GitRef {
 #[derive(Deserialize)]
 struct PullMetadataResponse {
     title: String,
-    body: Option<String>,
+    body_html: Option<String>,
     user: Option<User>,
     base: GitRef,
     head: GitRef,

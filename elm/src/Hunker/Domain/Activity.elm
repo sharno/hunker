@@ -78,8 +78,8 @@ eventDecoder =
         (Decode.field "at" DecodeHelp.posix)
         (DecodeHelp.tagged "_tag"
             "event"
-            [ ( "Comment", Decode.map2 Comment (str "body") (str "url") )
-            , ( "Review", Decode.map3 Review (str "body") (str "url") (Decode.field "state" (DecodeHelp.enum "review state" [ ( "APPROVED", Approved ), ( "CHANGES_REQUESTED", ChangesRequested ), ( "COMMENTED", Commented ), ( "DISMISSED", DismissedReview ), ( "PENDING", Pending ) ])) )
+            [ ( "Comment", Decode.map2 Comment (str "bodyHtml") (str "url") )
+            , ( "Review", Decode.map3 Review (str "bodyHtml") (str "url") (Decode.field "state" (DecodeHelp.enum "review state" [ ( "APPROVED", Approved ), ( "CHANGES_REQUESTED", ChangesRequested ), ( "COMMENTED", Commented ), ( "DISMISSED", DismissedReview ), ( "PENDING", Pending ) ])) )
             , ( "Commit", Decode.map2 Commit (Decode.field "oid" Git.oidDecoder) (str "title") )
             , ( "Action", Decode.map Action (str "label") )
             ]

@@ -186,6 +186,31 @@ pageSubscriptions page =
 update : Msg -> Model -> ( Model, Effect Msg )
 update msg model =
     let
+        ( next, effect ) =
+            step msg model
+    in
+    -- The server verifies the persisted model before sending any excerpts.
+    case next.state of
+        Ready sync (ReviewPage review) ->
+            case SettingsSync.status sync of
+                SettingsSync.Saved _ ->
+                    case Review.startHighlights (SettingsSync.value sync) review of
+                        Just ( started, generate ) ->
+                            ( { next | state = Ready sync (ReviewPage started) }, Effect.batch [ effect, Effect.map ReviewMsg generate ] )
+
+                        Nothing ->
+                            ( next, effect )
+
+                _ ->
+                    ( next, effect )
+
+        _ ->
+            ( next, effect )
+
+
+step : Msg -> Model -> ( Model, Effect Msg )
+step msg model =
+    let
         field =
             model.githubInput
 

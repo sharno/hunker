@@ -19,6 +19,7 @@ impl GitHub {
     pub async fn review_comments(&self, target: &PullTarget) -> AppResult<Vec<ReviewComment>> {
         let (values, resolutions) = futures::try_join!(
             self.paged::<ReviewCommentResponse>(
+                super::transport::FULL,
                 |page| {
                     format!(
                         "https://api.github.com/repos/{}/pulls/{}/comments?per_page={COMMENT_PAGE_SIZE}&page={page}",
@@ -152,7 +153,7 @@ impl GitHub {
         body: &NonEmptyText,
     ) -> AppResult<ReviewComment> {
         let value: ReviewCommentResponse = self
-            .post_json(
+            .post_comment(
                 &format!(
                     "https://api.github.com/repos/{}/pulls/{}/comments/{}/replies",
                     target.repository, target.number, comment_id.0
@@ -169,7 +170,7 @@ impl GitHub {
         let target = &comment.pull_url;
         self.require_head(target, &comment.commit_id).await?;
         let value: ReviewCommentResponse = self
-            .post_json(
+            .post_comment(
                 &format!(
                     "https://api.github.com/repos/{}/pulls/{}/comments",
                     target.repository, target.number
@@ -331,7 +332,8 @@ struct ThreadVariables<'a> {
 struct ReviewCommentResponse {
     id: CommentId,
     path: String,
-    body: String,
+    body_text: String,
+    body_html: String,
     user: Option<CommentUser>,
     html_url: String,
     created_at: Timestamp,
@@ -357,7 +359,8 @@ pub struct ReviewComment {
     pub id: CommentId,
     pub root_id: CommentId,
     pub path: String,
-    pub body: String,
+    pub body_text: String,
+    pub body_html: String,
     pub author: String,
     pub avatar_url: Option<String>,
     pub html_url: String,
@@ -442,7 +445,8 @@ impl ReviewComment {
             id: value.id,
             root_id,
             path: value.path,
-            body: value.body,
+            body_text: value.body_text,
+            body_html: value.body_html,
             author,
             avatar_url,
             html_url: value.html_url,

@@ -85,7 +85,7 @@ type ReviewSource
 
 type alias ReviewDocument =
     { title : String
-    , description : Maybe String
+    , descriptionHtml : Maybe String
     , author : String
     , base : String
     , head : String
@@ -230,7 +230,8 @@ type alias ReviewComment =
     { id : Int
     , rootId : Int
     , path : String
-    , body : String
+    , bodyText : String
+    , bodyHtml : String
     , author : String
     , avatarUrl : Maybe String
     , htmlUrl : String
@@ -325,7 +326,7 @@ reviewDecoder : Decoder ReviewDocument
 reviewDecoder =
     Decode.succeed ReviewDocument
         |> andMap (Decode.field "title" Decode.string)
-        |> andMap (Decode.field "description" (Decode.nullable Decode.string))
+        |> andMap (Decode.field "descriptionHtml" (Decode.nullable Decode.string))
         |> andMap (Decode.field "author" Decode.string)
         |> andMap (Decode.field "base" Decode.string)
         |> andMap (Decode.field "head" Decode.string)
@@ -590,7 +591,8 @@ commentDecoder =
         |> andMap (Decode.field "id" Decode.int)
         |> andMap (Decode.field "rootId" Decode.int)
         |> andMap (Decode.field "path" Decode.string)
-        |> andMap (Decode.field "body" Decode.string)
+        |> andMap (Decode.field "bodyText" Decode.string)
+        |> andMap (Decode.field "bodyHtml" Decode.string)
         |> andMap (Decode.field "author" Decode.string)
         |> andMap (Decode.field "avatarUrl" (Decode.nullable Decode.string))
         |> andMap (Decode.field "htmlUrl" Decode.string)

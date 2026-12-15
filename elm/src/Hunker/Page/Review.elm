@@ -6,6 +6,7 @@ module Hunker.Page.Review exposing
     , init
     , location
     , navigate
+    , startHighlights
     , subscriptions
     , title
     , update
@@ -668,6 +669,34 @@ goToDefinition settings side target ready model =
             ( next, Effect.PushUrl (Route.toPath (Route.Repository { repository = model.location.repository, view = view_ })), [] )
 
 
+{-| Tab navigation, analysis and saving a model can finish in any order.
+Only a fresh AI view needs work. Returning to a result or an error keeps it.
+-}
+startHighlights : Settings -> Model -> Maybe ( Model, Effect Msg )
+startHighlights settings model =
+    case ( Route.surface model.location.subject, model.review, settings.highlightModel ) of
+        ( Just (Route.Overview Route.Ai), ReviewReady ready, Just selected ) ->
+            case ( settings.semantic, Analysis.status ready.analysis ) of
+                ( Enabled, Analysis.AnalysisComplete ) ->
+                    Highlights.begin ready.session selected ready.highlights
+                        |> Maybe.map
+                            (\request ->
+                                ( { model | review = ReviewReady { ready | highlights = Loading request } }
+                                , Api.generateHighlights (Session.diffUrl ready.session)
+                                    ready.document.revision
+                                    (Settings.analysisOptions settings)
+                                    selected
+                                    (ReadyMsg << HighlightsCompleted request)
+                                )
+                            )
+
+                _ ->
+                    Nothing
+
+        _ ->
+            Nothing
+
+
 updateReady : Settings -> ReadyMsg -> ReadyReview -> Model -> ( Model, Effect Msg, List Change )
 updateReady settings msg ready model =
     let
@@ -914,24 +943,18 @@ updateReady settings msg ready model =
             mapDiff (DiffView.toggleSourceFold path fold)
 
         GenerateHighlights ->
-            case ( settings.semantic, settings.highlightModel, Analysis.status ready.analysis ) of
-                ( Enabled, Just selected, Analysis.AnalysisComplete ) ->
-                    case Highlights.begin ready.session selected ready.highlights of
-                        Just request ->
-                            withEffect
-                                ( { ready | highlights = Loading request }
-                                , Api.generateHighlights (Session.diffUrl ready.session)
-                                    ready.document.revision
-                                    (Settings.analysisOptions settings)
-                                    selected
-                                    (ReadyMsg << HighlightsCompleted request)
-                                )
-
-                        Nothing ->
-                            unchanged model
-
-                _ ->
+            case ready.highlights of
+                Loading _ ->
                     unchanged model
+
+                NotAsked ->
+                    unchanged model
+
+                Success _ _ ->
+                    set { ready | highlights = NotAsked }
+
+                Failure _ _ ->
+                    set { ready | highlights = NotAsked }
 
         HighlightsCompleted request result ->
             set { ready | highlights = Highlights.settle request result ready.highlights }
@@ -2080,7 +2103,7 @@ readyView settings reviewLocation ready =
         , case reviewLocation.subject of
             PullRequest _ (PullConversation anchor) ->
                 div []
-                    [ Description.view ready.document.author ready.document.description
+                    [ Description.view ready.document.author ready.document.descriptionHtml
                     , case ready.kind of
                         PullReview collaboration ->
                             Conversation.view (\oid -> ReadyMsg (SelectedPullView (PullCommitFiles (Git.oidToString oid) (Route.DiffFiles Nothing)))) anchor (Collaboration.activity collaboration)
@@ -2382,7 +2405,7 @@ reviewToolbar settings reviewLocation ready =
             { settings = settings
             , surface = Route.surface reviewLocation.subject
             , selectSurface = SelectedSurface
-            , highlightCount = List.length (FileIndex.navigation (Analysis.files ready.analysis)).highlights
+            , highlightCount = Navigation.highlightCount (FileIndex.navigation (Analysis.files ready.analysis))
             , pullTabs =
                 case reviewLocation.subject of
                     PullRequest _ pullView ->

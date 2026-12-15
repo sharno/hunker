@@ -411,7 +411,7 @@ suite =
                         \document ->
                             Expect.all
                                 [ \_ -> Expect.equal [ Review.FileModified, Review.FileRenamed "src/old.rs" ] (List.map .status document.files)
-                                , \_ -> Expect.equal (Just "## Summary\n\nVerify **typed** fixtures.") document.description
+                                , \_ -> Expect.equal (Just "<h2>Summary</h2><p>Verify <strong>typed</strong> fixtures.</p>") document.descriptionHtml
                                 , \_ -> Expect.equal (String.repeat 40 "2") (Git.oidToString document.revision.headOid)
                                 , \_ -> Expect.equal (Review.LocalSource "/Users/example/src/hunker") document.source
                                 ]
@@ -546,6 +546,7 @@ suite =
                         \snapshot ->
                             Expect.all
                                 [ \_ -> Expect.equal [ "run" ] (List.map .name snapshot.navigation.symbols)
+                                , \_ -> Expect.equal [ ( Just "version: 1", "version: 2", 7 ) ] (List.map (\edit -> ( edit.before, edit.after, edit.location.line )) snapshot.navigation.edits)
                                 , \_ -> Expect.equal [ [ Signal.SignatureChanged ] ] (List.map .signals snapshot.navigation.symbols)
                                 , \_ ->
                                     case Dict.get "src/main.rs" snapshot.files |> Maybe.map .hunks of

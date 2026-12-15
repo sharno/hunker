@@ -62,7 +62,8 @@ suite =
                                                     , \_ -> Expect.equal (Failure request error) (Highlights.settle request (Err error) pending)
                                                     , \_ -> Expect.equal loaded (Highlights.settle request (Ok report) pending)
                                                     , \_ -> Expect.equal loaded (Highlights.settle request (Err error) loaded)
-                                                    , \_ -> Expect.equal (Just request) (Highlights.begin first Qwen2B loaded)
+                                                    , \_ -> Expect.equal Nothing (Highlights.begin first Qwen2B loaded)
+                                                    , \_ -> Expect.equal Nothing (Highlights.begin first Qwen2B (Failure request error))
                                                     ]
                                                     ()
         , test "outline shares a file, discards stale results and keeps a closed body closed when the response arrives" <|
@@ -552,7 +553,8 @@ reply id rootId path =
     { id = id
     , rootId = rootId
     , path = path
-    , body = "comment"
+    , bodyText = "comment"
+    , bodyHtml = "<p>comment</p>"
     , author = "reviewer"
     , avatarUrl = Nothing
     , htmlUrl = ""

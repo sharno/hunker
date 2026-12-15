@@ -60,6 +60,7 @@ const ECMASCRIPT_UNITS: UnitKinds = UnitKinds {
         "method_definition",
         "method_signature",
         "public_field_definition",
+        "field_definition",
     ],
     containers: &[
         "abstract_class_declaration",

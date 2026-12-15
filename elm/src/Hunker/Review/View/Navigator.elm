@@ -122,7 +122,7 @@ view actions mode status index discussions tree =
 
         thread root =
             button [ type_ "button", class "nav-jump", onClick (actions.comment root) ]
-                [ strong [] [ text root.path ], span [] [ text ("@" ++ root.author ++ " · "), TimeView.view root.createdAt ], Html.p [] [ text root.body ] ]
+                [ strong [] [ text root.path ], span [] [ text ("@" ++ root.author ++ " · "), TimeView.view root.createdAt ], Html.p [] [ text root.bodyText ] ]
 
         group item =
             Html.details [ class "nav-group", attribute "open" "" ]

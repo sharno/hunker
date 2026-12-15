@@ -34,10 +34,10 @@ begin session model state =
             Just (Request session model)
 
         Failure _ _ ->
-            Just (Request session model)
+            Nothing
 
         Success _ _ ->
-            Just (Request session model)
+            Nothing
 
 
 settle : Request -> Result ApiError Report -> State -> State

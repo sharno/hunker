@@ -9,6 +9,10 @@ use crate::{
     error::{AppError, AppResult, ErrorCode},
 };
 
+pub(super) const JSON: &str = "application/vnd.github+json";
+pub(super) const HTML: &str = "application/vnd.github.html+json";
+pub(super) const FULL: &str = "application/vnd.github.full+json";
+
 const API_VERSION: &str = "2022-11-28";
 
 #[derive(Clone)]
@@ -63,7 +67,15 @@ impl GitHub {
     }
 
     pub(super) async fn json<T: DeserializeOwned>(&self, url: &str) -> AppResult<T> {
-        self.request(Method::GET, url, "application/vnd.github+json")
+        self.json_as(url, JSON).await
+    }
+
+    pub(super) async fn json_as<T: DeserializeOwned>(
+        &self,
+        url: &str,
+        accept: &str,
+    ) -> AppResult<T> {
+        self.request(Method::GET, url, accept)
             .await?
             .json()
             .await
@@ -74,6 +86,7 @@ impl GitHub {
     /// end-of-list marker; `max_pages` bounds runaway lists.
     pub(super) async fn paged<T: DeserializeOwned>(
         &self,
+        accept: &str,
         page_url: impl Fn(usize) -> String,
         page_size: usize,
         max_pages: usize,
@@ -81,7 +94,7 @@ impl GitHub {
         let page_url = &page_url;
         let pages = stream::unfold(Some(1), |next_page| async move {
             let page = next_page?;
-            let values = self.json::<Vec<T>>(&page_url(page)).await;
+            let values = self.json_as::<Vec<T>>(&page_url(page), accept).await;
             let following = match &values {
                 Ok(values) if values.len() == page_size && page < max_pages => Some(page + 1),
                 Ok(_) | Err(_) => None,
@@ -96,12 +109,12 @@ impl GitHub {
             .map(|pages| pages.into_iter().flatten().collect())
     }
 
-    pub(super) async fn post_json<B: Serialize + ?Sized, T: DeserializeOwned>(
+    pub(super) async fn post_comment<B: Serialize + ?Sized, T: DeserializeOwned>(
         &self,
         url: &str,
         body: &B,
     ) -> AppResult<T> {
-        self.request_with_json(Method::POST, url, "application/vnd.github+json", body)
+        self.request_with_json(Method::POST, url, FULL, body)
             .await?
             .json()
             .await

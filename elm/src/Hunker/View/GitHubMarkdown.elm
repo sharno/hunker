@@ -1,19 +1,12 @@
 module Hunker.View.GitHubMarkdown exposing (view)
 
 import Html exposing (Html)
-import Html.Attributes exposing (class)
-import Markdown
-
-
-options : Markdown.Options
-options =
-    let
-        defaults =
-            Markdown.defaultOptions
-    in
-    { defaults | githubFlavored = Just { tables = True, breaks = True }, sanitize = True }
+import Html.Attributes exposing (class, property)
+import Json.Encode as Encode
 
 
 view : String -> Html msg
-view =
-    Markdown.toHtmlWith options [ class "github-markdown" ]
+view body =
+    Html.node "hunker-markdown"
+        [ class "github-markdown", property "markdown" (Encode.string body) ]
+        []

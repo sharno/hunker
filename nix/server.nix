@@ -85,6 +85,7 @@ craneLib.buildPackage (
       ln -s ${assets} elm
       mkdir -p node_modules/@highlightjs
       ln -s ${assets}/highlight node_modules/@highlightjs/cdn-assets
+      ln -s ${assets}/dompurify node_modules/dompurify
     '';
     passthru = { inherit core deps; };
   }

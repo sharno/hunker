@@ -223,7 +223,7 @@ async fn get_diff(
         });
     Ok(Json(ReviewDocument {
         title: metadata.title,
-        description: metadata.description,
+        description_html: metadata.description_html,
         author: metadata.author,
         base: metadata.base,
         head: metadata.head,

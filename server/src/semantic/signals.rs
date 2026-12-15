@@ -417,7 +417,10 @@ impl<'a> Version<'a> {
                 Some(_) => Visibility::Restricted,
             }),
             Language::TypeScript | Language::Tsx | Language::JavaScript => {
-                if node.kind() == "method_definition" {
+                if matches!(
+                    node.kind(),
+                    "method_definition" | "public_field_definition" | "field_definition"
+                ) {
                     Some(match modifier("accessibility_modifier") {
                         None | Some("public") => Visibility::Public,
                         Some("protected") => Visibility::Restricted,
@@ -447,7 +450,10 @@ impl<'a> Version<'a> {
             node
         };
         let body = match definition.kind() {
-            "lexical_declaration" | "variable_declaration" => preorder(definition)
+            "lexical_declaration"
+            | "variable_declaration"
+            | "public_field_definition"
+            | "field_definition" => preorder(definition)
                 .into_iter()
                 .filter(|candidate| {
                     matches!(candidate.kind(), "arrow_function" | "function_expression")

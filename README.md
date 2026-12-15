@@ -38,12 +38,13 @@ new commits since your last review. A + after a count marks a partial result on
 large PRs.
 
 Use **Conversation** for the description, general comments, reviews, commits and
-checks. Links to individual comments and reviews open the relevant event.
-**Changes since your last review** opens a read-only comparison between the
-reviewed commit and the head you opened. If history diverged, Hunker labels the
-common ancestor used by the comparison. Return to **All files** to post a
-review. Hunker checks the head before submitting and pins each submission to the
-commit you reviewed.
+checks. Links to individual comments and reviews open the relevant event. Hunker
+uses GitHub’s rendered Markdown for descriptions, comments and reviews. It
+sanitizes the HTML locally and keeps task lists read-only. **Changes since your
+last review** opens a read-only comparison between the reviewed commit and the
+head you opened. If history diverged, Hunker labels the common ancestor used by
+the comparison. Return to **All files** to post a review. Hunker checks the head
+before submitting and pins each submission to the commit you reviewed.
 
 Homebrew works on macOS and Linux. Git must be on `PATH`.
 
@@ -170,20 +171,22 @@ macros can leave a name unresolved.
 Open the **Highlights** tab or press `h` on a PR, commit or comparison. With
 semantic analysis enabled, each badged function appears once. Safety and
 error-handling changes come first, followed by other code changes and examples.
-Click a row to jump to its diff.
+Configuration files and source files without changed functions show a preview of
+the first eligible edit. Click a row to jump to its diff.
 
 Choose **AI** or press `Shift+H` to switch to local summaries. Inference is off
 by default. To use it, start Ollama locally, run `ollama pull qwen3.5:2b` or
-`ollama pull qwen3.5:4b`, and select that model in Highlights or Settings. Click
-**Generate** to summarize the selected functions. Opening a diff never starts
-inference.
+`ollama pull qwen3.5:4b`, and select that model in Highlights or Settings.
+Opening AI Highlights starts generation automatically once the selected model is
+saved. Opening a regular diff never starts inference. Return to the tab to reuse
+results or choose **Rerun** to regenerate them.
 
-Hunker sends excerpts from up to three changed functions to Ollama on
-`127.0.0.1:11434`. It skips test functions and unchanged moves and gives
-priority to badged code. The panel shows the sample size. Hunker keeps a summary
-only if its quoted line matches an added line in the selected function. Click to
-jump to that line in the pinned revision. Verify model suggestions against the
-diff before acting on them. They don't change the badges or post to GitHub.
+Hunker selects an added line for each of up to three changes, prioritizing
+badged functions. It sends the selected lines and short excerpts to Ollama on
+`127.0.0.1:11434`. Tests, docs and generated files are skipped. The model writes
+the explanation. Hunker links the original line in the pinned diff. Verify model
+suggestions against the diff before acting on them. They don't change the badges
+or post to GitHub.
 
 ### Outline
 

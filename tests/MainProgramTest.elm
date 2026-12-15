@@ -203,25 +203,53 @@ suite =
                     |> ProgramTest.ensureView (Query.findAll [ class "review-analysis-status" ] >> Query.count (Expect.equal 1))
                     |> ProgramTest.simulateHttpOk "GET" analysisRequest analysisJson
                     |> ProgramTest.expectView (Query.findAll [ class "review-analysis-status" ] >> Query.count (Expect.equal 0))
-        , test "highlights stay local and require opt-in and an explicit generation" <|
+        , test "highlights stay local and require model opt-in" <|
             \() ->
                 greetingReview
                     |> ProgramTest.simulateHttpOk "GET" analysisRequest analysisJson
                     |> pressKeys [ "h" ]
-                    |> ProgramTest.ensureViewHas [ text "Deterministic", text "No function badges in this change." ]
+                    |> ProgramTest.ensureViewHas [ text "Deterministic", text "No function badges or file previews in this change." ]
                     |> pressKeys [ "H" ]
                     |> ProgramTest.ensureViewHas [ text "Local model" ]
                     |> ProgramTest.ensureViewHasNot [ class "highlight-generate" ]
                     |> ProgramTest.update (Main.ReviewMsg (Review.ReadyMsg Review.GenerateHighlights))
                     |> ProgramTest.expectHttpRequests "POST" highlightsRequest (List.length >> Expect.equal 0)
+        , test "a cold AI link starts once after analysis and preserves pending work across tabs" <|
+            \() ->
+                startedAt "/example/hunker/pull/42/highlights/ai"
+                    |> ProgramTest.simulateHttpOk "GET" "/api/settings" aiSettingsJson
+                    |> ProgramTest.simulateHttpOk "GET" reviewRequest reviewJson
+                    |> ProgramTest.ensureHttpRequests "POST" highlightsRequest (List.length >> Expect.equal 0)
+                    |> ProgramTest.simulateHttpOk "GET" analysisRequest analysisJson
+                    |> ProgramTest.ensureViewHas [ text "Summarizing changes locally…" ]
+                    |> pressKeys [ "h", "H" ]
+                    |> ProgramTest.ensureHttpRequests "POST" highlightsRequest (List.length >> Expect.equal 1)
+                    |> ProgramTest.simulateHttpOk "POST" highlightsRequest ContractFixtures.highlights
+                    |> pressKeys [ "h", "H" ]
+                    |> ProgramTest.ensureHttpRequests "POST" highlightsRequest (List.length >> Expect.equal 0)
+                    |> ProgramTest.clickButton "Rerun"
+                    |> ProgramTest.expectHttpRequests "POST" highlightsRequest (List.length >> Expect.equal 1)
+        , test "opening the AI tab starts a saved model, ordinary diffs and deterministic highlights do not" <|
+            \() ->
+                startedAt "/example/hunker/pull/42/files/src/greet.ts"
+                    |> ProgramTest.simulateHttpOk "GET" "/api/settings" aiSettingsJson
+                    |> ProgramTest.simulateHttpOk "GET" reviewRequest reviewJson
+                    |> ProgramTest.simulateHttpOk "GET" analysisRequest analysisJson
+                    |> pressKeys [ "h" ]
+                    |> ProgramTest.ensureHttpRequests "POST" highlightsRequest (List.length >> Expect.equal 0)
+                    |> pressKeys [ "H" ]
+                    |> ProgramTest.simulateHttpOk "POST" highlightsRequest """{"sampled":0,"eligible":0,"items":[]}"""
+                    |> ProgramTest.ensureViewHasNot [ class "highlight-generate" ]
+                    |> ProgramTest.expectViewHas [ text "No eligible code or configuration edits." ]
         , test "a failed inference can retry and only model changes invalidate the result" <|
             \() ->
                 greetingReview
                     |> ProgramTest.simulateHttpOk "GET" analysisRequest analysisJson
                     |> ProgramTest.update (reviewSetting (Settings.SetHighlightModel (Just Settings.Qwen2B)))
                     |> pressKeys [ "H" ]
-                    |> ProgramTest.clickButton "Generate"
-                    |> ProgramTest.ensureViewHas [ text "Reading changed functions locally…" ]
+                    |> ProgramTest.ensureHttpRequests "POST" highlightsRequest (List.length >> Expect.equal 0)
+                    |> ProgramTest.simulateHttpOk "PUT" "/api/settings" aiSettingsJson
+                    |> ProgramTest.ensureViewHas [ text "Summarizing changes locally…" ]
                     |> ProgramTest.update (Main.ReviewMsg (Review.ReadyMsg Review.GenerateHighlights))
                     |> ProgramTest.simulateHttpResponse "POST" highlightsRequest (TestHttp.httpResponse { statusCode = 502, headers = [], body = """{"code":"upstream","message":"Start Ollama.","retryable":true}""" })
                     |> ProgramTest.ensureViewHas [ text "Start Ollama." ]
@@ -769,7 +797,7 @@ rolesReviewJson =
     Encode.encode 0 <|
         Encode.object
             [ ( "title", Encode.string "Classify review files" )
-            , ( "description", Encode.null )
+            , ( "descriptionHtml", Encode.null )
             , ( "author", Encode.string "agent" )
             , ( "base", Encode.string "main" )
             , ( "head", Encode.string "feature/roles" )
@@ -842,7 +870,7 @@ rolesAnalysisJson =
                         )
                     ]
               )
-            , ( "navigation", Encode.object [ ( "symbols", Encode.list identity [] ), ( "references", Encode.object [] ), ( "groups", Encode.list identity [] ) ] )
+            , ( "navigation", Encode.object [ ( "edits", Encode.list identity [] ), ( "symbols", Encode.list identity [] ), ( "references", Encode.object [] ), ( "groups", Encode.list identity [] ) ] )
             , ( "moves", Encode.list identity [] )
             ]
 
@@ -933,6 +961,11 @@ simulateEffect effect =
 
         AppEffect.After milliseconds message ->
             SimulatedTask.perform (always message) (SimulatedProcess.sleep milliseconds)
+
+
+aiSettingsJson : String
+aiSettingsJson =
+    String.replace "\"highlightModel\":null" "\"highlightModel\":\"qwen3.5:2b\"" settingsJson
 
 
 settingsJson : String
@@ -1115,7 +1148,7 @@ reviewJson =
     Encode.encode 0 <|
         Encode.object
             [ ( "title", Encode.string "Improve the greeting" )
-            , ( "description", Encode.string "## Summary\n\nGreet the **reader**." )
+            , ( "descriptionHtml", Encode.string "<h2>Summary</h2><p>Greet the <strong>reader</strong>.</p>" )
             , ( "author", Encode.string "agent" )
             , ( "base", Encode.string "main" )
             , ( "head", Encode.string "feature/greeting" )
@@ -1164,9 +1197,9 @@ highlightsRequest =
 
 analysisJson : String
 analysisJson =
-    """{"files":[],"moves":[],"navigation":{"symbols":[],"references":{},"groups":[]}}"""
+    """{"files":[],"moves":[],"navigation":{"edits":[],"symbols":[],"references":{},"groups":[]}}"""
 
 
 resolvedCommentsJson : String
 resolvedCommentsJson =
-    """{"comments":[{"id":7,"rootId":7,"path":"src/greet.ts","body":"This **thread** is resolved.","author":"reviewer","avatarUrl":null,"htmlUrl":"https://github.com/example/hunker/pull/42#discussion_r7","createdAt":1786104000000,"anchor":{"_tag":"Current","line":1,"side":"RIGHT"},"resolved":true}]}"""
+    """{"comments":[{"id":7,"rootId":7,"path":"src/greet.ts","bodyText":"This thread is resolved.","bodyHtml":"<p>This <strong>thread</strong> is resolved.</p>","author":"reviewer","avatarUrl":null,"htmlUrl":"https://github.com/example/hunker/pull/42#discussion_r7","createdAt":1786104000000,"anchor":{"_tag":"Current","line":1,"side":"RIGHT"},"resolved":true}]}"""
