@@ -1,4 +1,4 @@
-module Hunker.Page.Home exposing (Model, Msg(..), init, update, view)
+module Hunker.Page.Home exposing (Model, Msg(..), init, snapshot, update, view)
 
 import Html exposing (Html, a, button, div, h1, header, input, main_, p, section, span, text)
 import Html.Attributes exposing (class, href, placeholder, type_, value)
@@ -18,8 +18,8 @@ type alias Model =
 
 
 type Catalog
-    = Listing
-    | ListFailed ApiError
+    = Listing (Maybe RepositoryCatalog)
+    | ListFailed ApiError (Maybe RepositoryCatalog)
     | Listed RepositoryCatalog
 
 
@@ -30,9 +30,22 @@ type Msg
     | Retried
 
 
-init : ( Model, Effect Msg )
-init =
-    ( { repositories = Listing, query = "" }, Api.listRepositories Loaded Failed )
+init : Maybe RepositoryCatalog -> ( Model, Effect Msg )
+init previous =
+    ( { repositories = Listing previous, query = "" }, Api.listRepositories Loaded Failed )
+
+
+snapshot : Model -> Maybe RepositoryCatalog
+snapshot model =
+    case model.repositories of
+        Listing previous ->
+            previous
+
+        ListFailed _ previous ->
+            previous
+
+        Listed catalog ->
+            Just catalog
 
 
 update : Msg -> Model -> ( Model, Effect Msg )
@@ -45,10 +58,15 @@ update msg model =
             ( { model | repositories = Listed catalog }, Effect.none )
 
         Failed error ->
-            ( { model | repositories = ListFailed error }, Effect.none )
+            ( { model | repositories = ListFailed error (snapshot model) }, Effect.none )
 
         Retried ->
-            ( { model | repositories = Listing }, Api.listRepositories Loaded Failed )
+            case model.repositories of
+                Listing _ ->
+                    ( model, Effect.none )
+
+                _ ->
+                    ( { model | repositories = Listing (snapshot model) }, Api.listRepositories Loaded Failed )
 
 
 view : Model -> Html Msg
@@ -76,27 +94,38 @@ view model =
 repositoriesView : Model -> Html Msg
 repositoriesView model =
     case model.repositories of
-        Listing ->
+        Listing Nothing ->
             stateView "Reading local repositories…" "Looking below your configured and temporary repository roots."
 
-        ListFailed error ->
+        ListFailed error Nothing ->
             section [ class "page-state is-error", Html.Attributes.attribute "role" "alert" ]
                 [ h1 [] [ text "Could not list repositories" ]
                 , p [] [ text (ApiError.message error) ]
                 , button [ type_ "button", onClick Retried ] [ text "Try again" ]
                 ]
 
+        ListFailed _ (Just catalog) ->
+            catalogView model catalog
+
+        Listing (Just catalog) ->
+            catalogView model catalog
+
         Listed catalog ->
-            let
-                ( configured, temporary ) =
-                    catalog.repositories
-                        |> List.filter (matches model.query)
-                        |> List.partition (.source >> (==) Configured)
-            in
-            div [ class "repository-catalog" ]
-                [ repositoryGroup "Repos root" catalog.configuredRoot configured
-                , repositoryGroup "Temporary clones" catalog.temporaryRoot temporary
-                ]
+            catalogView model catalog
+
+
+catalogView : Model -> RepositoryCatalog -> Html Msg
+catalogView model catalog =
+    let
+        ( configured, temporary ) =
+            catalog.repositories
+                |> List.filter (matches model.query)
+                |> List.partition (.source >> (==) Configured)
+    in
+    div [ class "repository-catalog" ]
+        [ repositoryGroup "Repos root" catalog.configuredRoot configured
+        , repositoryGroup "Temporary clones" catalog.temporaryRoot temporary
+        ]
 
 
 stateView : String -> String -> Html Msg

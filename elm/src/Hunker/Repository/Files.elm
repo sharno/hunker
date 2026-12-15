@@ -23,6 +23,7 @@ module Hunker.Repository.Files exposing
     , searchRequestRevision
     , selectSearchMode
     , selectedFile
+    , snapshot
     , toggleFolder
     , toggleSourceFold
     , tree
@@ -35,6 +36,7 @@ current search. Transitions return the requests they start.
 import Hunker.ApiError exposing (ApiError)
 import Hunker.Domain.Repository exposing (File, FileContent, SearchMode(..), SearchResults)
 import Hunker.FileTree as FileTree exposing (Tree)
+import Hunker.Recent as Recent exposing (Recent)
 import Hunker.Remote as Remote exposing (Remote(..))
 import Hunker.Repository.Revision exposing (Revision)
 import Hunker.Route exposing (Search(..))
@@ -48,6 +50,8 @@ type Model
 type alias Details =
     { revision : Revision
     , tree : List (Tree File)
+    , files : Recent FileRequest FileContent
+    , searches : Recent SearchRequest SearchResults
     , selectedFile : Remote FileRequest ApiError FileContent
     , search : Remote SearchRequest ApiError SearchResults
     , collapsedFolders : Set String
@@ -83,6 +87,8 @@ init revision files path searchLocation =
         (Model
             { revision = revision
             , tree = forest
+            , files = Recent.empty
+            , searches = Recent.empty
             , selectedFile = NotAsked
             , search = NotAsked
             , collapsedFolders = Set.fromList (FileTree.directoryPaths forest)
@@ -111,10 +117,10 @@ navigate path searchLocation (Model details) =
                     Just (SearchRequest details.revision query mode)
 
         ( selected, openFile ) =
-            reuse fileRequest details.selectedFile OpenFile
+            reuse details.files fileRequest details.selectedFile OpenFile
 
         ( searched, runSearch ) =
-            reuse searchRequest details.search RunSearch
+            reuse details.searches searchRequest details.search RunSearch
 
         ( draft, draftMode ) =
             case searchLocation of
@@ -142,31 +148,28 @@ navigate path searchLocation (Model details) =
     )
 
 
-reuse : Maybe request -> Remote request error value -> (request -> Request) -> ( Remote request error value, Maybe Request )
-reuse wanted current toRequest =
-    case ( wanted, current ) of
-        ( Nothing, _ ) ->
+snapshot : Model -> Model
+snapshot (Model details) =
+    Model { details | selectedFile = NotAsked, search = NotAsked }
+
+
+reuse : Recent request value -> Maybe request -> Remote request error value -> (request -> Request) -> ( Remote request error value, Maybe Request )
+reuse cached wanted current toRequest =
+    case wanted of
+        Nothing ->
             ( NotAsked, Nothing )
 
-        ( Just request, Success active _ ) ->
-            if active == request then
-                ( current, Nothing )
+        Just request ->
+            case Recent.get request cached of
+                Just value ->
+                    ( Success request value, Nothing )
 
-            else
-                ( Loading request, Just (toRequest request) )
+                Nothing ->
+                    if current == Loading request then
+                        ( current, Nothing )
 
-        ( Just request, Loading active ) ->
-            if active == request then
-                ( current, Nothing )
-
-            else
-                ( Loading request, Just (toRequest request) )
-
-        ( Just request, Failure _ _ ) ->
-            ( Loading request, Just (toRequest request) )
-
-        ( Just request, NotAsked ) ->
-            ( Loading request, Just (toRequest request) )
+                    else
+                        ( Loading request, Just (toRequest request) )
 
 
 tree : Model -> List (Tree File)
@@ -231,7 +234,11 @@ isSourceFoldCollapsed fold (Model details) =
 
 fileLoaded : FileRequest -> FileContent -> Model -> Model
 fileLoaded request value (Model details) =
-    Model { details | selectedFile = settle request (Success request value) details.selectedFile }
+    if details.selectedFile == Loading request then
+        Model { details | selectedFile = Success request value, files = Recent.put request value details.files }
+
+    else
+        Model details
 
 
 fileFailed : FileRequest -> ApiError -> Model -> Model
@@ -241,7 +248,11 @@ fileFailed request error (Model details) =
 
 searchLoaded : SearchRequest -> SearchResults -> Model -> Model
 searchLoaded request value (Model details) =
-    Model { details | search = settle request (Success request value) details.search }
+    if details.search == Loading request then
+        Model { details | search = Success request value, searches = Recent.put request value details.searches }
+
+    else
+        Model details
 
 
 searchFailed : SearchRequest -> ApiError -> Model -> Model

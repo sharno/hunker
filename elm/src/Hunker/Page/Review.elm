@@ -2,12 +2,13 @@ module Hunker.Page.Review exposing
     ( Model
     , Msg(..)
     , ReadyMsg(..)
+    , Snapshot
     , githubLocation
     , init
     , location
     , navigate
+    , snapshot
     , startHighlights
-    , subscriptions
     , title
     , update
     , view
@@ -55,12 +56,6 @@ import Hunker.Target as Target exposing (Target(..))
 import Hunker.View.Definition as DefinitionView
 import Hunker.View.Icon as Icon
 import Hunker.View.Time as TimeView
-import Time
-
-
-revisionPollMilliseconds : Float
-revisionPollMilliseconds =
-    120000
 
 
 type alias Model =
@@ -134,6 +129,8 @@ type ReviewKind
 type Reload
     = Settled
     | Reloading Load
+    | Checking Load
+    | NewRevision
     | ReloadFailed ApiError
 
 
@@ -141,7 +138,7 @@ type Msg
     = ReviewLoaded Load ReviewDocument
     | ReviewFailed Load ApiError
     | Refreshed
-    | PollRevision Time.Posix
+    | Revalidate
     | ReadyMsg ReadyMsg
 
 
@@ -217,13 +214,73 @@ type ReadyMsg
     | LandingFailed Landing.Request ApiError
 
 
-init : ReviewLocation -> ( Model, Effect Msg )
-init reviewLocation =
+{-| A cached review has no route, focus, or outstanding actions. Its file
+index and collaboration data are scoped to exactly one base and head.
+-}
+type Snapshot
+    = Snapshot { document : ReviewDocument, groups : List FileGroup, analysis : Analysis.State, kind : ReviewKind, diff : DiffView.Model, highlights : Highlights.State }
+
+
+work : ReadyReview -> Collaboration.Work
+work ready =
+    if DiffView.hasWork ready.diff then
+        Collaboration.Sending
+
+    else
+        case ready.kind of
+            PullReview collaboration ->
+                Collaboration.work collaboration
+
+            ChangeReview ->
+                Collaboration.Idle
+
+
+hasWork : ReadyReview -> Bool
+hasWork ready =
+    work ready /= Collaboration.Idle
+
+
+snapshot : Model -> Maybe Snapshot
+snapshot model =
+    case model.review of
+        ReviewReady ready ->
+            if work ready == Collaboration.Sending then
+                Nothing
+
+            else
+                let
+                    kind =
+                        case ready.kind of
+                            ChangeReview ->
+                                ChangeReview
+
+                            PullReview collaboration ->
+                                PullReview (Collaboration.snapshot collaboration)
+                in
+                Just (Snapshot { document = ready.document, groups = ready.groups, analysis = ready.analysis, kind = kind, diff = DiffView.snapshot ready.diff, highlights = ready.highlights })
+
+        ReviewFailure _ _ ->
+            Nothing
+
+        ReviewLoading _ ->
+            Nothing
+
+
+init : Settings -> Maybe Snapshot -> ReviewLocation -> ( Model, Effect Msg )
+init settings previous reviewLocation =
     let
         load =
             Load (Route.diffUrl reviewLocation) 1
+
+        model =
+            { location = reviewLocation, review = ReviewLoading load, loads = 1 }
     in
-    ( { location = reviewLocation, review = ReviewLoading load, loads = 1 }, fetch load )
+    case previous of
+        Just ((Snapshot saved) as cached) ->
+            startReady settings (Just ( cached, load )) saved.document model
+
+        Nothing ->
+            ( model, fetch load )
 
 
 fetch : Load -> Effect Msg
@@ -269,10 +326,7 @@ that selects another file opens that panel and scrolls it into view.
 -}
 navigate : ReviewLocation -> Model -> ( Model, Effect Msg )
 navigate nextLocation model =
-    if not (Route.sameDiff nextLocation model.location) then
-        init nextLocation
-
-    else if nextLocation == model.location then
+    if nextLocation == model.location then
         ( model, conversationScroll nextLocation )
 
     else
@@ -518,24 +572,6 @@ title model =
             "Could not load review · Hunker"
 
 
-subscriptions : Model -> Sub Msg
-subscriptions model =
-    case model.review of
-        ReviewReady { kind } ->
-            case kind of
-                PullReview _ ->
-                    Time.every revisionPollMilliseconds PollRevision
-
-                ChangeReview ->
-                    Sub.none
-
-        ReviewLoading _ ->
-            Sub.none
-
-        ReviewFailure _ _ ->
-            Sub.none
-
-
 
 -- UPDATE
 
@@ -547,13 +583,13 @@ update settings msg model =
     case ( msg, model.review ) of
         ( ReviewLoaded load document, ReviewLoading active ) ->
             if load == active then
-                withoutChanges (startReady settings document model)
+                withoutChanges (startReady settings Nothing document model)
 
             else
                 unchanged model
 
         ( ReviewLoaded load document, ReviewReady ready ) ->
-            if ready.reload == Reloading load then
+            if ready.reload == Reloading load || ready.reload == Checking load then
                 withoutChanges (finishReload settings document ready model)
 
             else
@@ -570,7 +606,10 @@ update settings msg model =
                 unchanged model
 
         ( ReviewFailed load error, ReviewReady ready ) ->
-            if ready.reload == Reloading load then
+            if ready.reload == Checking load then
+                ( { model | review = ReviewReady { ready | reload = Settled } }, Effect.none, [] )
+
+            else if ready.reload == Reloading load then
                 ( { model | review = ReviewReady { ready | reload = ReloadFailed error } }, Effect.none, [] )
 
             else
@@ -590,31 +629,30 @@ update settings msg model =
             ( { counted | review = ReviewLoading retry }, fetch retry, [] )
 
         ( Refreshed, ReviewReady ready ) ->
-            case ready.reload of
-                Reloading _ ->
+            reload settings Reloading ready model
+
+        ( Revalidate, ReviewReady ready ) ->
+            case model.location.subject of
+                Commit _ _ ->
                     unchanged model
 
-                Settled ->
-                    reload ready model
+                PullRequest _ (PullCommitFiles _ _) ->
+                    unchanged model
 
-                ReloadFailed _ ->
-                    reload ready model
+                PullRequest _ (PullSince _ _ _) ->
+                    unchanged model
 
-        ( PollRevision _, ReviewReady ready ) ->
-            let
-                ( checked, effect ) =
-                    checkRevision ready
+                PullRequest _ _ ->
+                    reload settings Checking ready model
 
-                ( landing, landingEffect ) =
-                    checkLanding checked
-            in
-            ( { model | review = ReviewReady landing }, Effect.batch [ effect, landingEffect ], [] )
+                Compare _ _ ->
+                    reload settings Checking ready model
 
-        ( PollRevision _, ReviewLoading _ ) ->
+        ( Revalidate, ReviewLoading _ ) ->
             unchanged model
 
-        ( PollRevision _, ReviewFailure _ _ ) ->
-            unchanged model
+        ( Revalidate, ReviewFailure _ _ ) ->
+            update settings Refreshed model
 
         ( ReadyMsg readyMsg, ReviewReady ready ) ->
             updateReady settings readyMsg ready model
@@ -628,13 +666,38 @@ update settings msg model =
             unchanged model
 
 
-reload : ReadyReview -> Model -> ( Model, Effect Msg, List Change )
-reload ready model =
+reload : Settings -> (Load -> Reload) -> ReadyReview -> Model -> ( Model, Effect Msg, List Change )
+reload settings mode ready model =
     let
         ( counted, load ) =
             nextLoad model
+
+        start =
+            let
+                ( checked, effect ) =
+                    refreshPull settings ready
+            in
+            ( { counted | review = ReviewReady { checked | reload = mode load } }, Effect.batch [ fetch load, effect ], [] )
     in
-    ( { counted | review = ReviewReady { ready | reload = Reloading load } }, fetch load, [] )
+    case ready.reload of
+        Reloading _ ->
+            unchanged model
+
+        Checking _ ->
+            unchanged model
+
+        Settled ->
+            start
+
+        ReloadFailed _ ->
+            start
+
+        NewRevision ->
+            if hasWork ready then
+                unchanged model
+
+            else
+                start
 
 
 goToDefinition : Settings -> Diff.Side -> Definition.Target -> ReadyReview -> Model -> ( Model, Effect Msg, List Change )
@@ -676,8 +739,8 @@ startHighlights : Settings -> Model -> Maybe ( Model, Effect Msg )
 startHighlights settings model =
     case ( Route.surface model.location.subject, model.review, settings.highlightModel ) of
         ( Just (Route.Overview Route.Ai), ReviewReady ready, Just selected ) ->
-            case ( settings.semantic, Analysis.status ready.analysis ) of
-                ( Enabled, Analysis.AnalysisComplete ) ->
+            case ( settings.semantic, Analysis.status ready.analysis, ready.reload ) of
+                ( Enabled, Analysis.AnalysisComplete, Settled ) ->
                     Highlights.begin ready.session selected ready.highlights
                         |> Maybe.map
                             (\request ->
@@ -900,8 +963,8 @@ updateReady settings msg ready model =
         ChooseDefinition target ->
             definition (Definition.choose target ready.definition)
 
-        AnalysisLoaded requested snapshot ->
-            set { ready | analysis = Analysis.complete requested snapshot ready.analysis }
+        AnalysisLoaded requested result ->
+            set { ready | analysis = Analysis.complete requested result ready.analysis }
 
         AnalysisFailed requested error ->
             set { ready | analysis = Analysis.fail requested error ready.analysis }
@@ -998,8 +1061,15 @@ updateReady settings msg ready model =
         LoadedActivity requested data ->
             case ready.kind of
                 PullReview collaboration ->
-                    if requested == ready.session && data.head == Session.headOid requested && Collaboration.activity collaboration == Loading requested then
-                        withEffect ( { ready | kind = PullReview (Collaboration.activityLoaded requested data collaboration), diff = DiffView.restoreProgress data.files ready.diff }, conversationScroll model.location )
+                    if requested == ready.session && data.head == Session.headOid requested && Collaboration.readingActivity requested collaboration then
+                        withEffect
+                            ( { ready | kind = PullReview (Collaboration.activityLoaded requested data collaboration), diff = DiffView.restoreProgress data.files ready.diff }
+                            , if Collaboration.activity collaboration == Loading requested then
+                                conversationScroll model.location
+
+                              else
+                                Effect.none
+                            )
 
                     else
                         unchanged model
@@ -1133,7 +1203,7 @@ updateReady settings msg ready model =
         CommentsLoaded requested comments ->
             case ( model.location.target, ready.kind ) of
                 ( Just (Comment _), PullReview collaboration ) ->
-                    if requested == ready.session then
+                    if requested == ready.session && Collaboration.comments collaboration == Loading requested then
                         let
                             ( landed, effect ) =
                                 land model.location { ready | kind = PullReview (Collaboration.commentsLoaded requested comments collaboration) } model
@@ -1141,7 +1211,7 @@ updateReady settings msg ready model =
                         ( landed, effect, [] )
 
                     else
-                        unchanged model
+                        mapPull (Collaboration.commentsLoaded requested comments)
 
                 _ ->
                     mapPull (Collaboration.commentsLoaded requested comments)
@@ -1745,14 +1815,19 @@ nextHunk settings direction reviewLocation ready =
 request it needs: analysis, and for pull requests commits, comments, and the
 revision check.
 -}
-startReady : Settings -> ReviewDocument -> Model -> ( Model, Effect Msg )
-startReady settings document model =
+startReady : Settings -> Maybe ( Snapshot, Load ) -> ReviewDocument -> Model -> ( Model, Effect Msg )
+startReady settings previous document model =
     let
         session =
-            Session.create (Route.diffUrl model.location) document.revision.headOid
+            Session.create (Route.diffUrl model.location) document.revision.baseOid document.revision.headOid
 
         groups =
-            groupFiles document.files
+            case previous of
+                Just ( Snapshot saved, _ ) ->
+                    saved.groups
+
+                Nothing ->
+                    groupFiles document.files
 
         -- Panels follow the sidebar's order, so scrolling the full diff
         -- walks the groups and their trees top to bottom.
@@ -1760,44 +1835,64 @@ startReady settings document model =
             List.concatMap (.tree >> FileTree.leaves) groups
 
         canonical =
-            if model.location.target == Nothing then
-                canonicalLocation ordered model.location
+            -- A link can name a file added after the cached snapshot.
+            -- Let the fresh document decide whether that path is missing.
+            case ( model.location.target, previous, Route.selectedPath model.location ) of
+                ( Just _, _, _ ) ->
+                    model.location
 
-            else
-                model.location
+                ( _, Just _, Just _ ) ->
+                    model.location
+
+                _ ->
+                    canonicalLocation ordered model.location
+
+        ( analysis, kind, diff ) =
+            case previous of
+                Just ( Snapshot saved, _ ) ->
+                    ( saved.analysis, saved.kind, saved.diff )
+
+                Nothing ->
+                    ( Analysis.init (FileIndex.fromChanges ordered)
+                    , case Route.pullRequest model.location of
+                        Just pullRequest ->
+                            PullReview (Collaboration.init session pullRequest)
+
+                        Nothing ->
+                            ChangeReview
+                    , DiffView.init session
+                    )
 
         initial =
             { session = session
             , document = document
             , groups = groups
-            , analysis = Analysis.init (FileIndex.fromChanges ordered)
-            , kind =
-                case Route.pullRequest model.location of
-                    Just pullRequest ->
-                        PullReview (Collaboration.init session pullRequest)
-
-                    Nothing ->
-                        ChangeReview
-            , diff = revealSelection canonical (DiffView.init session)
-            , reload = Settled
+            , analysis = analysis
+            , kind = kind
+            , diff = revealSelection canonical diff
+            , reload = Maybe.map (Tuple.second >> Checking) previous |> Maybe.withDefault Settled
             , definition = NotAsked
             , sidebar = Navigator.Files
-            , highlights = NotAsked
+            , highlights =
+                case previous of
+                    Just ( Snapshot saved, _ ) ->
+                        Highlights.reuse session settings.highlightModel saved.highlights
+
+                    Nothing ->
+                        NotAsked
             , outline = Outline.init session
             , hunkCursor = Nothing
             }
 
         ( analyzed, analysisEffect ) =
-            beginAnalysis settings initial
+            if Analysis.reusable session (Settings.analysisOptions settings) initial.analysis then
+                ( initial, Effect.none )
 
-        ( withComments, commentsEffect ) =
-            beginComments settings analyzed
+            else
+                beginAnalysis settings { initial | highlights = NotAsked }
 
-        ( revisionChecked, revisionEffect ) =
-            checkRevision withComments
-
-        ( checked, landingEffect ) =
-            checkLanding revisionChecked
+        ( checked, collaborationEffect ) =
+            refreshPull settings analyzed
 
         ( landed, selectionEffect ) =
             case model.location.target of
@@ -1814,12 +1909,9 @@ startReady settings document model =
 
           else
             Effect.ReplaceUrl (Route.toPath (Route.Review canonical))
-        , activityEffect checked
-        , commitsEffect checked
+        , Maybe.map (Tuple.second >> fetch) previous |> Maybe.withDefault Effect.none
+        , collaborationEffect
         , analysisEffect
-        , commentsEffect
-        , revisionEffect
-        , landingEffect
         , selectionEffect
         ]
     )
@@ -1841,25 +1933,96 @@ landOnSelection settings requested =
             Effect.none
 
 
-{-| A refresh at the same head keeps every draft; a new head starts over,
-because drafts and inline anchors belong to the old revision.
+{-| Check for work when the read completes. A draft could have been opened
+while the new base or head was being fetched.
 -}
 finishReload : Settings -> ReviewDocument -> ReadyReview -> Model -> ( Model, Effect Msg )
 finishReload settings document ready model =
-    if document.revision.headOid == Session.headOid ready.session then
+    let
+        current =
+            ready.document.revision
+    in
+    if document.revision.headOid == current.headOid && document.revision.baseOid == current.baseOid then
         let
             refreshed =
-                { ready | document = document, reload = Settled }
-        in
-        case ready.kind of
-            PullReview collaboration ->
-                reloadActivity refreshed collaboration model
+                { ready | document = { document | files = ready.document.files }, reload = Settled }
 
-            ChangeReview ->
-                ( { model | review = ReviewReady refreshed }, Effect.none )
+            canonical =
+                case ( model.location.target, Route.selectedPath model.location ) of
+                    ( Nothing, Just path ) ->
+                        case FileIndex.get path (Analysis.files ready.analysis) of
+                            Nothing ->
+                                canonicalLocation (List.concatMap (.tree >> FileTree.leaves) ready.groups) model.location
+
+                            Just _ ->
+                                model.location
+
+                    _ ->
+                        model.location
+        in
+        if canonical == model.location then
+            ( { model | review = ReviewReady refreshed }, Effect.none )
+
+        else
+            ( { model | location = canonical, review = ReviewReady { refreshed | diff = revealSelection canonical refreshed.diff } }, Effect.ReplaceUrl (Route.toPath (Route.Review canonical)) )
+
+    else if hasWork ready then
+        ( { model | review = ReviewReady { ready | reload = NewRevision } }, Effect.none )
 
     else
-        startReady settings document model
+        startReady settings Nothing document model
+
+
+refreshPull : Settings -> ReadyReview -> ( ReadyReview, Effect Msg )
+refreshPull settings ready =
+    let
+        read begin request current =
+            case current.kind of
+                PullReview collaboration ->
+                    case begin collaboration of
+                        Just next ->
+                            let
+                                updated =
+                                    { current | kind = PullReview next }
+                            in
+                            ( updated, request updated )
+
+                        Nothing ->
+                            ( current, Effect.none )
+
+                ChangeReview ->
+                    ( current, Effect.none )
+
+        ( activity, activityRequest ) =
+            case ready.kind of
+                PullReview collaboration ->
+                    beginActivity ready collaboration
+
+                ChangeReview ->
+                    ( ready, Effect.none )
+
+        ( commits, commitRequest ) =
+            read Collaboration.refreshCommits commitsEffect activity
+
+        ( comments, commentRequest ) =
+            case ( settings.gitHubReviews, commits.kind ) of
+                ( Enabled, PullReview collaboration ) ->
+                    if Collaboration.work collaboration /= Collaboration.Idle then
+                        ( commits, Effect.none )
+
+                    else
+                        loadComments (Collaboration.refreshComments collaboration) commits
+
+                _ ->
+                    ( commits, Effect.none )
+
+        ( revision, revisionRequest ) =
+            read Collaboration.beginRevision revisionEffect comments
+
+        ( checked, landingRequest ) =
+            checkLanding revision
+    in
+    ( checked, Effect.batch [ activityRequest, commitRequest, commentRequest, revisionRequest, landingRequest ] )
 
 
 {-| Selects the first file when the location names none or a missing one.
@@ -1893,16 +2056,25 @@ selectFirst exists files current =
 
 reloadActivity : ReadyReview -> Collaboration.Model -> Model -> ( Model, Effect Msg )
 reloadActivity ready collaboration model =
+    let
+        ( next, effect ) =
+            beginActivity ready collaboration
+    in
+    ( { model | review = ReviewReady next }, effect )
+
+
+beginActivity : ReadyReview -> Collaboration.Model -> ( ReadyReview, Effect Msg )
+beginActivity ready collaboration =
     case Collaboration.refreshActivity collaboration of
         Just loading ->
             let
                 next =
                     { ready | kind = PullReview loading, diff = DiffView.refreshProgress ready.diff }
             in
-            ( { model | review = ReviewReady next }, activityEffect next )
+            ( next, activityEffect next )
 
         Nothing ->
-            ( { model | review = ReviewReady { ready | kind = PullReview collaboration } }, Effect.none )
+            ( { ready | kind = PullReview collaboration }, Effect.none )
 
 
 activityEffect : ReadyReview -> Effect Msg
@@ -1968,7 +2140,12 @@ beginComments settings ready =
 
 startComments : Collaboration.Model -> ReadyReview -> ( ReadyReview, Effect Msg )
 startComments collaboration ready =
-    case Collaboration.beginComments collaboration of
+    loadComments (Collaboration.beginComments collaboration) ready
+
+
+loadComments : Maybe ( Collaboration.Model, Session.Id ) -> ReadyReview -> ( ReadyReview, Effect Msg )
+loadComments request ready =
+    case request of
         Just ( next, session ) ->
             ( { ready | kind = PullReview next }
             , Api.fetchReviewComments (Collaboration.pull next)
@@ -1980,23 +2157,17 @@ startComments collaboration ready =
             ( ready, Effect.none )
 
 
-checkRevision : ReadyReview -> ( ReadyReview, Effect Msg )
-checkRevision ready =
+revisionEffect : ReadyReview -> Effect Msg
+revisionEffect ready =
     case ready.kind of
         PullReview collaboration ->
-            let
-                ( next, session ) =
-                    Collaboration.beginRevision collaboration
-            in
-            ( { ready | kind = PullReview next }
-            , Api.checkRevision (Collaboration.pull next)
-                (Session.headOid session)
-                (ReadyMsg << RevisionLoaded session)
-                (ReadyMsg << RevisionFailed session)
-            )
+            Api.checkRevision (Collaboration.pull collaboration)
+                (Session.headOid ready.session)
+                (ReadyMsg << RevisionLoaded ready.session)
+                (ReadyMsg << RevisionFailed ready.session)
 
         ChangeReview ->
-            ( ready, Effect.none )
+            Effect.none
 
 
 {-| Reads whether and how the pull request can land, and its stack. It runs
@@ -2233,15 +2404,29 @@ reviewHeader settings reviewLocation ready =
                 Reloading _ ->
                     button [ type_ "button", disabled True ] [ text "Refreshing…" ]
 
-                Settled ->
-                    button [ type_ "button", attribute "title" "Refresh diff from GitHub", onClick Refreshed ] [ text "Refresh", Keyboard.hint (Keyboard.Global Keyboard.Refresh) ]
+                Checking _ ->
+                    button [ type_ "button", disabled True ] [ text "Refresh", Keyboard.hint (Keyboard.Global Keyboard.Refresh) ]
 
-                ReloadFailed _ ->
-                    button [ type_ "button", attribute "title" "Refresh diff from GitHub", onClick Refreshed ] [ text "Refresh", Keyboard.hint (Keyboard.Global Keyboard.Refresh) ]
+                _ ->
+                    button [ type_ "button", disabled (ready.reload == NewRevision && hasWork ready), attribute "title" "Refresh diff from GitHub", onClick Refreshed ] [ text "Refresh", Keyboard.hint (Keyboard.Global Keyboard.Refresh) ]
             ]
         , case ready.reload of
             ReloadFailed error ->
                 div [ class "revision-notice is-error", attribute "role" "alert" ] [ text (ApiError.message error) ]
+
+            NewRevision ->
+                div [ class "revision-notice", attribute "role" "status" ]
+                    [ text
+                        (if hasWork ready then
+                            "A newer revision is available. Finish your review edits before refreshing."
+
+                         else
+                            "A newer revision is available. Refresh to load it."
+                        )
+                    ]
+
+            Checking _ ->
+                text ""
 
             Settled ->
                 text ""
@@ -2250,7 +2435,11 @@ reviewHeader settings reviewLocation ready =
                 text ""
         , case ready.kind of
             PullReview collaboration ->
-                revisionNotice (Collaboration.revision collaboration)
+                if ready.reload == NewRevision then
+                    text ""
+
+                else
+                    revisionNotice (Collaboration.revision collaboration)
 
             ChangeReview ->
                 text ""

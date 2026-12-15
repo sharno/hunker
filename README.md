@@ -37,6 +37,13 @@ open its diff. Each row includes CI, unresolved conversations, viewed files and
 new commits since your last review. A + after a count marks a partial result on
 large PRs.
 
+Hunker keeps recent pages in memory in each browser tab. When you return, it
+shows the last successful result while checking for changes. The visible page
+also checks every two minutes and when the tab becomes visible again. Files and
+searches reuse results for the same Git revision. If a PR changes while you’re
+drafting a review, finish or clear your edits before loading the new revision.
+Reloading the browser clears the cache.
+
 Use **Conversation** for the description, general comments, reviews, commits and
 checks. Links to individual comments and reviews open the relevant event. Hunker
 uses GitHub’s rendered Markdown for descriptions, comments and reviews. It

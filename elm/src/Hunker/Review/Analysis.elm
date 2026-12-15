@@ -7,6 +7,7 @@ module Hunker.Review.Analysis exposing
     , fail
     , files
     , init
+    , reusable
     , status
     )
 
@@ -47,6 +48,22 @@ init =
 {-| Starts the analysis `options` select, or disables analysis when they
 request nothing. Returns the request identity to fetch, if any.
 -}
+reusable : Session.Id -> AnalysisOptions -> State -> Bool
+reusable session options state =
+    case state of
+        Complete requested _ ->
+            requested == Identity session options
+
+        Disabled _ ->
+            not (Settings.requestsAnalysis options)
+
+        InFlight _ _ ->
+            False
+
+        Failure _ _ _ ->
+            False
+
+
 begin : Session.Id -> AnalysisOptions -> State -> ( State, Maybe Identity )
 begin session options state =
     let

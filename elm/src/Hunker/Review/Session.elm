@@ -9,12 +9,12 @@ import Hunker.Domain.Git exposing (Oid)
 
 
 type Id
-    = Id { diffUrl : String, headOid : Oid }
+    = Id { diffUrl : String, baseOid : Oid, headOid : Oid }
 
 
-create : String -> Oid -> Id
-create url oid =
-    Id { diffUrl = url, headOid = oid }
+create : String -> Oid -> Oid -> Id
+create url base head =
+    Id { diffUrl = url, baseOid = base, headOid = head }
 
 
 diffUrl : Id -> String

@@ -1,11 +1,14 @@
 module Hunker.Page.Repository exposing
-    ( Model
+    ( Cache
+    , Model
     , Msg(..)
+    , emptyCache
     , init
     , navigate
+    , remember
     , repositoryLocation
     , repositoryName
-    , subscriptions
+    , sameCheckout
     , toolbar
     , update
     , view
@@ -23,6 +26,7 @@ import Hunker.Domain.Repository as Repository exposing (Checkout(..), Commit, Fi
 import Hunker.Domain.Settings exposing (Feature)
 import Hunker.Effect as Effect exposing (Effect)
 import Hunker.Keyboard as Keyboard
+import Hunker.Recent as Recent exposing (Recent)
 import Hunker.Remote exposing (Remote(..))
 import Hunker.Repository.Files as RepositoryFiles
 import Hunker.Repository.Pulls as RepositoryPulls
@@ -37,16 +41,45 @@ import Hunker.Repository.View.Toolbar as ToolbarView exposing (Tab(..))
 import Hunker.Route as Route exposing (FilesLocation, RepositoryLocation, RepositoryView(..), Search(..))
 import Hunker.SourceView as SourceView
 import Hunker.View.Definition as DefinitionView
-import Time
 
 
-sourcePollMilliseconds : Float
-sourcePollMilliseconds =
-    120000
+type alias Cache =
+    { checkouts : Recent ( RepositoryId, Maybe Git.Oid ) RepositorySnapshot
+    , commits : Recent Revision Repository.Commits
+    , pulls : Recent ( RepositoryId, PullRequestState ) RepositoryPulls.Snapshot
+    }
+
+
+emptyCache : Cache
+emptyCache =
+    { checkouts = Recent.empty, commits = Recent.empty, pulls = Recent.empty }
+
+
+remember : Model -> Cache
+remember model =
+    let
+        cache =
+            model.cache
+    in
+    case readySnapshot model of
+        Just snapshot ->
+            let
+                source =
+                    snapshot.sourceControl
+
+                saved =
+                    { snapshot | files = RepositoryFiles.snapshot snapshot.files, sourceControl = { source | activity = Idle }, replacement = Nothing }
+            in
+            { cache | checkouts = Recent.put ( model.repository, pinned (repositoryLocation model).view ) saved cache.checkouts }
+
+        Nothing ->
+            cache
 
 
 type alias Model =
     { repository : RepositoryId
+    , cache : Cache
+    , viewId : Int
     , local : LocalRepositoryState
     , definition : Definition.State Revision
     , view : ActiveView
@@ -74,6 +107,7 @@ type alias RepositorySnapshot =
     { revision : Revision
     , files : RepositoryFiles.Model
     , sourceControl : SourceControl.Snapshot
+    , replacement : Maybe SnapshotRequest
     }
 
 
@@ -161,22 +195,36 @@ type Msg
     | RequestedPull
     | RequestedClone RepositoryRoot
     | SelectedCommit Commit
-    | PollSourceControl Time.Posix
+    | Revalidate
 
 
-init : RepositoryLocation -> ( Model, Effect Msg )
-init location =
+init : Cache -> RepositoryLocation -> ( Model, Effect Msg )
+init cache location =
     let
+        previous =
+            Recent.get ( location.repository, pinned location.view ) cache.checkouts
+
         ( activeView, viewEffect ) =
-            enterView location.repository Nothing location.view
+            enterView cache 0 location.repository previous location.view
+
+        initial =
+            { repository = location.repository
+            , cache = cache
+            , viewId = 0
+            , definition = NotAsked
+            , local = Maybe.map LocalReady previous |> Maybe.withDefault (LocalResolving DiscoverLocal)
+            , view = activeView
+            }
+
+        ( opened, effect ) =
+            openView activeView viewEffect initial
     in
-    ( { repository = location.repository
-      , definition = NotAsked
-      , local = LocalResolving DiscoverLocal
-      , view = activeView
-      }
-    , Effect.batch [ discover location.repository, viewEffect ]
-    )
+    case previous of
+        Just _ ->
+            refreshSource PolledSnapshot opened |> Tuple.mapSecond (\fetch -> Effect.batch [ effect, fetch ])
+
+        Nothing ->
+            ( opened, Effect.batch [ discover location.repository, effect ] )
 
 
 discover : RepositoryId -> Effect Msg
@@ -187,16 +235,21 @@ discover repository =
 {-| Builds the view for a location. Views that read local Git wait for a
 ready snapshot; pull requests come from GitHub and load immediately.
 -}
-enterView : RepositoryId -> Maybe RepositorySnapshot -> RepositoryView -> ( ActiveView, Effect Msg )
-enterView repository snapshot location =
+enterView : Cache -> Int -> RepositoryId -> Maybe RepositorySnapshot -> RepositoryView -> ( ActiveView, Effect Msg )
+enterView cache viewId repository snapshot location =
     case ( location, snapshot ) of
         ( FilesView files, _ ) ->
             ( Files files, Effect.none )
 
         ( CommitsView reference, Just ready ) ->
-            ( Commits reference (Loading ready.revision)
-            , Api.fetchRepositoryCommits ready.revision (CommitsLoaded ready.revision) (CommitsFailed ready.revision)
-            )
+            case Recent.get ready.revision cache.commits of
+                Just commits ->
+                    ( Commits reference (Success ready.revision commits), Effect.none )
+
+                Nothing ->
+                    ( Commits reference (Loading ready.revision)
+                    , Api.fetchRepositoryCommits ready.revision (CommitsLoaded ready.revision) (CommitsFailed ready.revision)
+                    )
 
         ( CommitsView reference, Nothing ) ->
             ( Commits reference NotAsked, Effect.none )
@@ -204,7 +257,7 @@ enterView repository snapshot location =
         ( PullsView state, _ ) ->
             let
                 ( pulls, request ) =
-                    RepositoryPulls.init repository state
+                    RepositoryPulls.init repository state viewId (Recent.get ( repository, state ) cache.pulls)
             in
             ( PullRequests state pulls, loadPullRequests request )
 
@@ -243,12 +296,14 @@ fileRequests requests =
         |> Effect.batch
 
 
+sameCheckout : RepositoryLocation -> Model -> Bool
+sameCheckout nextLocation model =
+    nextLocation.repository == model.repository && pinned nextLocation.view == pinned (repositoryLocation model).view
+
+
 navigate : RepositoryLocation -> Model -> ( Model, Effect Msg )
 navigate nextLocation model =
-    if nextLocation.repository /= model.repository || pinned nextLocation.view /= pinned (repositoryLocation model).view then
-        init nextLocation
-
-    else if nextLocation == repositoryLocation model then
+    if nextLocation == repositoryLocation model then
         case nextLocation.view of
             FilesView files ->
                 ( model, revealLine files )
@@ -279,13 +334,18 @@ pinned location =
 activateView : RepositoryView -> Model -> ( Model, Effect Msg )
 activateView location model =
     let
-        snapshot =
-            readySnapshot model
+        viewId =
+            model.viewId + 1
 
         ( activeView, viewEffect ) =
-            enterView model.repository snapshot location
+            enterView model.cache viewId model.repository (readySnapshot model) location
     in
-    case ( activeView, snapshot ) of
+    openView activeView viewEffect { model | viewId = viewId }
+
+
+openView : ActiveView -> Effect Msg -> Model -> ( Model, Effect Msg )
+openView activeView viewEffect model =
+    case ( activeView, readySnapshot model ) of
         ( Files files, Just ready ) ->
             let
                 ( browsed, requests ) =
@@ -355,8 +415,8 @@ loadingSnapshot model =
         LocalFailed _ _ ->
             Nothing
 
-        LocalReady _ ->
-            Nothing
+        LocalReady snapshot ->
+            snapshot.replacement
 
 
 missingRepository : Model -> Maybe MissingRepository
@@ -389,22 +449,6 @@ readySnapshot model =
 
         LocalFailed _ _ ->
             Nothing
-
-
-subscriptions : Model -> Sub Msg
-subscriptions model =
-    case model.local of
-        LocalReady _ ->
-            Time.every sourcePollMilliseconds PollSourceControl
-
-        LocalResolving _ ->
-            Sub.none
-
-        LocalMissing _ ->
-            Sub.none
-
-        LocalFailed _ _ ->
-            Sub.none
 
 
 
@@ -452,7 +496,12 @@ update msg model =
 
         FilesFailed request error ->
             if Maybe.map .revision (loadingSnapshot model) == Just request.revision then
-                ( { model | local = LocalFailed (LoadSnapshot request) error }, Effect.none )
+                case readySnapshot model of
+                    Just snapshot ->
+                        ( { model | local = LocalReady (failSource RefreshOperation error { snapshot | replacement = Nothing }) }, Effect.none )
+
+                    Nothing ->
+                        ( { model | local = LocalFailed (LoadSnapshot request) error }, Effect.none )
 
             else
                 unchanged model
@@ -492,7 +541,27 @@ update msg model =
             ( settleCommits requested (Failure requested error) model, Effect.none )
 
         PullsLoaded request page ->
-            ( mapPulls (RepositoryPulls.loaded request page) model, Effect.none )
+            case model.view of
+                PullRequests state pulls ->
+                    let
+                        ( next, more ) =
+                            RepositoryPulls.loaded request page pulls
+
+                        cache =
+                            model.cache
+
+                        updated =
+                            case RepositoryPulls.snapshot next of
+                                Just saved ->
+                                    { cache | pulls = Recent.put ( model.repository, state ) saved cache.pulls }
+
+                                Nothing ->
+                                    cache
+                    in
+                    ( { model | view = PullRequests state next, cache = updated }, Maybe.map loadPullRequests more |> Maybe.withDefault Effect.none )
+
+                _ ->
+                    unchanged model
 
         PullsFailed request error ->
             ( mapPulls (RepositoryPulls.failed request error) model, Effect.none )
@@ -701,8 +770,37 @@ update msg model =
             , Effect.PushUrl (Route.toPath (Route.Review { repository = model.repository, target = Nothing, subject = Route.Commit (Git.oidToString commit.sha) (Route.DiffFiles Nothing) }))
             )
 
-        PollSourceControl _ ->
-            refreshSource PolledSnapshot model
+        Revalidate ->
+            let
+                ( refreshed, effect ) =
+                    case model.local of
+                        LocalFailed _ _ ->
+                            ( { model | local = LocalResolving DiscoverLocal }, discover model.repository )
+
+                        LocalMissing { clone } ->
+                            if clone == CloneIdle then
+                                ( model, discover model.repository )
+
+                            else
+                                unchanged model
+
+                        LocalResolving _ ->
+                            unchanged model
+
+                        LocalReady _ ->
+                            refreshSource PolledSnapshot model
+            in
+            case model.view of
+                PullRequests state pulls ->
+                    case RepositoryPulls.refresh pulls of
+                        Just ( next, request ) ->
+                            ( { refreshed | view = PullRequests state next }, Effect.batch [ effect, loadPullRequests request ] )
+
+                        Nothing ->
+                            ( refreshed, effect )
+
+                _ ->
+                    ( refreshed, effect )
 
 
 {-| Accepts a source-control response for the request that is still active.
@@ -724,6 +822,13 @@ sourceLoaded request status model =
             else
                 unchanged model
 
+        ( DiscoverSource repository, LocalMissing { clone } ) ->
+            if repository == model.repository && clone == CloneIdle then
+                beginSnapshot observed InitialSnapshot status model
+
+            else
+                unchanged model
+
         ( DiscoverSource _, _ ) ->
             unchanged model
 
@@ -732,13 +837,11 @@ sourceLoaded request status model =
                 unchanged model
 
             else if observed == snapshot.revision then
-                ( { model
-                    | local =
-                        LocalReady
-                            { snapshot | sourceControl = { repository = model.repository, status = status, activity = completedActivity completion } }
-                  }
-                , Effect.none
-                )
+                let
+                    source =
+                        { repository = model.repository, status = status, activity = completedActivity completion }
+                in
+                canonicalCheckout { model | local = LocalReady { snapshot | sourceControl = source } } Effect.none
 
             else
                 beginSnapshot observed completion status model
@@ -804,19 +907,38 @@ beginSnapshot revision completion status model =
             , completion = completion
             }
 
-        updated =
-            { model
-                | local = LocalResolving (LoadSnapshot request)
-                , definition = NotAsked
-                , view = withRef (snapshotRef model status.checkout) model.view
-            }
+        load =
+            Api.fetchRepositoryFiles revision (FilesLoaded request) (FilesFailed request)
     in
-    ( updated
-    , Effect.batch
-        [ Api.fetchRepositoryFiles revision (FilesLoaded request) (FilesFailed request)
-        , Effect.ReplaceUrl (Route.toPath (Route.Repository (repositoryLocation updated)))
-        ]
-    )
+    case ( completion, readySnapshot model ) of
+        ( PolledSnapshot, Just previous ) ->
+            -- Keep the URL on the rendered checkout until the new tree arrives.
+            ( { model | local = LocalReady { previous | replacement = Just request } }, load )
+
+        _ ->
+            let
+                updated =
+                    { model | local = LocalResolving (LoadSnapshot request), definition = NotAsked, view = withRef (snapshotRef model status.checkout) model.view }
+            in
+            ( updated, Effect.batch [ load, Effect.ReplaceUrl (Route.toPath (Route.Repository (repositoryLocation updated))) ] )
+
+
+canonicalCheckout : Model -> Effect Msg -> ( Model, Effect Msg )
+canonicalCheckout model effect =
+    case activeRef model of
+        Just ref ->
+            let
+                next =
+                    { model | view = withRef ref model.view }
+            in
+            if repositoryLocation next == repositoryLocation model then
+                ( model, effect )
+
+            else
+                ( next, Effect.batch [ effect, Effect.ReplaceUrl (Route.toPath (Route.Repository (repositoryLocation next))) ] )
+
+        Nothing ->
+            ( model, effect )
 
 
 finishSnapshot : SnapshotRequest -> List File -> Model -> ( Model, Effect Msg )
@@ -841,10 +963,12 @@ finishSnapshot request files model =
 
         ready =
             { model
-                | local =
+                | definition = NotAsked
+                , local =
                     LocalReady
                         { revision = request.revision
                         , files = browser
+                        , replacement = Nothing
                         , sourceControl = { source | activity = completedActivity request.completion }
                         }
             }
@@ -876,7 +1000,7 @@ fetchAfterOpening completion ( model, effect ) =
             ( model, effect )
 
         PolledSnapshot ->
-            ( model, effect )
+            canonicalCheckout model effect
 
         SwitchedSnapshot _ ->
             ( model, effect )
@@ -961,7 +1085,16 @@ settleCommits requested result model =
     case model.view of
         Commits reference commits ->
             if commits == Loading requested then
-                { model | view = Commits reference result }
+                let
+                    cache =
+                        model.cache
+                in
+                case result of
+                    Success revision loaded ->
+                        { model | view = Commits reference result, cache = { cache | commits = Recent.put revision loaded cache.commits } }
+
+                    _ ->
+                        { model | view = Commits reference result }
 
             else
                 model

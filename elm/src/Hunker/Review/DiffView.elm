@@ -18,6 +18,7 @@ module Hunker.Review.DiffView exposing
     , filter
     , filterText
     , finishViewed
+    , hasWork
     , hunkVisibility
     , init
     , isFolderCollapsed
@@ -36,6 +37,7 @@ module Hunker.Review.DiffView exposing
     , selectSearchMode
     , setFileVisibility
     , setHunkVisibility
+    , snapshot
     , toggleFolder
     , toggleFullFile
     , toggleOptions
@@ -419,6 +421,25 @@ restoreProgress files model =
                     current
     in
     List.foldl restore model files
+
+
+hasWork : Model -> Bool
+hasWork (Model details) =
+    List.any saving (Dict.values details.files)
+
+
+snapshot : Model -> Model
+snapshot (Model details) =
+    let
+        settled _ ((FileState file) as original) =
+            case file.fullFile of
+                Loading _ ->
+                    FileState { file | fullFile = NotAsked }
+
+                _ ->
+                    original
+    in
+    Model { details | files = Dict.map settled details.files, options = MenuClosed } |> changeFilter ""
 
 
 saving : FileState -> Bool

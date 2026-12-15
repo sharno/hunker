@@ -1,4 +1,4 @@
-module Hunker.Page.ReviewRequests exposing (Model, Msg(..), filterId, init, update, view)
+module Hunker.Page.ReviewRequests exposing (Model, Msg(..), filterId, init, snapshot, update, view)
 
 import Html exposing (Html, a, button, div, h1, header, input, main_, nav, p, span, strong, text)
 import Html.Attributes exposing (attribute, class, disabled, href, placeholder, type_, value)
@@ -35,12 +35,27 @@ type Msg
     | ClearedTeam
     | FocusSettled
     | Refresh
+    | Revalidate
+    | Checked Visit Inbox (Result ApiError Inbox)
     | Received Visit (Result ApiError Inbox)
 
 
-init : Int -> Scope -> String -> ( Model, Effect Msg )
-init visit scope query =
-    load (Visit visit) scope { query = query, team = Nothing } Nothing
+init : Maybe Inbox -> Int -> Scope -> String -> ( Model, Effect Msg )
+init previous visit scope query =
+    load (Visit visit) scope { query = query, team = Nothing } previous
+
+
+snapshot : Model -> Maybe Inbox
+snapshot model =
+    case model.requests of
+        Loading _ previous ->
+            previous
+
+        Failure _ previous _ ->
+            previous
+
+        Success _ inbox ->
+            Just inbox
 
 
 load : Visit -> Scope -> Filter -> Maybe Inbox -> ( Model, Effect Msg )
@@ -78,6 +93,17 @@ update msg model =
         ( FocusSettled, _ ) ->
             ( model, Effect.none )
 
+        ( Revalidate, Success visit inbox ) ->
+            ( { model | requests = Loading visit (Just inbox) }
+            , Api.fetchReviewRequests model.scope (Ok >> Checked visit inbox) (Err >> Checked visit inbox)
+            )
+
+        ( Revalidate, _ ) ->
+            update Refresh model
+
+        ( Checked visit previous result, _ ) ->
+            update (Received visit (Ok (Result.withDefault previous result))) model
+
         ( Refresh, Success visit inbox ) ->
             load visit model.scope filter (Just inbox)
 
@@ -114,7 +140,7 @@ filterId =
 view : Model -> Html Msg
 view model =
     let
-        ( snapshot, refresh, feedback ) =
+        ( displayed, refresh, feedback ) =
             case model.requests of
                 Loading _ Nothing ->
                     ( Nothing
@@ -160,7 +186,7 @@ view model =
         , nav [ class "request-scopes", attribute "aria-label" "Review request filters" ]
             (List.map (scopeLink model.scope) [ ( All, "All" ), ( Direct, "Direct" ), ( Teams, "Teams" ) ])
         , feedback
-        , case snapshot of
+        , case displayed of
             Nothing ->
                 text ""
 

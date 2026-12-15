@@ -449,7 +449,47 @@ test("renders sanitized PR Markdown and keeps the diff reachable on mobile", asy
   await expectNoHorizontalOverflow(page);
 });
 
-test("shows loading instead of stale review data", async ({ page }) => {
+test("Back restores a cached review while its replacement is in flight", async ({
+  page,
+}) => {
+  await mockReviewAnalysis(page);
+  await page.route("**/api/diff?**", (route) =>
+    fulfillJson(route, reviewResponse),
+  );
+  await page.route("**/api/repositories", (route) =>
+    fulfillJson(route, {
+      configuredRoot: "/src",
+      temporaryRoot: "/tmp",
+      repositories: [],
+    }),
+  );
+  await page.goto("/example/hunker/pull/42/files/src/long.ts");
+  const heading = page.getByRole("heading", { name: "Improve the greeting" });
+  await expect(heading).toBeVisible();
+  await page.keyboard.press("g");
+  await page.keyboard.press("h");
+  await expect(page.getByLabel("Filter repositories")).toBeVisible();
+
+  const gate = deferred();
+  const requested = deferred();
+  await page.route("**/api/diff?**", async (route) => {
+    requested.resolve();
+    await gate.promise;
+    await fulfillJson(route, { ...reviewResponse, title: "Updated greeting" });
+  });
+  await page.goBack();
+  await requested.promise;
+  await expect(heading).toBeVisible();
+  await expect(page.locator(".diff-panel")).toHaveCount(1);
+  await expect(page.locator(".review-loading")).toHaveCount(0);
+  gate.resolve();
+  await expect(
+    page.getByRole("heading", { name: "Updated greeting" }),
+  ).toBeVisible();
+  await expect(page).toHaveURL("/example/hunker/pull/42/files/src/long.ts");
+});
+
+test("shows loading on a cold review visit", async ({ page }) => {
   const reviewGate = deferred();
   await page.route("**/api/diff?**", async (route) => {
     await reviewGate.promise;

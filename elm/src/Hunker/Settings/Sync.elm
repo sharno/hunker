@@ -3,6 +3,9 @@ module Hunker.Settings.Sync exposing
     , SaveRequest
     , Status(..)
     , Sync
+    , cancelCheck
+    , check
+    , checked
     , failed
     , loaded
     , queue
@@ -32,6 +35,7 @@ type Sync
 
 type Phase
     = Clean Settings
+    | Checking Settings
     | Saving { sent : Settings, desired : Settings }
     | Failed { desired : Settings, error : ApiError }
 
@@ -63,6 +67,9 @@ value (Sync sync) =
         Clean settings ->
             settings
 
+        Checking settings ->
+            settings
+
         Saving saving ->
             saving.desired
 
@@ -76,11 +83,62 @@ status (Sync sync) =
         Clean _ ->
             Saved sync.configPath
 
+        Checking _ ->
+            Saved sync.configPath
+
         Saving _ ->
             SaveInProgress
 
         Failed failure ->
             SaveFailed failure.error
+
+
+check : Sync -> Maybe ( Sync, Revision )
+check (Sync sync) =
+    case sync.phase of
+        Clean settings ->
+            Just ( Sync { sync | phase = Checking settings }, sync.revision )
+
+        Checking _ ->
+            Nothing
+
+        Saving _ ->
+            Nothing
+
+        Failed _ ->
+            Nothing
+
+
+{-| A save supersedes a background read, even if the read arrives last.
+-}
+checked : Revision -> Maybe SettingsDocument -> Sync -> Sync
+checked revision result ((Sync sync) as current) =
+    case sync.phase of
+        Checking settings ->
+            if revision /= sync.revision then
+                current
+
+            else
+                case result of
+                    Just document ->
+                        Sync { sync | configPath = document.configPath, phase = Clean document.settings }
+
+                    Nothing ->
+                        Sync { sync | phase = Clean settings }
+
+        Clean _ ->
+            current
+
+        Saving _ ->
+            current
+
+        Failed _ ->
+            current
+
+
+cancelCheck : Sync -> Sync
+cancelCheck ((Sync sync) as current) =
+    checked sync.revision Nothing current
 
 
 {-| Requests `desired`. Nothing is sent when it is already the current value,
@@ -90,6 +148,13 @@ queue : Settings -> Sync -> ( Sync, Maybe SaveRequest )
 queue desired ((Sync sync) as current) =
     case sync.phase of
         Clean settings ->
+            if settings == desired then
+                ( current, Nothing )
+
+            else
+                startSave desired current
+
+        Checking settings ->
             if settings == desired then
                 ( current, Nothing )
 
@@ -116,6 +181,9 @@ saved revision document ((Sync sync) as current) =
             else
                 startSave saving.desired (Sync { sync | configPath = document.configPath })
 
+        Checking _ ->
+            ( current, Nothing )
+
         -- Only an in-flight save can complete.
         Clean _ ->
             ( current, Nothing )
@@ -133,6 +201,9 @@ failed revision error ((Sync sync) as current) =
 
             else
                 current
+
+        Checking _ ->
+            current
 
         -- Only an in-flight save can fail.
         Clean _ ->

@@ -1,5 +1,6 @@
 module MainProgramTest exposing (suite)
 
+import Browser.Events
 import Expect
 import Html.Attributes
 import Hunker.Domain.FileRole as FileRole
@@ -9,6 +10,7 @@ import Hunker.Effect as AppEffect
 import Hunker.Generated.ContractFixtures as ContractFixtures
 import Hunker.Page.Repository as Repository
 import Hunker.Page.Review as Review
+import Hunker.Page.Settings as SettingsPage
 import Hunker.Review.View.DiffPanel as DiffPanel
 import Json.Encode as Encode
 import Main
@@ -22,7 +24,6 @@ import Test exposing (Test, describe, test)
 import Test.Html.Query as Query
 import Test.Html.Selector exposing (attribute, class, containing, disabled, tag, text)
 import Test.Http as TestHttp
-import Time
 
 
 suite : Test
@@ -34,6 +35,170 @@ suite =
                     |> ProgramTest.simulateHttpOk "GET" "/api/settings" settingsJson
                     |> ProgramTest.simulateHttpOk "GET" "/api/repositories" repositoriesJson
                     |> ProgramTest.expectViewHas [ text "Repositories", text "sharno/hunker" ]
+        , test "Home shows the previous catalog on return and replaces it on success" <|
+            \() ->
+                started
+                    |> ProgramTest.simulateHttpOk "GET" "/api/settings" settingsJson
+                    |> ProgramTest.simulateHttpOk "GET" "/api/repositories" repositoriesJson
+                    |> pressKeys [ "g", "r", "g", "h" ]
+                    |> ProgramTest.ensureViewHas [ text "sharno/hunker" ]
+                    |> ProgramTest.ensureViewHasNot [ text "Reading local repositories…" ]
+                    |> ProgramTest.simulateHttpOk "GET" "/api/repositories" (String.replace "hunker" "newrepo" repositoriesJson)
+                    |> ProgramTest.expectViewHas [ text "sharno/newrepo" ]
+        , test "hidden pages stop polling and visibility and timer events coalesce" <|
+            \() ->
+                started
+                    |> ProgramTest.simulateHttpOk "GET" "/api/settings" settingsJson
+                    |> ProgramTest.simulateHttpOk "GET" "/api/repositories" repositoriesJson
+                    |> ProgramTest.update (Main.VisibilityChanged Browser.Events.Hidden)
+                    |> ProgramTest.update Main.Revalidate
+                    |> ProgramTest.ensureHttpRequests "GET" "/api/repositories" (List.length >> Expect.equal 0)
+                    |> ProgramTest.update (Main.VisibilityChanged Browser.Events.Visible)
+                    |> ProgramTest.ensureHttpRequestWasMade "GET" "/api/repositories"
+                    |> ProgramTest.update Main.Revalidate
+                    |> ProgramTest.ensureHttpRequests "GET" "/api/repositories" (List.length >> Expect.equal 1)
+                    |> ProgramTest.simulateHttpResponse "GET" "/api/repositories" (TestHttp.httpResponse { statusCode = 500, headers = [], body = "" })
+                    |> ProgramTest.expectViewHas [ text "sharno/hunker" ]
+        , test "a settings check merges with unsaved inputs and cannot override a save" <|
+            \() ->
+                startedAt "/settings"
+                    |> ProgramTest.simulateHttpOk "GET" "/api/settings" settingsJson
+                    |> ProgramTest.update Main.Revalidate
+                    |> ProgramTest.update (Main.SettingsMsg (SettingsPage.Changed (Settings.SetRepositoriesRoot "/draft")))
+                    |> ProgramTest.simulateHttpOk "GET" "/api/settings" (String.replace "/tmp/hunker/repositories" "/updated" settingsJson)
+                    |> ProgramTest.ensureViewHas [ attribute (Html.Attributes.value "/draft"), attribute (Html.Attributes.value "/updated") ]
+                    |> ProgramTest.update Main.Revalidate
+                    |> ProgramTest.update (Main.SettingsMsg SettingsPage.Submitted)
+                    |> ProgramTest.simulateHttpOk "PUT" "/api/settings" (String.replace "~/src" "/draft" settingsJson)
+                    |> ProgramTest.update Main.Revalidate
+                    |> ProgramTest.simulateHttpResponseAdvanced "GET" "/api/settings" 2 (TestHttp.httpResponse { statusCode = 200, headers = [], body = settingsJson })
+                    |> ProgramTest.ensureViewHas [ attribute (Html.Attributes.value "/draft") ]
+                    |> ProgramTest.simulateHttpOk "GET" "/api/settings" (String.replace "~/src" "/fresh" settingsJson)
+                    |> ProgramTest.expectViewHas [ attribute (Html.Attributes.value "/fresh") ]
+        , test "the inbox keeps each scope separate while checking it again" <|
+            \() ->
+                startedAt "/pulls/reviews"
+                    |> ProgramTest.simulateHttpOk "GET" "/api/settings" settingsJson
+                    |> ProgramTest.simulateHttpOk "GET" "/api/review-requests" ContractFixtures.reviewRequests
+                    |> ProgramTest.clickLink "Teams" "/pulls/reviews?scope=teams"
+                    |> ProgramTest.ensureViewHasNot [ text "example/hunker#42" ]
+                    |> ProgramTest.clickLink "All" "/pulls/reviews"
+                    |> ProgramTest.ensureViewHas [ text "example/hunker#42" ]
+                    |> ProgramTest.simulateHttpOk "GET" "/api/review-requests" """{"total":0,"pullRequests":[]}"""
+                    |> ProgramTest.expectViewHasNot [ text "example/hunker#42" ]
+        , test "a warm PR keeps prepared analysis and updates metadata without waiting for another analysis" <|
+            \() ->
+                greetingReview
+                    |> ProgramTest.simulateHttpOk "GET" analysisRequest analysisJson
+                    |> pressKeys [ "g", "r" ]
+                    |> ProgramTest.simulateHttpOk "GET" "/api/review-requests" ContractFixtures.reviewRequests
+                    |> ProgramTest.clickLink "Improve the greeting" "/example/hunker/pull/42/files"
+                    |> ProgramTest.ensureViewHas [ text "Improve the greeting", class "diff-panel" ]
+                    |> ProgramTest.ensureViewHasNot [ class "review-loading" ]
+                    |> ProgramTest.update Main.Revalidate
+                    |> ProgramTest.ensureHttpRequests "GET" reviewRequest (List.length >> Expect.equal 1)
+                    |> ProgramTest.simulateHttpOk "GET" reviewRequest (String.replace "Improve the greeting" "Updated title" reviewJson)
+                    |> ProgramTest.ensureViewHas [ text "Updated title" ]
+                    |> ProgramTest.expectHttpRequests "GET" analysisRequest (List.length >> Expect.equal 0)
+        , test "a base-only update rebuilds the prepared diff" <|
+            \() ->
+                greetingReview
+                    |> ProgramTest.update Main.Revalidate
+                    |> ProgramTest.simulateHttpOk "GET" reviewRequest (String.replace (String.repeat 40 "1") featureOid reviewJson)
+                    |> ProgramTest.expectHttpRequestWasMade "GET" (String.replace (String.repeat 40 "1") featureOid analysisRequest)
+        , test "a draft started during a background read pins the current review until cleared" <|
+            \() ->
+                let
+                    draft body =
+                        Main.ReviewMsg (Review.ReadyMsg (Review.ChangedReviewBody body))
+
+                    changed =
+                        reviewJson |> String.replace headOid featureOid |> String.replace "Improve the greeting" "New head"
+                in
+                greetingReview
+                    |> ProgramTest.update Main.Revalidate
+                    |> ProgramTest.update (draft "Please add tests")
+                    |> ProgramTest.simulateHttpOk "GET" reviewRequest changed
+                    |> ProgramTest.ensureViewHas [ text "Finish your review edits", text "Improve the greeting", attribute (Html.Attributes.value "Please add tests") ]
+                    |> ProgramTest.update (draft "")
+                    |> ProgramTest.update Main.Revalidate
+                    |> ProgramTest.simulateHttpOk "GET" reviewRequest changed
+                    |> ProgramTest.expectViewHas [ text "New head" ]
+        , test "a cached draft stays on the original revision after navigation and a failed refresh" <|
+            \() ->
+                greetingReview
+                    |> ProgramTest.update (Main.ReviewMsg (Review.ReadyMsg (Review.ChangedReviewBody "Review in progress")))
+                    |> pressKeys [ "g", "r" ]
+                    |> ProgramTest.simulateHttpOk "GET" "/api/review-requests" ContractFixtures.reviewRequests
+                    |> ProgramTest.clickLink "Improve the greeting" "/example/hunker/pull/42/files"
+                    |> ProgramTest.simulateHttpResponse "GET" reviewRequest (TestHttp.httpResponse { statusCode = 503, headers = [], body = "" })
+                    |> ProgramTest.ensureViewHas [ text "Improve the greeting", attribute (Html.Attributes.value "Review in progress") ]
+                    |> ProgramTest.update Main.Revalidate
+                    |> ProgramTest.simulateHttpOk "GET" reviewRequest (String.replace headOid featureOid reviewJson)
+                    |> ProgramTest.expectViewHas [ text "Finish your review edits", attribute (Html.Attributes.value "Review in progress") ]
+        , test "the same checkout reuses file contents and commits when switching tabs" <|
+            \() ->
+                startedAt "/sharno/hunker/blob/main/README.md"
+                    |> ProgramTest.simulateHttpOk "GET" "/api/settings" settingsJson
+                    |> ProgramTest.simulateHttpOk "GET" sourceControlRequest (sourceControlJson 0)
+                    |> ProgramTest.simulateHttpOk "GET" repositoryFilesRequest repositoryFilesJson
+                    |> ProgramTest.simulateHttpOk "GET" repositoryFileRequest repositoryFileJson
+                    |> ProgramTest.clickButton "Commits"
+                    |> ProgramTest.simulateHttpOk "GET" repositoryCommitsRequest repositoryCommitsJson
+                    |> ProgramTest.clickButton "Code"
+                    |> ProgramTest.update (Main.RepositoryMsg (Repository.SelectedFile "README.md"))
+                    |> ProgramTest.ensureViewHas [ text "# Local file contents" ]
+                    |> ProgramTest.ensureHttpRequests "GET" repositoryFileRequest (List.length >> Expect.equal 0)
+                    |> ProgramTest.clickButton "Commits"
+                    |> ProgramTest.ensureViewHas [ text "A stale commit" ]
+                    |> ProgramTest.expectHttpRequests "GET" repositoryCommitsRequest (List.length >> Expect.equal 0)
+        , test "an unchanged PR refresh removes deleted review threads" <|
+            \() ->
+                let
+                    comments =
+                        String.replace "/api/diff?" "/api/reviews?" reviewRequest
+                in
+                greetingReview
+                    |> ProgramTest.simulateHttpOk "GET" comments resolvedCommentsJson
+                    |> ProgramTest.update Main.Revalidate
+                    |> ProgramTest.simulateHttpOk "GET" reviewRequest reviewJson
+                    |> ProgramTest.ensureViewHas [ text "Resolved", text "reviewer" ]
+                    |> ProgramTest.simulateHttpOk "GET" comments """{"comments":[]}"""
+                    |> ProgramTest.expectViewHasNot [ text "reviewer" ]
+        , test "a changed checkout keeps the current tree until its replacement loads" <|
+            \() ->
+                startedAt "/sharno/hunker"
+                    |> ProgramTest.simulateHttpOk "GET" "/api/settings" settingsJson
+                    |> ProgramTest.simulateHttpOk "GET" sourceControlRequest (sourceControlJson 0)
+                    |> ProgramTest.simulateHttpOk "GET" repositoryFilesRequest repositoryFilesJson
+                    |> ProgramTest.simulateHttpOk "POST" fetchRequest (sourceControlAt "main" featureOid 0)
+                    |> ProgramTest.ensureViewHas [ text "README.md" ]
+                    |> ProgramTest.simulateHttpOk "GET" featureFilesRequest featureFilesJson
+                    |> ProgramTest.ensureViewHasNot [ text "README.md" ]
+                    |> ProgramTest.expectViewHas [ text "feature.txt" ]
+        , test "a repository pull list swaps every loaded page together" <|
+            \() ->
+                let
+                    request =
+                        "/api/repository/pulls?repository=example%2Fmissing&state=open&page="
+
+                    first title =
+                        repositoryPullsJson |> String.replace "Remote pull request" title |> String.replace "false" "true"
+
+                    second title =
+                        repositoryPullsJson |> String.replace "Remote pull request" title |> String.replace "\"page\":1" "\"page\":2" |> String.replace "\"number\":7" "\"number\":8"
+                in
+                startedAt "/example/missing/pulls"
+                    |> ProgramTest.simulateHttpOk "GET" "/api/settings" settingsJson
+                    |> ProgramTest.simulateHttpOk "GET" (request ++ "1") (first "Old first")
+                    |> ProgramTest.clickButton "Load more"
+                    |> ProgramTest.simulateHttpOk "GET" (request ++ "2") (second "Old second")
+                    |> ProgramTest.update Main.Revalidate
+                    |> ProgramTest.simulateHttpOk "GET" (request ++ "1") (first "Updated first")
+                    |> ProgramTest.ensureViewHas [ text "Old first", text "Old second" ]
+                    |> ProgramTest.simulateHttpOk "GET" (request ++ "2") (second "Updated second")
+                    |> ProgramTest.ensureViewHasNot [ text "Old first", text "Old second" ]
+                    |> ProgramTest.expectViewHas [ text "Updated first", text "Updated second" ]
         , test "review requests link to the diff without a local repository lookup" <|
             \() ->
                 startedAt "/pulls/review-requested"
@@ -362,7 +527,7 @@ suite =
                     |> ProgramTest.simulateHttpOk "GET" repositoryFilesRequest repositoryFilesJson
                     |> ProgramTest.simulateHttpOk "POST" fetchRequest (sourceControlJson 2)
                     |> ProgramTest.clickButton "Pull 2 ↓"
-                    |> ProgramTest.update (Main.RepositoryMsg (Repository.PollSourceControl (Time.millisToPosix 120000)))
+                    |> ProgramTest.update Main.Revalidate
                     |> ProgramTest.ensureViewHas
                         [ tag "button"
                         , containing [ text "Pulling…" ]
@@ -457,7 +622,7 @@ suite =
                     |> ProgramTest.simulateHttpOk "GET" repositoryFilesRequest repositoryFilesJson
                     |> ProgramTest.simulateHttpOk "POST" fetchRequest (sourceControlJson 0)
                     |> ProgramTest.simulateHttpOk "GET" repositoryFileRequest repositoryFileJson
-                    |> ProgramTest.update (Main.RepositoryMsg (Repository.PollSourceControl (Time.millisToPosix 120000)))
+                    |> ProgramTest.update Main.Revalidate
                     |> ProgramTest.simulateHttpOk "POST" fetchRequest (sourceControlJson 0)
                     |> ProgramTest.ensureViewHasNot [ text "Repository refreshed.", text "Could not open file" ]
                     |> ProgramTest.expectViewHas [ text "# Local file contents" ]

@@ -517,7 +517,7 @@ withSessions : (Session.Id -> Session.Id -> Expectation) -> Expectation
 withSessions test =
     case ( Git.oidFromString (String.repeat 40 "1"), Git.oidFromString (String.repeat 40 "2") ) of
         ( Just firstHead, Just secondHead ) ->
-            test (Session.create (Route.pullRequestUrl firstPull) firstHead) (Session.create (Route.pullRequestUrl secondPull) secondHead)
+            test (Session.create (Route.pullRequestUrl firstPull) secondHead firstHead) (Session.create (Route.pullRequestUrl secondPull) firstHead secondHead)
 
         _ ->
             Expect.fail "fixture OIDs should be valid"

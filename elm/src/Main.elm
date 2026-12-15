@@ -21,6 +21,7 @@ import Hunker.Page.Repository as Repository
 import Hunker.Page.Review as Review
 import Hunker.Page.ReviewRequests as ReviewRequests
 import Hunker.Page.Settings as SettingsPage
+import Hunker.Recent as Recent exposing (Recent)
 import Hunker.Route as Route exposing (Route)
 import Hunker.Settings.Sync as SettingsSync
 import Hunker.Updates as Updates
@@ -65,12 +66,27 @@ type Overlay
     | UpdateDialog
 
 
+type alias Cache =
+    { home : Maybe RepositoryDomain.RepositoryCatalog
+    , inboxes : Recent Requests.Scope Requests.Inbox
+    , repositories : Repository.Cache
+    , reviews : Recent String Review.Snapshot
+    }
+
+
+emptyCache : Cache
+emptyCache =
+    { home = Nothing, inboxes = Recent.empty, repositories = Repository.emptyCache, reviews = Recent.empty }
+
+
 type alias Model =
     { state : AppState
     , githubInput : GithubInput
     , chord : Keyboard.Chord
     , overlay : Overlay
     , updates : Updates.Model
+    , cache : Cache
+    , visibility : Browser.Events.Visibility
     , visit : Int
     }
 
@@ -84,6 +100,10 @@ type alias RuntimeModel =
 type Msg
     = LinkClicked Browser.UrlRequest
     | UrlChanged Url
+    | PageResponse Int Msg
+    | VisibilityChanged Browser.Events.Visibility
+    | Revalidate
+    | SettingsChecked SettingsSync.Revision (Maybe SettingsDocument)
     | SettingsLoaded SettingsDocument
     | SettingsLoadFailed ApiError
     | SettingsSaved SettingsSync.Revision SettingsDocument
@@ -125,7 +145,7 @@ main =
 
 init : () -> Url -> ignoredKey -> ( Model, Effect Msg )
 init _ url _ =
-    ( { state = Booting (Route.fromUrl url), githubInput = { draft = "", attempt = GithubAttempt 0, error = Nothing }, chord = Keyboard.idle, overlay = Closed, updates = Updates.init, visit = 0 }
+    ( { state = Booting (Route.fromUrl url), githubInput = { draft = "", attempt = GithubAttempt 0, error = Nothing }, chord = Keyboard.idle, overlay = Closed, updates = Updates.init, visit = 0, cache = emptyCache, visibility = Browser.Events.Visible }
     , Effect.batch [ Api.loadSettings SettingsLoaded SettingsLoadFailed, Effect.map UpdatesMsg Updates.check ]
     )
 
@@ -151,8 +171,17 @@ runtimeUpdate msg runtime =
 subscriptions : Model -> Sub Msg
 subscriptions model =
     case model.state of
-        Ready _ page ->
-            Sub.batch [ Time.every (6 * 60 * 60 * 1000) (always (UpdatesMsg Updates.Poll)), Browser.Events.onKeyDown (Decode.map PressedKey Keyboard.decoder), pageSubscriptions page ]
+        Ready _ _ ->
+            Sub.batch
+                [ Time.every (6 * 60 * 60 * 1000) (always (UpdatesMsg Updates.Poll))
+                , Browser.Events.onKeyDown (Decode.map PressedKey Keyboard.decoder)
+                , Browser.Events.onVisibilityChange VisibilityChanged
+                , if model.visibility == Browser.Events.Visible then
+                    Time.every 120000 (always Revalidate)
+
+                  else
+                    Sub.none
+                ]
 
         Booting _ ->
             Sub.none
@@ -161,26 +190,44 @@ subscriptions model =
             Sub.none
 
 
-pageSubscriptions : Page -> Sub Msg
-pageSubscriptions page =
+revalidate : Page -> Model -> ( Model, Effect Msg )
+revalidate page model =
     case page of
-        RepositoryPage repository ->
-            Sub.map RepositoryMsg (Repository.subscriptions repository)
+        RepositoryPage _ ->
+            step (RepositoryMsg Repository.Revalidate) model
 
-        ReviewPage review ->
-            Sub.map ReviewMsg (Review.subscriptions review)
+        ReviewPage _ ->
+            step (ReviewMsg Review.Revalidate) model
 
         HomePage _ ->
-            Sub.none
+            step (HomeMsg Home.Retried) model
 
         ReviewRequestsPage _ ->
-            Sub.none
+            step (ReviewRequestsMsg ReviewRequests.Revalidate) model
 
         SettingsPage _ ->
-            Sub.none
+            checkSettings model
 
         NotFoundPage _ ->
-            Sub.none
+            unchanged model
+
+
+checkSettings : Model -> ( Model, Effect Msg )
+checkSettings model =
+    case model.state of
+        Ready sync (SettingsPage page) ->
+            case SettingsSync.check sync of
+                Just ( checking, revision ) ->
+                    ( { model | state = Ready checking (SettingsPage page) }
+                    , Api.loadSettings (Just >> SettingsChecked revision) (always (SettingsChecked revision Nothing))
+                        |> Effect.map (PageResponse model.visit)
+                    )
+
+                Nothing ->
+                    unchanged model
+
+        _ ->
+            unchanged model
 
 
 update : Msg -> Model -> ( Model, Effect Msg )
@@ -196,7 +243,7 @@ update msg model =
                 SettingsSync.Saved _ ->
                     case Review.startHighlights (SettingsSync.value sync) review of
                         Just ( started, generate ) ->
-                            ( { next | state = Ready sync (ReviewPage started) }, Effect.batch [ effect, Effect.map ReviewMsg generate ] )
+                            ( { next | state = Ready sync (ReviewPage started) }, Effect.batch [ effect, Effect.map (PageResponse next.visit << ReviewMsg) generate ] )
 
                         Nothing ->
                             ( next, effect )
@@ -218,6 +265,34 @@ step msg model =
             { model | githubInput = { field | error = Nothing } }
     in
     case ( msg, model.state ) of
+        ( PageResponse visit response, _ ) ->
+            if visit == model.visit then
+                step response model
+
+            else
+                unchanged model
+
+        ( VisibilityChanged visibility, Ready _ page ) ->
+            let
+                next =
+                    { model | visibility = visibility }
+            in
+            if visibility == Browser.Events.Visible && model.visibility == Browser.Events.Hidden then
+                revalidate page next
+
+            else
+                unchanged next
+
+        ( Revalidate, Ready _ page ) ->
+            if model.visibility == Browser.Events.Visible then
+                revalidate page model
+
+            else
+                unchanged model
+
+        ( SettingsChecked revision result, Ready sync (SettingsPage page) ) ->
+            applySettingsTransition (SettingsPage page) model ( SettingsSync.checked revision result sync, Nothing )
+
         ( LinkClicked (Browser.Internal url), _ ) ->
             ( model, Effect.PushUrl (Url.toString url) )
 
@@ -380,7 +455,7 @@ step msg model =
                     Review.update (SettingsSync.value sync) message review
             in
             queueChanges changes { model | state = Ready sync (ReviewPage updated) }
-                |> addEffect (Effect.map ReviewMsg effect)
+                |> addEffect (Effect.map (PageResponse model.visit << ReviewMsg) effect)
 
         -- Everything else is a response or message for a state that has since
         -- been replaced: a page message after navigating away, or a settings
@@ -608,7 +683,7 @@ closeHelpId =
 
 mapPage : (childModel -> Page) -> (childMsg -> Msg) -> SettingsSync.Sync -> Model -> ( childModel, Effect childMsg ) -> ( Model, Effect Msg )
 mapPage toPage toMsg sync model ( childModel, childEffect ) =
-    ( { model | state = Ready sync (toPage childModel) }, Effect.map toMsg childEffect )
+    ( { model | state = Ready sync (toPage childModel) }, Effect.map (PageResponse model.visit << toMsg) childEffect )
 
 
 {-| The single route transition for cold loads, history moves, and pasted
@@ -617,12 +692,78 @@ another screen also starts at the top of the page.
 -}
 enterRoute : SettingsSync.Sync -> Route -> Maybe Page -> Model -> ( Model, Effect Msg )
 enterRoute sync route current model =
+    let
+        -- File jumps and PR tabs share a session. Only leaving its owner
+        -- invalidates pending reads, including a fast A -> B -> A round trip.
+        open () =
+            enterPage (SettingsSync.cancelCheck sync)
+                route
+                current
+                { model | visit = model.visit + 1, cache = remember current model.cache }
+
+        entered =
+            case ( route, current ) of
+                ( Route.Review location, Just (ReviewPage review) ) ->
+                    if Route.sameDiff location (Review.location review) then
+                        Review.navigate location review |> mapPage ReviewPage ReviewMsg sync model
+
+                    else
+                        open ()
+
+                ( Route.Repository location, Just (RepositoryPage repository) ) ->
+                    if Repository.sameCheckout location repository then
+                        Repository.navigate location repository |> mapPage RepositoryPage RepositoryMsg sync model
+
+                    else
+                        open ()
+
+                _ ->
+                    if Maybe.map pageRoute current == Just route then
+                        unchanged model
+
+                    else
+                        open ()
+    in
     if Maybe.map (pageRoute >> Route.sameScreen route) current == Just True then
-        enterPage sync route current model
+        entered
 
     else
-        -- A late response can belong to an earlier visit to the very same URL.
-        enterPage sync route current { model | visit = model.visit + 1 } |> addEffect (Effect.ResetViewport ViewportReset)
+        entered |> addEffect (Effect.ResetViewport ViewportReset)
+
+
+remember : Maybe Page -> Cache -> Cache
+remember current cache =
+    case current of
+        Just (HomePage home) ->
+            { cache | home = Home.snapshot home }
+
+        Just (ReviewRequestsPage requests) ->
+            case ReviewRequests.snapshot requests of
+                Just inbox ->
+                    { cache | inboxes = Recent.put requests.scope inbox cache.inboxes }
+
+                Nothing ->
+                    cache
+
+        Just (RepositoryPage repository) ->
+            { cache | repositories = Repository.remember repository }
+
+        Just (ReviewPage review) ->
+            case Review.snapshot review of
+                Just snapshot ->
+                    { cache | reviews = Recent.put (Route.diffUrl (Review.location review)) snapshot cache.reviews }
+
+                Nothing ->
+                    cache
+
+        Just (SettingsPage _) ->
+            cache
+
+        Just (NotFoundPage _) ->
+            cache
+
+        Nothing ->
+            cache
 
 
 pageRoute : Page -> Route
@@ -649,37 +790,51 @@ pageRoute page =
 
 enterPage : SettingsSync.Sync -> Route -> Maybe Page -> Model -> ( Model, Effect Msg )
 enterPage sync route current model =
-    case ( route, current ) of
-        ( Route.Review location, Just (ReviewPage review) ) ->
-            Review.navigate location review |> mapPage ReviewPage ReviewMsg sync model
+    case route of
+        Route.Review location ->
+            let
+                cache =
+                    model.cache
 
-        ( Route.Repository location, Just (RepositoryPage repository) ) ->
-            Repository.navigate location repository |> mapPage RepositoryPage RepositoryMsg sync model
+                url =
+                    Route.diffUrl location
+            in
+            Review.init (SettingsSync.value sync) (Recent.get url cache.reviews) location
+                |> mapPage ReviewPage ReviewMsg sync { model | cache = { cache | reviews = Recent.remove url cache.reviews } }
 
-        ( Route.Review location, _ ) ->
-            Review.init location |> mapPage ReviewPage ReviewMsg sync model
+        Route.Repository location ->
+            Repository.init model.cache.repositories location |> mapPage RepositoryPage RepositoryMsg sync model
 
-        ( Route.Repository location, _ ) ->
-            Repository.init location |> mapPage RepositoryPage RepositoryMsg sync model
+        Route.Home ->
+            Home.init model.cache.home |> mapPage HomePage HomeMsg sync model
 
-        ( Route.Home, _ ) ->
-            Home.init |> mapPage HomePage HomeMsg sync model
+        Route.ReviewRequests scope ->
+            let
+                query =
+                    case current of
+                        Just (ReviewRequestsPage previous) ->
+                            previous.filter.query
 
-        ( Route.ReviewRequests scope, Just (ReviewRequestsPage previous) ) ->
-            if previous.scope == scope then
-                unchanged model
+                        _ ->
+                            ""
+            in
+            ReviewRequests.init (Recent.get scope model.cache.inboxes) model.visit scope query
+                |> mapPage ReviewRequestsPage ReviewRequestsMsg sync model
 
-            else
-                ReviewRequests.init model.visit scope previous.filter.query |> mapPage ReviewRequestsPage ReviewRequestsMsg sync model
+        Route.Settings ->
+            let
+                next =
+                    { model | state = Ready sync (SettingsPage SettingsPage.init) }
+            in
+            case current of
+                Nothing ->
+                    unchanged next
 
-        ( Route.ReviewRequests scope, _ ) ->
-            ReviewRequests.init model.visit scope "" |> mapPage ReviewRequestsPage ReviewRequestsMsg sync model
+                Just _ ->
+                    checkSettings next
 
-        ( Route.Settings, _ ) ->
-            ( { model | state = Ready sync (SettingsPage SettingsPage.init) }, Effect.none )
-
-        ( Route.NotFound path, _ ) ->
-            ( { model | state = Ready sync (NotFoundPage path) }, Effect.none )
+        Route.NotFound path ->
+            unchanged { model | state = Ready sync (NotFoundPage path) }
 
 
 queueChanges : List Settings.Change -> Model -> ( Model, Effect Msg )
@@ -700,7 +855,23 @@ queueChanges changes model =
 
 applySettingsTransition : Page -> Model -> ( SettingsSync.Sync, Maybe SettingsSync.SaveRequest ) -> ( Model, Effect Msg )
 applySettingsTransition page model ( sync, request ) =
-    ( { model | state = Ready sync page }
+    let
+        roots settings =
+            ( settings.repositoriesRoot, settings.cacheRoot )
+
+        cache =
+            case model.state of
+                Ready previous _ ->
+                    if roots (SettingsSync.value previous) == roots (SettingsSync.value sync) then
+                        model.cache
+
+                    else
+                        emptyCache
+
+                _ ->
+                    model.cache
+    in
+    ( { model | state = Ready sync page, cache = cache }
     , case request of
         Just save ->
             Api.saveSettings save.settings (SettingsSaved save.revision) (SettingsSaveFailed save.revision)

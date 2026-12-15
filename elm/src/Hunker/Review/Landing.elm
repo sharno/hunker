@@ -14,6 +14,7 @@ module Hunker.Review.Landing exposing
     , landed
     , landingAction
     , landingFailed
+    , snapshot
     , status
     , statusFailed
     , statusLoaded
@@ -85,6 +86,16 @@ init session pull =
         , method = Nothing
         , action = Idle Nothing
         }
+
+
+snapshot : Model -> Model
+snapshot ((Model details) as model) =
+    case details.status of
+        Success _ _ ->
+            model
+
+        _ ->
+            init details.session details.pull
 
 
 status : Model -> Remote StatusRequest ApiError PullStatus

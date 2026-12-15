@@ -15,6 +15,7 @@ module Hunker.Review.Collaboration exposing
     , ReviewRequest
     , ReviewSubmission
     , Thread
+    , Work(..)
     , activity
     , activityFailed
     , activityLoaded
@@ -48,7 +49,10 @@ module Hunker.Review.Collaboration exposing
     , openInline
     , openThreads
     , pull
+    , readingActivity
     , refreshActivity
+    , refreshComments
+    , refreshCommits
     , replyDraft
     , replyFailed
     , replyLoaded
@@ -62,11 +66,13 @@ module Hunker.Review.Collaboration exposing
     , revisionFailed
     , revisionLoaded
     , session
+    , snapshot
     , startLanding
     , submitInline
     , threadsAt
     , toggleThread
     , unresolved
+    , work
     )
 
 {-| GitHub collaboration for one pull-request review.
@@ -100,10 +106,10 @@ type Model
 type alias Details =
     { session : Session.Id
     , pull : PullRequestRef
-    , activity : Remote Session.Id ApiError Activity
-    , commits : Remote Session.Id ApiError (List PullCommit)
-    , revision : Remote Session.Id ApiError Revision
-    , comments : Remote Session.Id ApiError ()
+    , activity : Read Activity
+    , commits : Read (List PullCommit)
+    , revision : Read Revision
+    , comments : Read ()
     , files : Dict String FileState
     , review : ReviewDraft
     , landing : Landing.Model
@@ -211,10 +217,10 @@ init sessionId pullRequest =
     Model
         { session = sessionId
         , pull = pullRequest
-        , activity = Loading sessionId
-        , commits = Loading sessionId
-        , revision = NotAsked
-        , comments = NotAsked
+        , activity = Unread
+        , commits = Unread
+        , revision = Unread
+        , comments = Unread
         , files = Dict.empty
         , review = DraftingReview "" Nothing
         , landing = Landing.init sessionId pullRequest
@@ -264,24 +270,181 @@ updateFile path transform ((Model details) as model) =
     Model { details | files = Dict.insert path (FileState (transform current)) details.files }
 
 
-settle : Session.Id -> Remote Session.Id ApiError value -> Remote Session.Id ApiError value -> Remote Session.Id ApiError value
+{-| Only the pending read can settle. A refresh carries its last success
+so readers don't flash a loading state or lose content on network failure.
+-}
+type Read value
+    = Unread
+    | Pending Session.Id (Maybe value)
+    | ReadFailed Session.Id ApiError
+    | Received Session.Id value
+
+
+visible : Read value -> Remote Session.Id ApiError value
+visible read =
+    case read of
+        Unread ->
+            NotAsked
+
+        Pending id Nothing ->
+            Loading id
+
+        Pending id (Just value) ->
+            Success id value
+
+        Received id value ->
+            Success id value
+
+        ReadFailed id error ->
+            Failure id error
+
+
+snapshotRead : Read value -> Read value
+snapshotRead read =
+    case visible read of
+        Success id value ->
+            Received id value
+
+        _ ->
+            Unread
+
+
+startRead : Session.Id -> Read value -> Maybe (Read value)
+startRead id read =
+    case read of
+        Pending _ _ ->
+            Nothing
+
+        Received _ value ->
+            Just (Pending id (Just value))
+
+        Unread ->
+            Just (Pending id Nothing)
+
+        ReadFailed _ _ ->
+            Just (Pending id Nothing)
+
+
+pending : Session.Id -> Read value -> Bool
+pending requested read =
+    case read of
+        Pending active _ ->
+            requested == active
+
+        _ ->
+            False
+
+
+settle : Session.Id -> Result ApiError value -> Read value -> Read value
 settle requested result current =
-    case current of
-        Loading active ->
-            if active == requested then
-                result
+    if pending requested current then
+        case result of
+            Ok value ->
+                Received requested value
+
+            Err error ->
+                case current of
+                    Pending _ (Just value) ->
+                        Received requested value
+
+                    _ ->
+                        ReadFailed requested error
+
+    else
+        current
+
+
+snapshot : Model -> Model
+snapshot (Model details) =
+    Model { details | activity = snapshotRead details.activity, commits = snapshotRead details.commits, comments = snapshotRead details.comments, revision = snapshotRead details.revision, landing = Landing.snapshot details.landing }
+
+
+{-| Unsent edits may be restored on a warm visit. Sending a write twice
+would be unsafe, so a review with an outstanding write is never cached.
+-}
+type Work
+    = Idle
+    | Editing
+    | Sending
+
+
+work : Model -> Work
+work (Model details) =
+    let
+        combine item rest =
+            case ( item, rest ) of
+                ( Sending, _ ) ->
+                    Sending
+
+                ( _, Sending ) ->
+                    Sending
+
+                ( Editing, _ ) ->
+                    Editing
+
+                ( _, Editing ) ->
+                    Editing
+
+                ( Idle, Idle ) ->
+                    Idle
+
+        draft body =
+            if String.isEmpty body then
+                Idle
 
             else
-                current
+                Editing
 
-        NotAsked ->
-            current
+        replyWork reply =
+            case reply of
+                EditingReply body _ ->
+                    draft body
 
-        Success _ _ ->
-            current
+                SendingReply _ _ ->
+                    Sending
 
-        Failure _ _ ->
-            current
+        fileWork (FileState file) =
+            let
+                inlineWork =
+                    case file.inline of
+                        InlineClosed ->
+                            Idle
+
+                        Composing _ _ _ ->
+                            Editing
+
+                        SubmittingInline _ _ _ ->
+                            Sending
+
+                resolutionWork state =
+                    case state of
+                        Loading _ ->
+                            Sending
+
+                        _ ->
+                            Idle
+            in
+            List.foldl combine
+                inlineWork
+                (List.map replyWork (Dict.values file.replies) ++ List.map resolutionWork (Dict.values file.resolutions))
+
+        landingWork =
+            case Landing.landingAction details.landing of
+                Landing.Idle _ ->
+                    Idle
+
+                Landing.Sending _ ->
+                    Sending
+
+                Landing.Confirming _ ->
+                    Editing
+    in
+    case details.review of
+        SubmittingReview _ _ ->
+            Sending
+
+        DraftingReview body _ ->
+            Dict.foldl (\_ file -> combine (fileWork file)) (combine (draft body) landingWork) details.files
 
 
 
@@ -310,62 +473,67 @@ startLanding start (Model details) =
 
 activity : Model -> Remote Session.Id ApiError Activity
 activity (Model details) =
-    details.activity
+    visible details.activity
+
+
+readingActivity : Session.Id -> Model -> Bool
+readingActivity requested (Model details) =
+    pending requested details.activity
 
 
 refreshActivity : Model -> Maybe Model
 refreshActivity (Model details) =
-    case details.activity of
-        Loading _ ->
-            Nothing
+    startRead details.session details.activity |> Maybe.map (\read -> Model { details | activity = read })
 
-        _ ->
-            Just (Model { details | activity = Loading details.session })
+
+refreshCommits : Model -> Maybe Model
+refreshCommits (Model details) =
+    startRead details.session details.commits |> Maybe.map (\read -> Model { details | commits = read })
 
 
 activityLoaded : Session.Id -> Activity -> Model -> Model
 activityLoaded requested value (Model details) =
-    Model { details | activity = settle requested (Success requested value) details.activity }
+    Model { details | activity = settle requested (Ok value) details.activity }
 
 
 activityFailed : Session.Id -> ApiError -> Model -> Model
 activityFailed requested error (Model details) =
-    Model { details | activity = settle requested (Failure requested error) details.activity }
+    Model { details | activity = settle requested (Err error) details.activity }
 
 
 commits : Model -> Remote Session.Id ApiError (List PullCommit)
 commits (Model details) =
-    details.commits
+    visible details.commits
 
 
 commitsLoaded : Session.Id -> List PullCommit -> Model -> Model
 commitsLoaded requested value (Model details) =
-    Model { details | commits = settle requested (Success requested value) details.commits }
+    Model { details | commits = settle requested (Ok value) details.commits }
 
 
 commitsFailed : Session.Id -> ApiError -> Model -> Model
 commitsFailed requested error (Model details) =
-    Model { details | commits = settle requested (Failure requested error) details.commits }
+    Model { details | commits = settle requested (Err error) details.commits }
 
 
 revision : Model -> Remote Session.Id ApiError Revision
 revision (Model details) =
-    details.revision
+    visible details.revision
 
 
-beginRevision : Model -> ( Model, Session.Id )
+beginRevision : Model -> Maybe Model
 beginRevision (Model details) =
-    ( Model { details | revision = Loading details.session }, details.session )
+    startRead details.session details.revision |> Maybe.map (\read -> Model { details | revision = read })
 
 
 revisionLoaded : Session.Id -> Revision -> Model -> Model
 revisionLoaded requested value (Model details) =
-    Model { details | revision = settle requested (Success requested value) details.revision }
+    Model { details | revision = settle requested (Ok value) details.revision }
 
 
 revisionFailed : Session.Id -> ApiError -> Model -> Model
 revisionFailed requested error (Model details) =
-    Model { details | revision = settle requested (Failure requested error) details.revision }
+    Model { details | revision = settle requested (Err error) details.revision }
 
 
 
@@ -376,65 +544,67 @@ revisionFailed requested error (Model details) =
 -}
 comments : Model -> Remote Session.Id ApiError ()
 comments (Model details) =
-    details.comments
+    visible details.comments
 
 
 {-| Starts loading comments unless they are already loading or loaded.
 -}
 beginComments : Model -> Maybe ( Model, Session.Id )
-beginComments (Model details) =
-    let
-        start =
-            Just ( Model { details | comments = Loading details.session }, details.session )
-    in
+beginComments ((Model details) as model) =
     case details.comments of
-        NotAsked ->
-            start
-
-        Failure _ _ ->
-            start
-
-        Loading _ ->
+        Received _ _ ->
             Nothing
 
-        Success _ _ ->
-            Nothing
+        _ ->
+            refreshComments model
+
+
+refreshComments : Model -> Maybe ( Model, Session.Id )
+refreshComments (Model details) =
+    startRead details.session details.comments |> Maybe.map (\read -> ( Model { details | comments = read }, details.session ))
 
 
 commentsLoaded : Session.Id -> List ReviewComment -> Model -> Model
 commentsLoaded requested values ((Model details) as model) =
-    case details.comments of
-        Loading active ->
-            if active == requested then
-                Dict.foldl
-                    (\path threads ->
-                        updateFile path
-                            (\file ->
-                                { file
-                                    | threads = threads
-                                    , collapsed = Set.union file.collapsed (resolvedRoots threads)
-                                }
-                            )
-                    )
-                    (Model { details | comments = Success requested () })
-                    (indexThreads values)
+    if pending requested details.comments then
+        let
+            incoming =
+                indexThreads values
 
-            else
-                model
+            replace threads ((FileState file) as original) =
+                if file.threads == threads then
+                    original
 
-        NotAsked ->
-            model
+                else
+                    FileState { file | threads = threads, collapsed = Set.union file.collapsed (Set.diff (resolvedRoots threads) (resolvedRoots file.threads)) }
 
-        Success _ _ ->
-            model
+            -- An absent path means its last thread disappeared. Keep the
+            -- local composer and collapse choices on that file.
+            files =
+                Dict.merge
+                    (\path threads -> Dict.insert path (replace threads emptyFileState))
+                    (\path threads file -> Dict.insert path (replace threads file))
+                    (\path file -> Dict.insert path (replace emptyThreads file))
+                    incoming
+                    details.files
+                    Dict.empty
+        in
+        Model { details | comments = Received requested (), files = files }
 
-        Failure _ _ ->
-            model
+    else
+        model
+
+
+{-| A thread write is newer than any read started before its response.
+-}
+wroteComment : Model -> Model
+wroteComment (Model details) =
+    Model { details | comments = Received details.session () }
 
 
 commentsFailed : Session.Id -> ApiError -> Model -> Model
 commentsFailed requested error (Model details) =
-    Model { details | comments = settle requested (Failure requested error) details.comments }
+    Model { details | comments = settle requested (Err error) details.comments }
 
 
 indexThreads : List ReviewComment -> Dict String FileThreads
@@ -645,7 +815,7 @@ finishResolution request result model =
                     }
     in
     if session model == request.session && resolution id (fileState request.path model) == Loading request then
-        updateFile request.path finish model
+        updateFile request.path finish model |> wroteComment
 
     else
         model
@@ -719,6 +889,7 @@ replyLoaded ((ReplyRequest _ path threadId) as request) comment model =
                 updateFile path
                     (\file -> { file | replies = Dict.remove threadId file.replies, threads = addComment comment file.threads })
                     model
+                    |> wroteComment
 
             else
                 model
@@ -867,7 +1038,7 @@ inlineLoaded ((InlineRequest _ requested) as request) comment model =
     case inline (fileState requested.path model) of
         SubmittingInline active _ _ ->
             if active == request then
-                updateFile requested.path (\file -> { file | inline = InlineClosed, threads = addComment comment file.threads }) model
+                updateFile requested.path (\file -> { file | inline = InlineClosed, threads = addComment comment file.threads }) model |> wroteComment
 
             else
                 model

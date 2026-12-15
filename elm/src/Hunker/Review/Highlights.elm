@@ -1,4 +1,4 @@
-module Hunker.Review.Highlights exposing (Item, Report, Request, State, begin, decoder, settle)
+module Hunker.Review.Highlights exposing (Item, Report, Request, State, begin, decoder, reuse, settle)
 
 import Hunker.ApiError exposing (ApiError)
 import Hunker.Domain.Navigation as Navigation
@@ -22,6 +22,20 @@ type alias Item =
 
 type alias State =
     Remote Request ApiError Report
+
+
+reuse : Session.Id -> Maybe HighlightModel -> State -> State
+reuse session model state =
+    case state of
+        Success (Request previous selected) _ ->
+            if previous == session && Just selected == model then
+                state
+
+            else
+                NotAsked
+
+        _ ->
+            NotAsked
 
 
 begin : Session.Id -> HighlightModel -> State -> Maybe Request
