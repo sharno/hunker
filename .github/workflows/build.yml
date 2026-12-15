@@ -14,6 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - { suite: lint }
           - { suite: unit }
           - { suite: browser, shard: 1/2 }
           - { suite: browser, shard: 2/2 }
@@ -49,8 +50,9 @@ jobs:
         if: steps.server.outputs.cache-hit != 'true'
         with:
           cache-workspace-crates: true
-          # Only the unit job builds the complete set of test dependencies.
-          save-if: ${{ matrix.suite == 'unit' }}
+          # Browser cache misses can reuse the unit job's Cargo build.
+          shared-key: ${{ matrix.suite == 'lint' && 'clippy' || 'check' }}
+          save-if: ${{ matrix.suite != 'browser' }}
       - uses: actions/cache@v5
         with:
           path: |
@@ -73,11 +75,10 @@ jobs:
           mkdir -p "$HUNKER_ASSETS"
           bun x elm make elm/src/Main.elm --optimize --output="$HUNKER_ASSETS/app.js"
           bun x tailwindcss --cwd elm -i styles.css -o "$HUNKER_ASSETS/app.css" --minify
-      - name: Check code and run unit tests
-        if: matrix.suite == 'unit'
-        run: |
-          bun run --parallel format:check typecheck lint
-          bun run test
+      - if: matrix.suite == 'lint'
+        run: bun run --parallel format:check typecheck lint
+      - if: matrix.suite == 'unit'
+        run: bun run test
       # On a cache miss, build in parallel with the release jobs so Playwright
       # doesn't wait for Nix or time out starting a cold Cargo build.
       - if:
