@@ -29,6 +29,7 @@ module Hunker.Review.DiffView exposing
     , requestPath
     , restoreProgress
     , revealFile
+    , revealFolders
     , revealHunk
     , revealSource
     , saveErrors
@@ -315,6 +316,11 @@ requestPath (FullFileRequest _ path) =
 toggleFolder : String -> Model -> Model
 toggleFolder path (Model details) =
     Model { details | collapsedFolders = toggleSet path details.collapsedFolders }
+
+
+revealFolders : List String -> Model -> Model
+revealFolders paths (Model details) =
+    Model { details | collapsedFolders = List.foldl Set.remove details.collapsedFolders paths }
 
 
 isFolderCollapsed : String -> Model -> Bool

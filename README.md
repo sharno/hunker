@@ -235,6 +235,10 @@ buttons include Shift.
 
 URLs mirror GitHub's (`/:owner/:repo/pull/:number/files`, `/commit/:sha`,
 `/compare/:range`, `/blob/:ref/:path`), so links are safe to share and reload.
+In Full diff, the URL and sidebar follow the file under the toolbar. Scrolling
+keeps line and comment links until you enter another file. File jumps add
+history entries, so Back skips the files you only scrolled through.
+
 Display preferences live in `~/.config/hunker/settings.json`.
 
 ## Update and remove

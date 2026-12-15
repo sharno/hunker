@@ -28,7 +28,8 @@ import Json.Decode
 
 
 type alias Actions msg =
-    { setFileVisibility : String -> Visibility -> msg
+    { visibleFile : String -> msg
+    , setFileVisibility : String -> Visibility -> msg
     , toggleFullFile : String -> msg
     , toggleReviewed : String -> msg
     , setHunkVisibility : String -> String -> Visibility -> msg
@@ -172,7 +173,14 @@ view actions selection target layout_ lineOptions_ defaultVisibility githubFileU
         reviewed =
             DiffView.fileIsReviewed config.diff
     in
-    article ([ classList [ ( "diff-panel", True ), ( "is-active", reviewed ) ], id (fileAnchor file.path) ] ++ gutterEvents config file)
+    article
+        ([ classList [ ( "diff-panel", True ), ( "is-active", reviewed ) ]
+         , id (fileAnchor file.path)
+         , attribute "aria-current" (ariaBool (selection == Selected))
+         , Html.Events.on "hunker-visible-file" (Json.Decode.succeed (actions.visibleFile file.path))
+         ]
+            ++ gutterEvents config file
+        )
         [ header [ class "diff-file-header" ]
             [ button
                 [ type_ "button"

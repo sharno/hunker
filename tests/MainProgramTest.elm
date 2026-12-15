@@ -840,7 +840,26 @@ suite =
                         |> ProgramTest.expectViewHasNot [ class "github-location-error" ]
             ]
         , describe "keyboard shortcuts"
-            [ test "j and k step through the changed files" <|
+            [ test "scrolling preserves a line link until the file changes, then k uses the visible file" <|
+                \() ->
+                    let
+                        visible path =
+                            ProgramTest.update (Main.ReviewMsg (Review.ReadyMsg (Review.ScrolledToFile path)))
+                    in
+                    startedAt "/example/hunker/pull/42/files/src/greet.ts#diff-testR1"
+                        |> ProgramTest.simulateHttpOk "GET" "/api/settings" settingsJson
+                        |> ProgramTest.simulateHttpOk "GET" reviewRequest reviewJson
+                        |> visible "src/other.ts"
+                        |> ProgramTest.ensureBrowserUrl (Expect.equal (fileUrl "src/greet.ts#diff-testR1"))
+                        |> ProgramTest.update (reviewSetting (Settings.SetReviewScope Settings.FullDiff))
+                        |> visible "src/greet.ts"
+                        |> visible "unknown.ts"
+                        |> ProgramTest.ensureBrowserUrl (Expect.equal (fileUrl "src/greet.ts#diff-testR1"))
+                        |> visible "src/other.ts"
+                        |> ProgramTest.ensureBrowserUrl (Expect.equal (fileUrl "src/other.ts"))
+                        |> pressKeys [ "k" ]
+                        |> ProgramTest.expectBrowserUrl (Expect.equal (fileUrl "src/greet.ts"))
+            , test "j and k step through the changed files" <|
                 \() ->
                     greetingReview
                         |> pressKeys [ "j" ]

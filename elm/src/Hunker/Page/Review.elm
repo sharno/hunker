@@ -148,6 +148,7 @@ type ReadyMsg
     = ChangedSetting Change
     | SelectedPullView PullView
     | SelectedFile String
+    | ScrolledToFile String
     | ChangedFilter String
     | SelectedSearchMode SearchMode
     | ToggledFolder String
@@ -377,7 +378,7 @@ land requested ready model =
                                 DiffView.changeFilter "" review.diff
 
                         opened =
-                            { review | diff = DiffView.revealFile path visible }
+                            { review | diff = visible |> revealInTree (FileIndex.change file) |> DiffView.revealFile path }
 
                         ( next, effect ) =
                             case lines of
@@ -909,7 +910,39 @@ updateReady settings msg ready model =
                     unchanged model
 
         SelectedFile path ->
-            push (Route.selectFile path model.location)
+            let
+                next =
+                    Route.selectFile path model.location
+            in
+            if next == model.location then
+                withoutChanges (land next ready model)
+
+            else
+                push next
+
+        ScrolledToFile path ->
+            case ( settings.reviewScope, Route.surface model.location.subject, FileIndex.get path (Analysis.files ready.analysis) ) of
+                ( FullDiff, Just (Route.DiffFiles selected), Just file ) ->
+                    if selected == Just path || not (DiffView.matches (DiffView.filter ready.diff) (FileIndex.prepared file)) then
+                        unchanged model
+
+                    else
+                        -- Commit the location before replacing the URL so the
+                        -- route callback never jumps back to the file header.
+                        let
+                            next =
+                                Route.selectFile path model.location
+
+                            updated =
+                                { ready | diff = revealInTree (FileIndex.change file) ready.diff, hunkCursor = Nothing, definition = NotAsked }
+                        in
+                        ( { model | location = next, review = ReviewReady updated }
+                        , Effect.ReplaceUrl (Route.toPath (Route.Review next))
+                        , []
+                        )
+
+                _ ->
+                    unchanged model
 
         ChangedFilter filter ->
             mapDiff (DiffView.changeFilter filter)
@@ -1176,7 +1209,7 @@ updateReady settings msg ready model =
                     Effect.none
 
                   else
-                    Effect.ReplaceUrl (Route.toPath (Route.Review nextLocation))
+                    Effect.PushUrl (Route.toPath (Route.Review nextLocation))
                 , Effect.ScrollIntoView anchor
                 ]
             , []
@@ -2773,21 +2806,31 @@ isPullReview ready =
             False
 
 
+
+-- Each role group can contain folders with the same name.
+
+
+folderKey : FileRole.Group -> String -> String
+folderKey group path =
+    FileRole.groupLabel group ++ ":" ++ path
+
+
+revealInTree : FileChange -> DiffView.Model -> DiffView.Model
+revealInTree file =
+    FileTree.ancestors file.path
+        |> List.map (folderKey (FileRole.group file.role))
+        |> DiffView.revealFolders
+
+
 reviewFileTree : ReviewLocation -> ReadyReview -> Html ReadyMsg
 reviewFileTree reviewLocation ready =
     let
         groupTree { group, tree } =
-            let
-                -- Two groups can hold a folder of the same name; each keeps
-                -- its own collapse state.
-                folderKey path =
-                    FileRole.groupLabel group ++ ":" ++ path
-            in
             FileTreeView.view
                 { selectedPath = Route.selectedPath reviewLocation
                 , isReviewed = \path -> DiffView.fileIsReviewed (DiffView.fileState path ready.diff)
-                , isCollapsed = folderKey >> (\key -> DiffView.isFolderCollapsed key ready.diff)
-                , toggleFolder = folderKey >> ToggledFolder
+                , isCollapsed = folderKey group >> (\key -> DiffView.isFolderCollapsed key ready.diff)
+                , toggleFolder = folderKey group >> ToggledFolder
                 , selectFile = SelectedFile
                 }
                 tree
@@ -2911,7 +2954,8 @@ otherPanel =
 
 panelActions : DiffPanelView.Actions ReadyMsg
 panelActions =
-    { setFileVisibility = SetFileVisibility
+    { visibleFile = ScrolledToFile
+    , setFileVisibility = SetFileVisibility
     , toggleFullFile = ToggledFullFile
     , toggleReviewed = ToggledReviewed
     , setHunkVisibility = SetHunkVisibility

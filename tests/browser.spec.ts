@@ -783,31 +783,80 @@ async function verticalGap(above: Locator, below: Locator) {
   return top - bottom;
 }
 
+async function mockFullDiff(page: Page, lastFile: "short" | "tall") {
+  const lines = Array.from(
+    { length: 80 },
+    (_, i) => `+export const value${i} = ${i};`,
+  );
+  const files = reviewResponse.files.map((file) =>
+    lastFile === "short" && file.path === "src/other.ts"
+      ? file
+      : {
+          ...file,
+          additions: lines.length,
+          deletions: 0,
+          patch: `@@ -0,0 +1,${lines.length} @@\n${lines.join("\n")}`,
+        },
+  );
+  await page.route("**/api/settings", (route) =>
+    fulfillJson(route, {
+      ...settingsDocument,
+      settings: { ...settings, reviewScope: "full" },
+    }),
+  );
+  await page.route("**/api/diff?**", (route) =>
+    fulfillJson(route, { ...reviewResponse, files }),
+  );
+  await mockReviewAnalysis(page);
+}
+
+for (const { kind, fragment, selector } of [
+  {
+    kind: "line",
+    fragment: diffAnchor("src/long.ts") + "R40",
+    selector: ".split-cell.is-target",
+  },
+  { kind: "comment", fragment: "discussion_r91", selector: "#discussion_r91" },
+]) {
+  test(`keeps a ${kind} link until scrolling to the short final file`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 600 });
+    await mockFullDiff(page, "short");
+    const base = "/example/hunker/pull/42/files/src/";
+    const linked = base + "long.ts#" + fragment;
+    await page.route("**/api/reviews?**", (route) =>
+      fulfillJson(route, {
+        comments: [
+          {
+            ...reviewComment(91, "Check line 40"),
+            anchor: { _tag: "Current", line: 40, side: "RIGHT" },
+          },
+        ],
+      }),
+    );
+    await page.goto(linked);
+    const target = page.locator(selector);
+    await expect(target).toBeInViewport();
+    await page.evaluate(() => window.scrollBy(0, 500));
+    await expect(target).not.toBeInViewport();
+    await expect(page).toHaveURL(linked);
+    await page.evaluate(() =>
+      window.scrollTo(0, document.documentElement.scrollHeight),
+    );
+    await expect(page).toHaveURL(base + "other.ts");
+    await expect(page.locator(".diff-panel").last()).toBeInViewport();
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await expect(page).toHaveURL(base + "long.ts");
+  });
+}
+
 for (const width of [1280, 900, 390]) {
   test(`pins only the current file header below the review toolbar at ${width}px`, async ({
     page,
   }) => {
-    const lines = Array.from(
-      { length: 80 },
-      (_, i) => `+export const value${i} = ${i};`,
-    );
-    const files = reviewResponse.files.map((file) => ({
-      ...file,
-      additions: lines.length,
-      deletions: 0,
-      patch: `@@ -0,0 +1,${lines.length} @@\n${lines.join("\n")}`,
-    }));
     await page.setViewportSize({ width, height: 600 });
-    await page.route("**/api/settings", (route) =>
-      fulfillJson(route, {
-        ...settingsDocument,
-        settings: { ...settings, reviewScope: "full" },
-      }),
-    );
-    await page.route("**/api/diff?**", (route) =>
-      fulfillJson(route, { ...reviewResponse, files }),
-    );
-    await mockReviewAnalysis(page);
+    await mockFullDiff(page, "tall");
     await page.goto("/example/hunker/pull/42/files/src/long.ts");
     const panels = page.locator(".diff-panel");
     await expect(panels).toHaveCount(2);
@@ -821,11 +870,22 @@ for (const width of [1280, 900, 390]) {
         .poll(async () => Math.abs(await verticalGap(toolbar, header)))
         .toBeLessThanOrEqual(LAYOUT_TOLERANCE);
     };
+    const historySize = () => page.evaluate(() => history.length);
+    const initialSize = await historySize();
     await scrollIntoFile(panels.first());
     await scrollIntoFile(panels.last());
+    await expect(page).toHaveURL("/example/hunker/pull/42/files/src/other.ts");
+    await expect(page.locator(".file-row.is-active")).toContainText("other.ts");
+    expect(await historySize()).toBe(initialSize);
     await expect(
       panels.first().locator(".diff-file-header"),
     ).not.toBeInViewport();
+
+    await page.keyboard.press("k");
+    await expect(page).toHaveURL("/example/hunker/pull/42/files/src/long.ts");
+    await page.goBack();
+    await expect(page).toHaveURL("/example/hunker/pull/42/files/src/other.ts");
+    await expect(panels.last().locator(".diff-file-header")).toBeInViewport();
   });
 }
 
