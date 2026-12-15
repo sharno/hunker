@@ -10,6 +10,9 @@ import {
 
 const testPort = process.env.HUNKER_TEST_PORT ?? "5174";
 const testUrl = `http://localhost:${testPort}`;
+const serverCommand = process.env.HUNKER_TEST_BINARY
+  ? '"$HUNKER_TEST_BINARY"'
+  : "bun run dev";
 
 export default defineConfig({
   testDir: "./tests",
@@ -24,7 +27,7 @@ export default defineConfig({
   },
   webServer: [
     {
-      command: "bun run dev",
+      command: serverCommand,
       url: testUrl,
       reuseExistingServer: false,
       timeout: 30_000,
@@ -32,7 +35,7 @@ export default defineConfig({
     },
     {
       // tests/server.spec.ts: the real server over a fixture checkout.
-      command: "bun tests/e2e/build-fixture.ts && bun run dev",
+      command: `bun tests/e2e/build-fixture.ts && ${serverCommand}`,
       url: `http://localhost:${e2ePort}`,
       reuseExistingServer: false,
       timeout: 60_000,

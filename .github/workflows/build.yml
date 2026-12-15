@@ -24,14 +24,29 @@ jobs:
       HUNKER_ASSETS: ${{ github.workspace }}/dist/assets
     steps:
       - uses: actions/checkout@v7
+      - &inputs
+        name: Identify the exact release inputs, including filenames and modes
+        id: inputs
+        shell: bash
+        run: |
+          tree=$(git ls-tree HEAD -- flake.nix flake.lock nix Cargo.toml Cargo.lock server elm.json elm extension package.json | git hash-object --stdin)
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v5
+        if: matrix.suite == 'browser'
+        id: server
+        with:
+          path: package
+          key: package-x86_64-unknown-linux-gnu-${{ steps.inputs.outputs.tree }}
       - uses: actions/setup-node@v7
         with:
           node-version: 22
       - uses: oven-sh/setup-bun@v2
       - uses: dtolnay/rust-toolchain@stable
+        if: steps.server.outputs.cache-hit != 'true'
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        if: steps.server.outputs.cache-hit != 'true'
         with:
           cache-workspace-crates: true
           # Only the unit job builds the complete set of test dependencies.
@@ -47,10 +62,13 @@ jobs:
       # Share one optimized frontend across those builds and the browser shards.
       - uses: actions/cache@v5
         id: frontend
+        if: steps.server.outputs.cache-hit != 'true'
         with:
           path: dist/assets
           key: frontend-${{ hashFiles('bun.lock', 'elm.json', 'elm/**') }}
-      - if: steps.frontend.outputs.cache-hit != 'true'
+      - if:
+          steps.server.outputs.cache-hit != 'true' &&
+          steps.frontend.outputs.cache-hit != 'true'
         run: |
           mkdir -p "$HUNKER_ASSETS"
           bun x elm make elm/src/Main.elm --optimize --output="$HUNKER_ASSETS/app.js"
@@ -60,11 +78,18 @@ jobs:
         run: |
           bun run --parallel format:check typecheck lint
           bun run test
+      # On a cache miss, build in parallel with the release jobs so Playwright
+      # doesn't wait for Nix or time out starting a cold Cargo build.
+      - if:
+          matrix.suite == 'browser' && steps.server.outputs.cache-hit != 'true'
+        run: cargo build --locked -p hunker
       - name: Run browser tests
         if: matrix.suite == 'browser'
+        env:
+          HUNKER_TEST_BINARY:
+            ${{ steps.server.outputs.cache-hit == 'true' && './package/hunker'
+            || './target/debug/hunker' }}
         run: |
-          # A cold Rust build can exceed Playwright's server startup timeout.
-          cargo build --locked -p hunker
           bun x playwright install chromium
           bun run test:integration --shard=${{ matrix.shard }}
 
@@ -92,22 +117,18 @@ jobs:
       PACKAGE: ${{ matrix.package }}
     steps:
       - uses: actions/checkout@v7
-      - name: Identify the exact release inputs, including filenames and modes
-        id: inputs
-        run: |
-          tree=$(git ls-tree HEAD -- flake.nix flake.lock nix Cargo.toml Cargo.lock server elm.json elm extension package.json | git hash-object --stdin)
-          echo "key=$TARGET-$tree" >> "$GITHUB_OUTPUT"
+      - *inputs
       - uses: actions/cache@v5
         id: package
         with:
           path: package
-          key: package-${{ steps.inputs.outputs.key }}
+          key: package-${{ matrix.target }}-${{ steps.inputs.outputs.tree }}
       - uses: nixbuild/nix-quick-install-action@e0ea8f6061c766e5c1d927cea8be769a1c5108a9 # v36
         if: steps.package.outputs.cache-hit != 'true'
       - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
         if: steps.package.outputs.cache-hit != 'true' && vars.CACHIX_CACHE == ''
         with:
-          primary-key: nix-${{ steps.inputs.outputs.key }}
+          primary-key: nix-${{ matrix.target }}-${{ steps.inputs.outputs.tree }}
           restore-prefixes-first-match: nix-${{ matrix.target }}-
           gc-max-store-size: 1G
       - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
