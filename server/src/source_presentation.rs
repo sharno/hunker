@@ -1,4 +1,5 @@
 use std::{
+    cmp::Reverse,
     collections::{BTreeMap, BTreeSet, HashMap},
     sync::LazyLock,
 };
@@ -22,6 +23,37 @@ const HCL_HIGHLIGHTS_QUERY: &str = r#"
 ] @keyword
 (attribute (identifier) @property)
 (block (identifier) @type)
+(function_call (identifier) @function)
+(get_attr (identifier) @property)
+(object_elem key: (expression (variable_expr (identifier) @property)))
+(null_lit) @constant.builtin
+[(template_literal) (quoted_template_start) (quoted_template_end) (heredoc_identifier)] @string
+[(template_interpolation_start) (template_interpolation_end)] @punctuation.special
+["=" "==" "!=" "=>" "&&" "||" "!" "?" ":" "+" "-" "*" "/" "%" "<" "<=" ">" ">="] @operator
+"#;
+
+const ECMASCRIPT_EXTRAS: &str = r"
+[(shorthand_property_identifier) (shorthand_property_identifier_pattern)] @variable
+(escape_sequence) @escape
+(generator_function_declaration name: (identifier) @function)
+(decorator (identifier) @attribute)
+";
+
+const TYPESCRIPT_EXTRAS: &str = r#"
+(method_signature name: (property_identifier) @function.method)
+(abstract_method_signature name: (property_identifier) @function.method)
+(function_signature name: (identifier) @function)
+(type_parameters ["<" ">"] @punctuation.bracket)
+(template_literal_type) @string
+(template_type ["${" "}"] @punctuation.special)
+["infer" "is" "asserts"] @keyword
+"#;
+
+const RUST_EXTRAS: &str = r#"
+(identifier) @variable
+[(integer_literal) (float_literal)] @number
+["=" "==" "!=" "=>" "->" "&&" "||" "!" "?" "+" "-" "/" "%" "<" "<=" ">" ">=" "|" "^"
+ "+=" "-=" "*=" "/=" "%=" "&=" "|=" "^=" "<<" ">>" "<<=" ">>=" ".." "..="] @operator
 "#;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -151,12 +183,35 @@ struct RawSpan {
     start: usize,
     end: usize,
     kind: HighlightKind,
-    priority: usize,
+    priority: (Reverse<usize>, Specificity, usize),
 }
 
 pub(crate) fn unsupported() -> SourcePresentationResult {
     SourcePresentationResult::Unsupported {
         reason: "Syntax highlighting is unavailable for this language.".to_owned(),
+    }
+}
+
+// On an identical range, a method call is more informative than the
+// property or identifier capture that also names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Specificity {
+    Identifier,
+    Syntax,
+    Semantic,
+}
+
+fn specificity(name: &str) -> Specificity {
+    match name {
+        "variable" | "property" => Specificity::Identifier,
+        "function"
+        | "function.method"
+        | "function.macro"
+        | "constant"
+        | "tag"
+        | "attribute"
+        | "punctuation.bracket" => Specificity::Semantic,
+        _ => Specificity::Syntax,
     }
 }
 
@@ -166,16 +221,9 @@ static QUERIES: LazyLock<HashMap<Language, Result<Query, String>>> = LazyLock::n
     LANGUAGES
         .iter()
         .map(|spec| {
-            let identifiers = match spec.language {
-                Language::JavaScript | Language::TypeScript | Language::Tsx => "(identifier) @variable\n(property_identifier) @property\n(shorthand_property_identifier) @variable",
-                Language::Rust => "(identifier) @variable\n(field_identifier) @property",
-                Language::Python | Language::Hcl => "(identifier) @variable",
-            };
             let query = Query::new(
                 &spec.grammar.get_ts_language(),
-                // Some bundled color queries omit plain local variables.
-                // Give those identifiers spans while preserving specific captures.
-                &format!("{identifiers}\n{}", highlight_query(spec.language)),
+                &highlight_queries(spec.language).join("\n"),
             )
             .map_err(|error| error.to_string());
             (spec.language, query)
@@ -207,31 +255,44 @@ pub(crate) fn build(
     }
 }
 
-fn highlight_query(language: Language) -> &'static str {
+// TypeScript ships only its additions to JavaScript. JSX has its own
+// query, which the plain TypeScript grammar does not accept.
+fn highlight_queries(language: Language) -> &'static [&'static str] {
+    use tree_sitter_javascript::{HIGHLIGHT_QUERY as JS, JSX_HIGHLIGHT_QUERY as JSX};
+    use tree_sitter_typescript::HIGHLIGHTS_QUERY as TS;
     match language {
-        Language::JavaScript => tree_sitter_javascript::HIGHLIGHT_QUERY,
-        Language::TypeScript | Language::Tsx => tree_sitter_typescript::HIGHLIGHTS_QUERY,
-        Language::Python => tree_sitter_python::HIGHLIGHTS_QUERY,
-        Language::Rust => tree_sitter_rust::HIGHLIGHTS_QUERY,
-        Language::Hcl => HCL_HIGHLIGHTS_QUERY,
+        Language::JavaScript => &[JS, ECMASCRIPT_EXTRAS, JSX],
+        Language::TypeScript => &[JS, ECMASCRIPT_EXTRAS, TS, TYPESCRIPT_EXTRAS],
+        Language::Tsx => &[JS, ECMASCRIPT_EXTRAS, TS, TYPESCRIPT_EXTRAS, JSX],
+        Language::Python => &[tree_sitter_python::HIGHLIGHTS_QUERY],
+        Language::Rust => &[tree_sitter_rust::HIGHLIGHTS_QUERY, RUST_EXTRAS],
+        Language::Hcl => &[HCL_HIGHLIGHTS_QUERY],
     }
 }
 
 fn highlights(query: &Query, source: &str, tree: &Tree) -> Vec<HighlightSpan> {
     let line_starts = line_starts(source);
-    let capture_names = query.capture_names();
-    let mut by_line = BTreeMap::<usize, Vec<RawSpan>>::new();
+    let styles = query
+        .capture_names()
+        .iter()
+        .map(|name| highlight_kind(name).map(|kind| (kind, specificity(name))))
+        .collect::<Vec<_>>();
+    let mut by_line = BTreeMap::<(usize, usize), Vec<RawSpan>>::new();
     let mut cursor = QueryCursor::new();
     let mut captures = cursor.captures(query, tree.root_node(), source.as_bytes());
     while let Some((matched, capture_index)) = captures.next() {
         let capture = matched.captures[*capture_index];
-        let Some(kind) = capture_names
-            .get(capture.index as usize)
-            .and_then(|name| highlight_kind(name))
-        else {
+        let Some((kind, rank)) = styles.get(capture.index as usize).copied().flatten() else {
             continue;
         };
         let node = capture.node;
+        // Use the unclipped width so embedded expressions beat their enclosing
+        // multiline string even on a line entirely inside the interpolation.
+        let priority = (
+            Reverse(node.byte_range().len()),
+            rank,
+            matched.pattern_index,
+        );
         for row in node.start_position().row..=node.end_position().row {
             let Some(line_start) = line_starts.get(row).copied() else {
                 continue;
@@ -245,36 +306,54 @@ fn highlights(query: &Query, source: &str, tree: &Tree) -> Vec<HighlightSpan> {
             if start_byte == end_byte {
                 continue;
             }
-            let start = source[line_start..start_byte].chars().count();
-            let end = source[line_start..end_byte].chars().count();
-            by_line.entry(row + 1).or_default().push(RawSpan {
-                start,
-                end,
-                kind,
-                priority: matched.pattern_index,
-            });
+            by_line
+                .entry((row + 1, line_start))
+                .or_default()
+                .push(RawSpan {
+                    start: start_byte,
+                    end: end_byte,
+                    kind,
+                    priority,
+                });
         }
     }
     by_line
         .into_iter()
-        .flat_map(|(line, spans)| normalize_line(line, &spans))
+        .flat_map(|((line, start), spans)| normalize_line(line, source, start, spans))
         .collect()
 }
 
-fn normalize_line(line: usize, spans: &[RawSpan]) -> Vec<HighlightSpan> {
+// Walk sorted byte boundaries once. Only nested captures are active at
+// each boundary, even on long lines with hundreds of independent tokens.
+fn normalize_line(
+    line: usize,
+    source: &str,
+    line_start: usize,
+    mut spans: Vec<RawSpan>,
+) -> Vec<HighlightSpan> {
+    spans.sort_unstable_by_key(|span| span.start);
     let boundaries = spans
         .iter()
         .flat_map(|span| [span.start, span.end])
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect::<Vec<_>>();
+        .collect::<BTreeSet<_>>();
+    let mut pending = spans.into_iter().peekable();
+    let mut active = Vec::<RawSpan>::new();
     let mut normalized: Vec<HighlightSpan> = Vec::new();
-    for window in boundaries.windows(2) {
-        let [start, end] = [window[0], window[1]];
-        let selected = spans
-            .iter()
-            .filter(|span| span.start <= start && span.end >= end)
-            .max_by_key(|span| (span.priority, usize::MAX - (span.end - span.start)));
+    let mut byte = line_start;
+    let mut column = 0;
+    for boundary in boundaries {
+        active.retain(|span| span.end > byte);
+        while let Some(span) = pending.next_if(|span| span.start <= byte) {
+            active.push(span);
+        }
+        let start = column;
+        let end = start + source[byte..boundary].chars().count();
+        column = end;
+        byte = boundary;
+        if start == end {
+            continue;
+        }
+        let selected = active.iter().max_by_key(|span| span.priority);
         let Some(selected) = selected else {
             continue;
         };
@@ -307,6 +386,12 @@ fn line_starts(source: &str) -> Vec<usize> {
 }
 
 fn highlight_kind(capture: &str) -> Option<HighlightKind> {
+    match capture {
+        "punctuation.special" => return Some(HighlightKind::Operator),
+        "variable.builtin" => return Some(HighlightKind::Constant),
+        "escape" => return Some(HighlightKind::Attribute),
+        _ => {}
+    }
     match capture.split('.').next()? {
         "attribute" => Some(HighlightKind::Attribute),
         "comment" => Some(HighlightKind::Comment),
@@ -371,7 +456,133 @@ mod tests {
 
     #[test]
     fn every_bundled_highlight_query_compiles() {
-        assert!(QUERIES.values().all(Result::is_ok));
+        for (language, query) in QUERIES.iter() {
+            if let Err(error) = query {
+                panic!("{language:?}: {error}");
+            }
+        }
+    }
+
+    fn assert_tokens(language: Language, source: &str, expected: &[(&str, HighlightKind)]) {
+        let spec = spec(language);
+        let document = StrDoc::new(source, spec.grammar);
+        let SourcePresentationResult::Complete { value } =
+            build(spec, source, &document.tree, std::iter::empty())
+        else {
+            panic!("{language:?} presentation unavailable");
+        };
+        let tokens = value
+            .highlights
+            .iter()
+            .map(|span| {
+                let token = source
+                    .lines()
+                    .nth(span.line - 1)
+                    .unwrap()
+                    .chars()
+                    .skip(span.start_character)
+                    .take(span.end_character - span.start_character)
+                    .collect::<String>();
+                (token, span.kind)
+            })
+            .collect::<Vec<_>>();
+        for &(text, kind) in expected {
+            assert!(
+                tokens
+                    .iter()
+                    .any(|(token, actual)| token == text && *actual == kind),
+                "{language:?}: missing {kind:?} {text:?} in {tokens:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn typescript_composes_base_syntax_and_preserves_nested_expressions() {
+        use HighlightKind::*;
+        assert_tokens(
+            Language::TypeScript,
+            "async function greet(user: Person): Promise<string> {\n  const label = `👋 ${user.name.trim()}!`; // welcome\n  return label.repeat(2);\n}",
+            &[
+                ("async", Keyword),
+                ("function", Keyword),
+                ("greet", Function),
+                ("Person", Type),
+                ("const", Keyword),
+                ("=", Operator),
+                ("`👋 ", String),
+                ("user", Variable),
+                ("name", Property),
+                ("trim", Function),
+                ("!`", String),
+                ("// welcome", Comment),
+                ("return", Keyword),
+                ("repeat", Function),
+                ("2", Number),
+            ],
+        );
+    }
+
+    #[test]
+    fn multiline_templates_keep_their_inner_expressions() {
+        use HighlightKind::*;
+        assert_tokens(
+            Language::TypeScript,
+            "type Key<T extends string> = `key:${T}`;\nconst info = `summary: ${\nread()\n}`;",
+            &[
+                ("`key:", String),
+                ("read", Function),
+                ("`summary: ", String),
+            ],
+        );
+    }
+
+    #[test]
+    fn jsx_and_tsx_distinguish_tags_attributes_and_calls() {
+        use HighlightKind::*;
+        for language in [Language::Tsx, Language::JavaScript] {
+            assert_tokens(
+                language,
+                r#"const item = <button title="Save" disabled={busy}>{save()}</button>;"#,
+                &[
+                    ("button", Tag),
+                    ("title", Attribute),
+                    ("\"Save\"", String),
+                    ("busy", Variable),
+                    ("save", Function),
+                ],
+            );
+        }
+    }
+
+    #[test]
+    fn specific_captures_win_over_enclosing_strings_and_plain_properties() {
+        use HighlightKind::*;
+        assert_tokens(
+            Language::Python,
+            r#"return f"Hello {user.name.upper()}!""#,
+            &[("user", Variable), ("name", Property), ("upper", Function)],
+        );
+        assert_tokens(
+            Language::Hcl,
+            "locals {\n  url = \"https://${lower(var.host)}\"\n}",
+            &[
+                ("url", Property),
+                ("lower", Function),
+                ("host", Property),
+                ("=", Operator),
+            ],
+        );
+        assert_tokens(
+            Language::Rust,
+            "fn ready(n: usize) -> bool { n >= 10 && n != LIMIT }",
+            &[
+                ("ready", Function),
+                ("usize", Type),
+                (">=", Operator),
+                ("10", Number),
+                ("LIMIT", Constant),
+            ],
+        );
     }
 
     #[test]

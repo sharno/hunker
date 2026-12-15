@@ -1,5 +1,6 @@
-module Hunker.SourceView exposing (FileConfig, Range, file, line, lineAnchor)
+module Hunker.SourceView exposing (FileConfig, Range, columns, file, line, lineAnchor)
 
+import Array
 import Html exposing (Html, a, button, span, text)
 import Html.Attributes exposing (attribute, class, href, id, type_)
 import Html.Events exposing (onClick, preventDefaultOn)
@@ -96,6 +97,25 @@ sourceLineView config number sourceLine =
         ]
 
 
+{-| Rust supplies Unicode character columns for syntax, edits, search and
+definition links. Elm slices UTF-16 code units, so index by character only
+on lines containing a surrogate pair.
+-}
+columns : String -> { length : Int, slice : Int -> Int -> String }
+columns source =
+    if String.any (\char -> Char.toCode char > 0xFFFF) source then
+        let
+            characters =
+                Array.fromList (String.toList source)
+        in
+        { length = Array.length characters
+        , slice = \start end -> Array.slice start end characters |> Array.toList |> String.fromList
+        }
+
+    else
+        { length = String.length source, slice = \start end -> String.slice start end source }
+
+
 {-| One source line with Rust-provided syntax spans and inline-change
 overlays composed as independent layers.
 -}
@@ -110,8 +130,11 @@ line lookup syntax presentation lineNumber source overlays =
                 Disabled ->
                     Source.highlightsAt lineNumber presentation |> List.filter Source.isIdentifier
 
+        content =
+            columns source
+
         sourceLength =
-            String.length source
+            content.length
 
         boundaries =
             0
@@ -121,55 +144,91 @@ line lookup syntax presentation lineNumber source overlays =
                    )
                 |> List.sort
                 |> unique
-    in
-    boundaries
-        |> pairs
-        |> List.filterMap
-            (\( start, end ) ->
-                if start >= end then
-                    Nothing
 
-                else
-                    let
-                        token =
-                            List.filter (contains start end) highlights |> List.head
+        -- Both layers are ordered. Once a span ends, later segments
+        -- never have to scan it again, even on a long generated line.
+        segment ( start, end ) ( tokens, changes, rendered ) =
+            let
+                active =
+                    remaining start tokens
 
-                        attributes =
-                            case token of
-                                Just highlight ->
-                                    if Source.isIdentifier highlight then
-                                        [ attribute "data-identifier" "", definitionClick (lookup highlight.start) ]
+                edits =
+                    remaining start changes
 
-                                    else
-                                        []
+                token =
+                    List.head active |> Maybe.andThen (covering start end)
 
-                                Nothing ->
-                                    []
+                changed =
+                    List.head edits |> Maybe.andThen (covering start end)
 
-                        classes =
-                            [ if syntax == Disabled then
-                                Nothing
+                attributes =
+                    case token of
+                        Just highlight ->
+                            if Source.isIdentifier highlight then
+                                [ attribute "data-identifier" "", definitionClick (lookup highlight.start) ]
 
-                              else
-                                token |> Maybe.map (.kind >> Source.highlightClass)
-                            , if List.any (contains start end) overlays then
-                                Just "inline-change"
+                            else
+                                []
 
-                              else
-                                Nothing
-                            ]
-                                |> List.filterMap identity
-                                |> String.join " "
+                        Nothing ->
+                            []
 
-                        content =
-                            text (String.slice start end source)
-                    in
+                classes =
+                    [ if syntax == Disabled then
+                        Nothing
+
+                      else
+                        Maybe.map (.kind >> Source.highlightClass) token
+                    , Maybe.map (always "inline-change") changed
+                    ]
+                        |> List.filterMap identity
+                        |> String.join " "
+
+                piece =
+                    text (content.slice start end)
+
+                node =
                     if classes == "" && List.isEmpty attributes then
-                        Just content
+                        piece
 
                     else
-                        Just (span (class classes :: attributes) [ content ])
-            )
+                        span (class classes :: attributes) [ piece ]
+            in
+            ( active, edits, node :: rendered )
+    in
+    case ( highlights, overlays ) of
+        ( [], [] ) ->
+            [ text source ]
+
+        _ ->
+            let
+                ( _, _, reversed ) =
+                    List.foldl segment ( highlights, List.sortBy .start overlays, [] ) (pairs boundaries)
+            in
+            List.reverse reversed
+
+
+remaining : Int -> List { range | end : Int } -> List { range | end : Int }
+remaining start ranges =
+    case ranges of
+        first :: rest ->
+            if first.end <= start then
+                remaining start rest
+
+            else
+                ranges
+
+        [] ->
+            []
+
+
+covering : Int -> Int -> { range | start : Int, end : Int } -> Maybe { range | start : Int, end : Int }
+covering start end range =
+    if range.start <= start && range.end >= end then
+        Just range
+
+    else
+        Nothing
 
 
 definitionClick : msg -> Html.Attribute msg
@@ -185,11 +244,6 @@ definitionClick jump =
                         Decode.fail "Plain clicks select text."
                 )
         )
-
-
-contains : Int -> Int -> { range | start : Int, end : Int } -> Bool
-contains start end range =
-    range.start <= start && range.end >= end
 
 
 hiddenLine : FileConfig msg -> Int -> Bool

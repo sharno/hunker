@@ -116,7 +116,7 @@ It assumes the default port, 5173; edit the URL if you run Hunker elsewhere.
 ![Word-level changes in a side-by-side Rust diff](docs/screenshots/review.png)
 
 - Side-by-side or unified diffs with syntax highlighting for Rust, TypeScript,
-  JavaScript, Python, and OpenTofu/HCL
+  TSX, JavaScript, JSX, Python, and OpenTofu/HCL
 - Word- or character-level change highlights, with whitespace-only changes
   hidden
 - Hunk headers name changed functions. Use **Functions** to jump to a change.

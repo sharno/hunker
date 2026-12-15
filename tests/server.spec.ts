@@ -61,6 +61,31 @@ test("lists the checkout and opens a highlighted file from its collapsed tree", 
   await expect(file.locator(".syntax-keyword").first()).toHaveText("pub");
 });
 
+test("renders TSX and interpolated expressions at Unicode character offsets", async ({
+  page,
+}) => {
+  await page.goto("/acme/widgets/blob/main/src/label.tsx");
+  const file = page.locator(".repository-file-view");
+  await expect(file.locator("#L1 .syntax-function")).toHaveText("Label");
+  await expect(file.locator("#L1 .syntax-type")).toHaveText("User");
+  const line = file.locator("#L2 .line-code");
+  await expect(line).toHaveText(
+    "  const greeting = `👋 ${user.name.trim()}`; // display name",
+  );
+  await expect(line.locator(".syntax-comment")).toHaveText("// display name");
+  await expect(line.locator(".syntax-property")).toHaveText("name");
+  await expect(line.locator(".syntax-function[data-identifier]")).toHaveText(
+    "trim",
+  );
+  await expect(line.locator(".syntax-operator").first()).toHaveCSS(
+    "color",
+    "rgb(207, 34, 46)",
+  );
+  await expect(file.locator("#L3 .syntax-tag")).toHaveText(["span", "span"]);
+  await expect(file.locator("#L3 .syntax-attribute")).toHaveText("title");
+  await expect(file.locator("#L3 .syntax-string")).toHaveText('"Profile"');
+});
+
 test("modifier-click resolves local and imported names at a pinned revision", async ({
   page,
 }) => {

@@ -2044,6 +2044,7 @@
   }
 
   .syntax-keyword,
+  .syntax-operator,
   .hljs-keyword,
   .hljs-operator {
     @apply text-[#cf222e];
@@ -2064,7 +2065,10 @@
   .syntax-number,
   .syntax-constant,
   .syntax-attribute,
-  .syntax-tag,
+  .syntax-property,
+  .hljs-property,
+  .hljs-attribute,
+  .hljs-variable.language_,
   .hljs-number,
   .hljs-literal,
   .hljs-attr,
@@ -2072,10 +2076,15 @@
     @apply text-[#0550ae];
   }
 
-  .syntax-property,
+  .syntax-tag,
+  .hljs-name,
+  .hljs-selector-tag {
+    @apply text-[#116329];
+  }
+
   .syntax-variable,
   .syntax-module,
-  .syntax-operator,
+  .hljs-subst,
   .syntax-punctuation {
     @apply text-diff-text;
   }

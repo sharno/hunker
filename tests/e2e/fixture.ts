@@ -56,6 +56,13 @@ const history: Commit[] = [
       "README.md": "# Widgets\n",
       "docs/guide.md": "Read the source.\n",
       "src/lib.rs": library,
+      "src/label.tsx": [
+        "export function Label(user: User) {",
+        "  const greeting = `👋 ${user.name.trim()}`; // display name",
+        '  return <span title="Profile">{greeting}</span>;',
+        "}",
+        "",
+      ].join("\n"),
       "src/long.rs": `${longFile}\n`,
     },
   },

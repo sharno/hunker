@@ -243,17 +243,20 @@ searchMatchView selectedMatch match =
 highlighted : List ( Int, Int ) -> String -> List (Html msg)
 highlighted ranges lineText =
     let
+        content =
+            SourceView.columns lineText
+
         step ( start, end ) ( position, pieces ) =
             ( end
-            , mark [] [ text (String.slice start end lineText) ]
-                :: text (String.slice position start lineText)
+            , mark [] [ text (content.slice start end) ]
+                :: text (content.slice position start)
                 :: pieces
             )
 
         ( consumed, reversed ) =
             List.foldl step ( 0, [] ) ranges
     in
-    List.reverse (text (String.dropLeft consumed lineText) :: reversed)
+    List.reverse (text (content.slice consumed content.length) :: reversed)
 
 
 formatSize : Int -> String
