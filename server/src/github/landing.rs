@@ -12,12 +12,12 @@ use crate::{
     types::{Oid, RepositorySlug},
 };
 
-use super::{GitHub, PullTarget};
+use super::{GitHub, PullTarget, Requestable, TeamSlug};
 
 /// Pull requests a stack shows on each side of the current one.
 const MAX_STACK: usize = 12;
 
-const STATUS_QUERY: &str = "query HunkerPullStatus($owner: String!, $repo: String!, $number: Int!) { repository(owner: $owner, name: $repo) { viewerPermission mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed autoMergeAllowed viewerDefaultMergeMethod pullRequest(number: $number) { id number title state isDraft mergeStateStatus isInMergeQueue mergeQueueEntry { position } autoMergeRequest { mergeMethod } headRefName baseRefName headRefOid reviewDecision viewerDidAuthor viewerLatestReview { state commit { oid } } commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } reviewRequests(first: 50) { nodes { requestedReviewer { __typename ... on User { login } ... on Bot { login } ... on Mannequin { login } ... on Team { name } } } } latestOpinionatedReviews(first: 50) { nodes { state author { login } } } latestReviews(first: 50) { nodes { state author { login } } } } } }";
+const STATUS_QUERY: &str = "query HunkerPullStatus($owner: String!, $repo: String!, $number: Int!) { repository(owner: $owner, name: $repo) { viewerPermission mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed autoMergeAllowed viewerDefaultMergeMethod pullRequest(number: $number) { id number title state isDraft mergeStateStatus isInMergeQueue mergeQueueEntry { position } autoMergeRequest { mergeMethod } headRefName baseRefName headRefOid reviewDecision viewerDidAuthor viewerLatestReview { state commit { oid } } commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } reviewRequests(first: 50) { nodes { requestedReviewer { __typename ... on User { login } ... on Bot { login } ... on Mannequin { login } ... on Team { combinedSlug } } } } latestOpinionatedReviews(first: 50) { nodes { state author { __typename login } } } latestReviews(first: 50) { nodes { state author { __typename login } } } } } }";
 
 const QUEUE_QUERY: &str = "query HunkerMergeQueue($owner: String!, $repo: String!, $branch: String!) { repository(owner: $owner, name: $repo) { mergeQueue(branch: $branch) { id } } }";
 
@@ -86,10 +86,26 @@ pub enum Access {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-#[serde(tag = "_tag")]
+#[serde(untagged)]
 pub enum ReviewerName {
-    User { login: String },
-    Team { name: String },
+    Requestable(Requestable),
+    /// An app, such as a code-review bot. GitHub requests apps apart from
+    /// people, so Hunker lists them without request actions.
+    Bot(Bot),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(tag = "_tag")]
+pub struct Bot {
+    pub login: String,
+}
+
+impl ReviewerName {
+    fn user(login: &str) -> Self {
+        Self::Requestable(Requestable::User {
+            login: login.to_owned(),
+        })
+    }
 }
 
 /// A reviewer's latest stance. A re-requested reviewer is `Requested`: their
@@ -524,10 +540,7 @@ fn reviewers(pull: &PullNode) -> Vec<Reviewer> {
         .nodes
         .iter()
         .chain(&pull.latest_reviews.nodes)
-        .filter_map(|review| {
-            let login = review.author.as_ref()?.login.clone();
-            Some((ReviewerName::User { login }, review.state.stance()?))
-        })
+        .filter_map(|review| Some((review.author.as_ref()?.name(), review.state.stance()?)))
         .filter(|(name, _)| !requested.contains(name))
         .fold(BTreeMap::new(), |mut stances, (name, state)| {
             stances.entry(name).or_insert(state);
@@ -830,9 +843,30 @@ struct ReviewNode {
     author: Option<Author>,
 }
 
+/// A review's author. Organizations and enterprise accounts cannot review,
+/// but GitHub's `Actor` includes them.
 #[derive(Deserialize)]
-struct Author {
-    login: String,
+#[serde(tag = "__typename")]
+enum Author {
+    User { login: String },
+    Mannequin { login: String },
+    Organization { login: String },
+    EnterpriseUserAccount { login: String },
+    Bot { login: String },
+}
+
+impl Author {
+    fn name(&self) -> ReviewerName {
+        match self {
+            Self::User { login }
+            | Self::Mannequin { login }
+            | Self::Organization { login }
+            | Self::EnterpriseUserAccount { login } => ReviewerName::user(login),
+            Self::Bot { login } => ReviewerName::Bot(Bot {
+                login: login.clone(),
+            }),
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -845,21 +879,31 @@ struct ReviewRequestNode {
 #[derive(Deserialize)]
 #[serde(tag = "__typename")]
 enum RequestedReviewer {
-    User { login: String },
-    Bot { login: String },
-    Mannequin { login: String },
-    Team { name: String },
+    User {
+        login: String,
+    },
+    Bot {
+        login: String,
+    },
+    Mannequin {
+        login: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    Team {
+        combined_slug: TeamSlug,
+    },
 }
 
 impl RequestedReviewer {
     fn name(&self) -> ReviewerName {
         match self {
-            Self::User { login } | Self::Bot { login } | Self::Mannequin { login } => {
-                ReviewerName::User {
-                    login: login.clone(),
-                }
-            }
-            Self::Team { name } => ReviewerName::Team { name: name.clone() },
+            Self::User { login } | Self::Mannequin { login } => ReviewerName::user(login),
+            Self::Bot { login } => ReviewerName::Bot(Bot {
+                login: login.clone(),
+            }),
+            Self::Team { combined_slug } => ReviewerName::Requestable(Requestable::Team {
+                slug: combined_slug.clone(),
+            }),
         }
     }
 }
@@ -1172,7 +1216,7 @@ mod tests {
     fn review(state: ReviewState, login: &str) -> ReviewNode {
         ReviewNode {
             state,
-            author: Some(Author {
+            author: Some(Author::User {
                 login: login.to_owned(),
             }),
         }
@@ -1180,15 +1224,13 @@ mod tests {
 
     #[test]
     fn reviewers_keep_each_stance_once_and_list_requests() {
-        let user = |login: &str| ReviewerName::User {
-            login: login.to_owned(),
-        };
+        let user = ReviewerName::user;
         let pull = PullNode {
             review_requests: Nodes {
                 nodes: vec![
                     ReviewRequestNode {
                         requested_reviewer: Some(RequestedReviewer::Team {
-                            name: "platform".to_owned(),
+                            combined_slug: TeamSlug::try_from("acme/platform".to_owned()).unwrap(),
                         }),
                     },
                     ReviewRequestNode {
@@ -1215,6 +1257,12 @@ mod tests {
                     review(ReviewState::Commented, "linus"),
                     review(ReviewState::Pending, "margaret"),
                     ReviewNode {
+                        state: ReviewState::Commented,
+                        author: Some(Author::Bot {
+                            login: "claude".to_owned(),
+                        }),
+                    },
+                    ReviewNode {
                         state: ReviewState::Approved,
                         author: None,
                     },
@@ -1230,12 +1278,18 @@ mod tests {
             [
                 (user("ada"), ReviewerState::Approved),
                 (user("linus"), ReviewerState::Commented),
+                (
+                    ReviewerName::Bot(Bot {
+                        login: "claude".to_owned()
+                    }),
+                    ReviewerState::Commented
+                ),
                 // Grace was asked again after requesting changes.
                 (user("grace"), ReviewerState::Requested),
                 (
-                    ReviewerName::Team {
-                        name: "platform".to_owned()
-                    },
+                    ReviewerName::Requestable(Requestable::Team {
+                        slug: TeamSlug::try_from("acme/platform".to_owned()).unwrap()
+                    }),
                     ReviewerState::Requested
                 ),
                 (user("ken"), ReviewerState::Dismissed),
@@ -1324,10 +1378,11 @@ mod tests {
             "commits": { "nodes": [{ "commit": { "statusCheckRollup": { "state": "FAILURE" } } }] },
             "reviewRequests": { "nodes": [
                 { "requestedReviewer": { "__typename": "User", "login": "leo" } },
-                { "requestedReviewer": { "__typename": "Bot", "login": "copilot" } }
+                { "requestedReviewer": { "__typename": "Bot", "login": "copilot" } },
+                { "requestedReviewer": { "__typename": "Team", "combinedSlug": "acme/web" } }
             ] },
-            "latestOpinionatedReviews": { "nodes": [{ "state": "APPROVED", "author": { "login": "mo" } }] },
-            "latestReviews": { "nodes": [{ "state": "COMMENTED", "author": { "login": "jas" } }] }
+            "latestOpinionatedReviews": { "nodes": [{ "state": "APPROVED", "author": { "__typename": "User", "login": "mo" } }] },
+            "latestReviews": { "nodes": [{ "state": "COMMENTED", "author": { "__typename": "Bot", "login": "claude" } }] }
         }))
         .unwrap();
         assert_eq!(
@@ -1342,7 +1397,16 @@ mod tests {
                 reason: ApprovalBlock::AlreadyApproved
             }
         );
-        assert_eq!(reviewers(&pull).len(), 4);
+        assert_eq!(
+            serde_json::to_value(reviewers(&pull)).unwrap(),
+            serde_json::json!([
+                { "name": { "_tag": "User", "login": "mo" }, "state": "Approved" },
+                { "name": { "_tag": "Bot", "login": "claude" }, "state": "Commented" },
+                { "name": { "_tag": "User", "login": "leo" }, "state": "Requested" },
+                { "name": { "_tag": "Team", "slug": "acme/web" }, "state": "Requested" },
+                { "name": { "_tag": "Bot", "login": "copilot" }, "state": "Requested" }
+            ])
+        );
     }
 
     #[test]

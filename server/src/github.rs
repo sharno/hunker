@@ -13,11 +13,12 @@ mod landing;
 mod repository;
 pub(crate) mod review_requests;
 mod review_source;
+mod reviewers;
 pub mod reviews;
 mod transport;
 
 pub use landing::{
-    Access, Approval, ApprovalBlock, Blocker, Landing, MergeAction, MergeMethod, MergeState,
+    Access, Approval, ApprovalBlock, Blocker, Bot, Landing, MergeAction, MergeMethod, MergeState,
     PullStage, PullStatus, Readiness, Reviewer as PullReviewer, ReviewerName, ReviewerState, Stack,
     StackEntry,
 };
@@ -25,6 +26,9 @@ pub use repository::{
     PullRequestState, PullRequestStatus, PullsPage, RepositoryPullRequest, RepositoryPullsPage,
 };
 pub use review_requests::ReviewRequests;
+pub use reviewers::{
+    Candidate, Candidates, Requestable, ReviewerChange, Source as CandidateSource, TeamSlug,
+};
 pub(crate) use reviews::{CommentAnchor, CommentSide};
 pub use reviews::{InlineComment, ReviewComment, ReviewSubmission};
 pub use transport::GitHub;

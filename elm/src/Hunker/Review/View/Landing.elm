@@ -1,16 +1,17 @@
-module Hunker.Review.View.Landing exposing (Actions, approvalBlock, controls, reviewers, stack, state)
+module Hunker.Review.View.Landing exposing (Actions, ReviewerActions, approvalBlock, controls, reviewers, stack, state)
 
 {-| The merge box, the state pill, the reviewers and the stack switcher of a
 pull-request review.
 -}
 
-import Html exposing (Html, a, button, code, div, li, nav, ol, option, select, span, strong, text)
-import Html.Attributes exposing (attribute, class, classList, disabled, href, selected, title, type_, value)
-import Html.Events exposing (on, onClick)
+import Html exposing (Html, a, button, code, div, input, li, nav, ol, option, p, select, span, strong, text, ul)
+import Html.Attributes exposing (attribute, autofocus, class, classList, disabled, href, id, placeholder, selected, title, type_, value)
+import Html.Events exposing (on, onClick, onInput)
 import Hunker.ApiError as ApiError
-import Hunker.Domain.Landing as Landing exposing (Access(..), Approval(..), ApprovalBlock(..), Blocker(..), Landing(..), MergeAction(..), MergeMethod, MergeState(..), Methods, PullStatus, Readiness(..), Reviewer, ReviewerName(..), ReviewerState(..), StackEntry, Stage(..))
+import Hunker.Domain.Landing as Landing exposing (Access(..), Approval(..), ApprovalBlock(..), Blocker(..), Landing(..), MergeAction(..), MergeMethod, MergeState(..), Methods, PullStatus, Readiness(..), Requestable, Reviewer, ReviewerChange(..), ReviewerName(..), ReviewerState(..), StackEntry, Stage(..))
 import Hunker.Remote exposing (Remote(..))
 import Hunker.Review.Landing as ReviewLanding exposing (Action(..))
+import Hunker.Review.ReviewerRequests as ReviewerRequests exposing (Picker(..))
 import Hunker.View.Icon as Icon
 import Json.Decode as Decode
 
@@ -20,6 +21,13 @@ type alias Actions msg =
     , confirm : MergeAction -> msg
     , cancel : msg
     , land : MergeAction -> msg
+    }
+
+
+type alias ReviewerActions msg =
+    { togglePicker : Bool -> msg
+    , search : String -> msg
+    , change : ReviewerChange -> msg
     }
 
 
@@ -122,31 +130,99 @@ pill kind icon label =
 
 
 {-| Who approved, asked for changes or commented, and who is asked to review.
+A viewer with write access requests, re-requests and withdraws reviews here.
 -}
-reviewers : ReviewLanding.Model -> Html msg
-reviewers model =
-    case Maybe.map .reviewers (loaded model) of
-        Just ((_ :: _) as all) ->
-            div [ class "pull-reviewers", attribute "aria-label" "Reviewers" ]
-                (span [ class "pull-reviewers-label" ] [ text "Reviewers" ] :: List.map reviewer all)
+reviewers : ReviewerActions msg -> ReviewerRequests.Model -> ReviewLanding.Model -> Html msg
+reviewers actions requests model =
+    case loaded model of
+        Just status ->
+            let
+                controls_ =
+                    if canRequest status then
+                        Just { actions = actions, sending = changing requests }
 
-        Just [] ->
-            text ""
+                    else
+                        Nothing
+            in
+            case ( status.reviewers, controls_ ) of
+                ( [], Nothing ) ->
+                    text ""
+
+                _ ->
+                    div [ class "pull-reviewers", attribute "aria-label" "Reviewers" ]
+                        (span [ class "pull-reviewers-label" ] [ text "Reviewers" ]
+                            :: List.map (reviewer controls_) status.reviewers
+                            ++ (case controls_ of
+                                    Just editable ->
+                                        [ picker editable requests status, changeError requests ]
+
+                                    Nothing ->
+                                        []
+                               )
+                        )
 
         Nothing ->
             text ""
 
 
-reviewer : Reviewer -> Html msg
-reviewer item =
+type alias Controls msg =
+    { actions : ReviewerActions msg
+    , sending : Bool
+    }
+
+
+changing : ReviewerRequests.Model -> Bool
+changing requests =
+    case ReviewerRequests.change requests of
+        ReviewerRequests.Sending _ ->
+            True
+
+        ReviewerRequests.Idle _ ->
+            False
+
+
+{-| Requests need write access and an open pull request.
+-}
+canRequest : PullStatus -> Bool
+canRequest status =
+    case ( status.access, status.merge ) of
+        ( ReadOnly, _ ) ->
+            False
+
+        ( Write, Merged ) ->
+            False
+
+        ( Write, Closed ) ->
+            False
+
+        ( Write, Draft ) ->
+            True
+
+        ( Write, Queued _ ) ->
+            True
+
+        ( Write, AutoMergeEnabled _ ) ->
+            True
+
+        ( Write, Open _ _ ) ->
+            True
+
+
+reviewerLabel : ReviewerName -> String
+reviewerLabel name =
+    case name of
+        Requestable who ->
+            Landing.requestableLabel who
+
+        Bot login ->
+            "@" ++ login
+
+
+reviewer : Maybe (Controls msg) -> Reviewer -> Html msg
+reviewer controls_ item =
     let
         name =
-            case item.name of
-                User login ->
-                    "@" ++ login
-
-                Team team ->
-                    team
+            reviewerLabel item.name
 
         ( kind, icon, stance ) =
             case item.state of
@@ -164,16 +240,256 @@ reviewer item =
 
                 Dismissed ->
                     ( "is-dismissed", Nothing, "review dismissed" )
-    in
-    span [ class ("pull-reviewer " ++ kind), title (name ++ " " ++ stance) ]
-        [ case icon of
-            Just glyph ->
-                Icon.view glyph
 
-            Nothing ->
-                span [ class "pull-reviewer-dot", attribute "aria-hidden" "true" ] []
-        , text name
+        action =
+            case ( controls_, item.name ) of
+                ( Just editable, Requestable who ) ->
+                    let
+                        ( change, glyph, label ) =
+                            case item.state of
+                                Requested ->
+                                    ( WithdrawRequest who, Icon.X, "Withdraw review request from " ++ name )
+
+                                Approved ->
+                                    ( RequestReview who, Icon.Sync, "Request another review from " ++ name )
+
+                                RequestedChanges ->
+                                    ( RequestReview who, Icon.Sync, "Request another review from " ++ name )
+
+                                Commented ->
+                                    ( RequestReview who, Icon.Sync, "Request another review from " ++ name )
+
+                                Dismissed ->
+                                    ( RequestReview who, Icon.Sync, "Request another review from " ++ name )
+                    in
+                    button
+                        [ type_ "button"
+                        , class "pull-reviewer-action"
+                        , attribute "aria-label" label
+                        , title label
+                        , disabled editable.sending
+                        , onClick (editable.actions.change change)
+                        ]
+                        [ Icon.view glyph ]
+
+                ( Just _, Bot _ ) ->
+                    text ""
+
+                ( Nothing, _ ) ->
+                    text ""
+    in
+    span [ class ("pull-reviewer " ++ kind) ]
+        [ span [ class "pull-reviewer-name", title (name ++ " " ++ stance) ]
+            [ case icon of
+                Just glyph ->
+                    Icon.view glyph
+
+                Nothing ->
+                    span [ class "pull-reviewer-dot", attribute "aria-hidden" "true" ] []
+            , text name
+            ]
+        , action
         ]
+
+
+{-| A native popover: the browser opens it, closes it on Escape or an outside
+click, and focuses the search field; Elm follows its `toggle` events.
+-}
+picker : Controls msg -> ReviewerRequests.Model -> PullStatus -> Html msg
+picker editable requests status =
+    let
+        query =
+            case ReviewerRequests.picker requests of
+                Shown typed _ ->
+                    typed
+
+                Hidden ->
+                    ""
+
+        requested =
+            List.filterMap
+                (\item ->
+                    case ( item.name, item.state ) of
+                        ( Requestable who, Requested ) ->
+                            Just who
+
+                        _ ->
+                            Nothing
+                )
+                status.reviewers
+
+        candidates =
+            case ReviewerRequests.picker requests of
+                Shown _ (Success _ found) ->
+                    List.filter (\match -> not (List.member match.reviewer requested)) found
+
+                Shown _ _ ->
+                    []
+
+                Hidden ->
+                    []
+
+        submitFirst =
+            case ( candidates, editable.sending ) of
+                ( first :: _, False ) ->
+                    [ on "keydown"
+                        (Decode.field "key" Decode.string
+                            |> Decode.andThen
+                                (\key ->
+                                    if key == "Enter" then
+                                        Decode.succeed (editable.actions.change (RequestReview first.reviewer))
+
+                                    else
+                                        Decode.fail "not Enter"
+                                )
+                        )
+                    ]
+
+                _ ->
+                    []
+
+        results =
+            case ReviewerRequests.picker requests of
+                Hidden ->
+                    []
+
+                Shown _ NotAsked ->
+                    []
+
+                Shown _ (Loading _) ->
+                    [ p [ class "reviewer-picker-note" ] [ text "Searching…" ] ]
+
+                Shown _ (Failure _ error) ->
+                    [ p [ class "reviewer-picker-note is-error", attribute "role" "alert" ] [ text (ApiError.message error) ] ]
+
+                Shown typed (Success _ _) ->
+                    case candidates of
+                        [] ->
+                            [ p [ class "reviewer-picker-note" ]
+                                [ text
+                                    (if String.isEmpty (String.trim typed) then
+                                        "Type to search people and teams."
+
+                                     else
+                                        "No one else matches."
+                                    )
+                                ]
+                            ]
+
+                        _ ->
+                            [ ul [ class "reviewer-candidates" ] (List.map (candidateRow editable) candidates) ]
+    in
+    div [ class "reviewer-picker" ]
+        [ button
+            [ type_ "button"
+            , class "reviewer-picker-toggle"
+            , attribute "popovertarget" "reviewer-picker"
+            , title "Request a review"
+            ]
+            [ Icon.view Icon.Person
+            , text
+                (if editable.sending then
+                    "Updating…"
+
+                 else
+                    "Request"
+                )
+            ]
+        , div
+            [ id "reviewer-picker"
+            , attribute "popover" "auto"
+            , attribute "aria-label" "Request a review"
+            , on "toggle" (Decode.map (editable.actions.togglePicker << (==) "open") (Decode.field "newState" Decode.string))
+            ]
+            (input
+                -- A text field, not type=search: Escape closes the popover
+                -- instead of first clearing the query.
+                ([ type_ "text"
+                 , id "reviewer-picker-search"
+                 , class "reviewer-picker-search"
+                 , placeholder "Search people and teams"
+                 , attribute "aria-label" "Search people and teams"
+                 , autofocus True
+                 , value query
+                 , onInput editable.actions.search
+                 ]
+                    ++ submitFirst
+                )
+                []
+                :: results
+            )
+        ]
+
+
+candidateRow : Controls msg -> Landing.Candidate -> Html msg
+candidateRow editable item =
+    let
+        ( glyph, source ) =
+            case ( item.reviewer, item.source ) of
+                ( Landing.User _, Landing.Suggested ) ->
+                    ( Icon.Person, Just "Suggested" )
+
+                ( Landing.User _, Landing.YourTeam ) ->
+                    ( Icon.Person, Nothing )
+
+                ( Landing.User _, Landing.Match ) ->
+                    ( Icon.Person, Nothing )
+
+                ( Landing.Team _, Landing.YourTeam ) ->
+                    ( Icon.People, Just "Your team" )
+
+                ( Landing.Team _, Landing.Suggested ) ->
+                    ( Icon.People, Nothing )
+
+                ( Landing.Team _, Landing.Match ) ->
+                    ( Icon.People, Nothing )
+    in
+    li []
+        [ button
+            [ type_ "button"
+            , class "reviewer-candidate"
+            , disabled editable.sending
+            , onClick (editable.actions.change (RequestReview item.reviewer))
+            ]
+            [ Icon.view glyph
+            , strong [] [ text (Landing.requestableLabel item.reviewer) ]
+            , case item.title of
+                Just name ->
+                    span [ class "reviewer-candidate-title" ] [ text name ]
+
+                Nothing ->
+                    text ""
+            , case source of
+                Just label ->
+                    span [ class "reviewer-candidate-source" ] [ text label ]
+
+                Nothing ->
+                    text ""
+            ]
+        ]
+
+
+changeError : ReviewerRequests.Model -> Html msg
+changeError requests =
+    case ReviewerRequests.change requests of
+        ReviewerRequests.Idle (Just ( change, error )) ->
+            let
+                what =
+                    case change of
+                        RequestReview who ->
+                            "request a review from " ++ Landing.requestableLabel who
+
+                        WithdrawRequest who ->
+                            "withdraw the request from " ++ Landing.requestableLabel who
+            in
+            span [ class "pull-reviewers-error", attribute "role" "alert" ]
+                [ text ("Could not " ++ what ++ ": " ++ ApiError.message error) ]
+
+        ReviewerRequests.Idle Nothing ->
+            text ""
+
+        ReviewerRequests.Sending _ ->
+            text ""
 
 
 {-| Why approving cannot change anything now, when it cannot.

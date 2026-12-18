@@ -11,8 +11,8 @@ use crate::{
     AppState, analysis,
     error::{AppError, AppResult},
     github::{
-        GitHubTarget, InlineComment, MergeAction, PullStatus, PullTarget, ReviewComment,
-        ReviewRequests, ReviewSubmission,
+        Candidates, GitHubTarget, InlineComment, MergeAction, PullStatus, PullTarget,
+        ReviewComment, ReviewRequests, ReviewSubmission, ReviewerChange,
         activity::{Activity, ViewAction, ViewResult},
         review_requests::RequestScope,
         reviews::{CommentId, Resolution, ReviewAction, ThreadStatus},
@@ -45,6 +45,10 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/api/reviews/submit", post(post_review))
         .route("/api/pull/status", get(get_pull_status))
         .route("/api/pull/land", post(post_land))
+        .route(
+            "/api/pull/reviewers",
+            get(get_reviewer_candidates).post(post_reviewer_change),
+        )
 }
 
 #[derive(Deserialize)]
@@ -521,6 +525,43 @@ async fn post_land(
         state
             .github
             .land(&body.url, &body.head_oid, body.action)
+            .await?,
+    ))
+}
+
+#[derive(Deserialize)]
+struct CandidatesQuery {
+    url: PullTarget,
+    #[serde(default)]
+    query: String,
+}
+
+async fn get_reviewer_candidates(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<CandidatesQuery>,
+) -> AppResult<Json<Candidates>> {
+    Ok(Json(
+        state
+            .github
+            .reviewer_candidates(&query.url, &query.query)
+            .await?,
+    ))
+}
+
+#[derive(Deserialize)]
+struct ReviewerChangeBody {
+    url: PullTarget,
+    change: ReviewerChange,
+}
+
+async fn post_reviewer_change(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<ReviewerChangeBody>,
+) -> AppResult<Json<PullStatus>> {
+    Ok(Json(
+        state
+            .github
+            .change_reviewers(&body.url, body.change)
             .await?,
     ))
 }

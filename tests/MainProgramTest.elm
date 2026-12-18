@@ -480,6 +480,61 @@ suite =
                         , disabled True
                         , attribute (Html.Attributes.title "You already approved the latest commit.")
                         ]
+        , test "requests a review from the picker and reports a refused withdrawal" <|
+            \() ->
+                let
+                    reviewersRequest query =
+                        "/api/pull/reviewers?url=https%3A%2F%2Fgithub.com%2Fexample%2Fhunker%2Fpull%2F42&query=" ++ query
+
+                    picker =
+                        Query.find [ attribute (Html.Attributes.id "reviewer-picker") ]
+                in
+                startedAt "/example/hunker/pull/42/files/src/greet.ts"
+                    |> ProgramTest.simulateHttpOk "GET" "/api/settings" settingsJson
+                    |> ProgramTest.simulateHttpOk "GET" reviewRequest reviewJson
+                    |> ProgramTest.simulateHttpOk "GET" pullStatusRequest ContractFixtures.pullStatus
+                    |> ProgramTest.simulateDomEvent picker ( "toggle", Encode.object [ ( "newState", Encode.string "open" ) ] )
+                    |> ProgramTest.simulateHttpOk "GET" (reviewersRequest "") ContractFixtures.reviewerCandidates
+                    |> ProgramTest.fillIn "reviewer-picker-search" "Search people and teams" "l"
+                    |> ProgramTest.fillIn "reviewer-picker-search" "Search people and teams" "li"
+                    |> ProgramTest.advanceTime 250
+                    -- The pause sends only the latest query.
+                    |> ProgramTest.ensureHttpRequests "GET" (reviewersRequest "l") (List.length >> Expect.equal 0)
+                    |> ProgramTest.simulateHttpOk "GET" (reviewersRequest "li") ContractFixtures.reviewerCandidates
+                    |> ProgramTest.within picker (ProgramTest.clickButton "@linus")
+                    |> ProgramTest.ensureViewHas [ tag "button", containing [ text "Updating…" ] ]
+                    |> ProgramTest.ensureView (picker >> Query.has [ tag "button", containing [ text "@grace" ], disabled True ])
+                    |> ProgramTest.ensureHttpRequest "POST"
+                        "/api/pull/reviewers"
+                        (.body
+                            >> Expect.equal
+                                "{\"url\":\"https://github.com/example/hunker/pull/42\",\"change\":{\"_tag\":\"Request\",\"reviewer\":{\"_tag\":\"User\",\"login\":\"linus\"}}}"
+                        )
+                    |> ProgramTest.simulateHttpOk "POST" "/api/pull/reviewers" ContractFixtures.pullStatusWaiting
+                    -- The answer is the status read afterwards.
+                    |> ProgramTest.ensureViewHas [ text "Review required" ]
+                    |> ProgramTest.clickButton "Withdraw review request from @acme/platform"
+                    |> ProgramTest.ensureHttpRequest "POST"
+                        "/api/pull/reviewers"
+                        (.body >> String.contains "{\"_tag\":\"Withdraw\",\"reviewer\":{\"_tag\":\"Team\",\"slug\":\"acme/platform\"}}" >> Expect.equal True)
+                    |> ProgramTest.simulateHttpResponse "POST"
+                        "/api/pull/reviewers"
+                        (TestHttp.httpResponse
+                            { statusCode = 502
+                            , headers = []
+                            , body = """{"code":"upstream","message":"GitHub refused the request.","retryable":true}"""
+                            }
+                        )
+                    |> ProgramTest.expectViewHas [ text "Could not withdraw the request from @acme/platform: GitHub refused the request." ]
+        , test "lists app reviewers without request actions and hides requests from read-only viewers" <|
+            \() ->
+                startedAt "/example/hunker/pull/42/files/src/greet.ts"
+                    |> ProgramTest.simulateHttpOk "GET" "/api/settings" settingsJson
+                    |> ProgramTest.simulateHttpOk "GET" reviewRequest reviewJson
+                    |> ProgramTest.simulateHttpOk "GET" pullStatusRequest ContractFixtures.pullStatusReadOnly
+                    |> ProgramTest.ensureViewHas [ text "@review-bot" ]
+                    |> ProgramTest.ensureViewHasNot [ class "reviewer-picker-toggle" ]
+                    |> ProgramTest.expectViewHasNot [ attribute (Html.Attributes.attribute "aria-label" "Withdraw review request from @acme/platform") ]
         , test "merges a pull request after a confirming click, pinned to the reviewed head" <|
             \() ->
                 startedAt "/example/hunker/pull/42/files/src/greet.ts"

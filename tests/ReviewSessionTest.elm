@@ -7,7 +7,7 @@ import Hunker.Diff as Diff
 import Hunker.Domain.Activity as Activity
 import Hunker.Domain.FileRole as FileRole
 import Hunker.Domain.Git as Git
-import Hunker.Domain.Landing exposing (Access(..), Approval(..), Landing(..), MergeAction(..), MergeMethod(..), MergeState(..), PullStatus, Readiness(..))
+import Hunker.Domain.Landing exposing (Access(..), Approval(..), Candidate, CandidateSource(..), Landing(..), MergeAction(..), MergeMethod(..), MergeState(..), PullStatus, Readiness(..), Requestable(..), ReviewerChange(..))
 import Hunker.Domain.Navigation as Navigation
 import Hunker.Domain.Review exposing (CommentAnchor(..), CommentSide(..), FileChange, FileStatus(..), ReviewAction(..), ReviewComment)
 import Hunker.Domain.Settings exposing (AnalysisOptions, Feature(..), HighlightModel(..), InlineDiffMode(..), Visibility(..), Whitespace(..))
@@ -20,6 +20,7 @@ import Hunker.Review.FileIndex as FileIndex
 import Hunker.Review.Highlights as Highlights
 import Hunker.Review.Landing as Landing
 import Hunker.Review.Outline as Outline
+import Hunker.Review.ReviewerRequests as ReviewerRequests exposing (Picker(..))
 import Hunker.Review.Session as Session
 import Hunker.Route as Route
 import Hunker.SemanticMove exposing (Endpoint(..))
@@ -517,7 +518,115 @@ suite =
 
                                             _ ->
                                                 Expect.fail "expected the refusal beside the loaded status"
+        , test "only the latest paused search reaches GitHub and settles the picker" <|
+            \() ->
+                withSessions <|
+                    \session _ ->
+                        expectJust "an opened picker" (ReviewerRequests.open (ReviewerRequests.init session)) <|
+                            \( opened, first ) ->
+                                let
+                                    listed =
+                                        ReviewerRequests.searchLoaded first [ grace ] opened
+                                in
+                                case ReviewerRequests.search "l" listed of
+                                    ( typing, stale ) ->
+                                        case ReviewerRequests.search "li" typing of
+                                            ( typed, latest ) ->
+                                                Expect.all
+                                                    [ \_ -> Expect.equal Nothing (ReviewerRequests.open opened |> Maybe.map Tuple.second)
+                                                    , \_ -> Expect.equal Nothing (ReviewerRequests.searchDue stale typed |> Maybe.map Tuple.second)
+                                                    , \_ -> Expect.equal (Just "li") (ReviewerRequests.searchDue latest typed |> Maybe.map Tuple.second)
+                                                    , \_ ->
+                                                        -- Earlier results stay on screen while the search runs.
+                                                        case ReviewerRequests.searchDue latest typed |> Maybe.map (Tuple.first >> ReviewerRequests.picker) of
+                                                            Just (Shown "li" (Success _ [ found ])) ->
+                                                                Expect.equal grace found
+
+                                                            _ ->
+                                                                Expect.fail "expected the earlier results while searching"
+                                                    , \_ ->
+                                                        case
+                                                            typed
+                                                                |> ReviewerRequests.searchLoaded latest [ linus ]
+                                                                |> ReviewerRequests.searchLoaded stale [ grace ]
+                                                                |> ReviewerRequests.picker
+                                                        of
+                                                            Shown "li" (Success _ [ found ]) ->
+                                                                Expect.equal linus found
+
+                                                            _ ->
+                                                                Expect.fail "expected the latest results"
+                                                    , \_ ->
+                                                        typed
+                                                            |> ReviewerRequests.close
+                                                            |> ReviewerRequests.searchLoaded latest [ linus ]
+                                                            |> ReviewerRequests.picker
+                                                            |> Expect.equal Hidden
+                                                    , \_ ->
+                                                        -- Typing can beat the popover's toggle event.
+                                                        ReviewerRequests.close typed
+                                                            |> ReviewerRequests.search "x"
+                                                            |> Tuple.first
+                                                            |> ReviewerRequests.picker
+                                                            |> Expect.equal (Shown "x" NotAsked)
+                                                    ]
+                                                    ()
+        , test "one reviewer change is in flight and a refusal names it" <|
+            \() ->
+                withSessions <|
+                    \session _ ->
+                        let
+                            request =
+                                RequestReview (User "grace")
+                        in
+                        expectJust "a change" (ReviewerRequests.beginChange request (ReviewerRequests.init session)) <|
+                            \( sending, active ) ->
+                                Expect.all
+                                    [ \_ -> Expect.equal Nothing (ReviewerRequests.beginChange (WithdrawRequest (Team "acme/web")) sending |> Maybe.map Tuple.second)
+                                    , \_ ->
+                                        ReviewerRequests.changed active sending
+                                            |> Maybe.map ReviewerRequests.change
+                                            |> Expect.equal (Just (ReviewerRequests.Idle Nothing))
+                                    , \_ ->
+                                        ReviewerRequests.changed active (ReviewerRequests.init session)
+                                            |> Maybe.map ReviewerRequests.change
+                                            |> Expect.equal Nothing
+                                    , \_ ->
+                                        case ReviewerRequests.change (ReviewerRequests.changeFailed active (ApiError.transport "No access") sending) of
+                                            ReviewerRequests.Idle (Just ( failed, error )) ->
+                                                Expect.equal ( request, "No access" ) ( failed, ApiError.message error )
+
+                                            _ ->
+                                                Expect.fail "expected the refused change"
+                                    ]
+                                    ()
+        , test "a status another action answers with retires older checks" <|
+            \() ->
+                withSessions <|
+                    \session _ ->
+                        expectJust "a status check" (Landing.beginStatus (Landing.init session firstPull)) <|
+                            \( loading, stale ) ->
+                                case
+                                    Landing.replaceStatus (withMerge Merged) loading
+                                        |> Landing.statusLoaded stale openStatus
+                                        |> Landing.status
+                                of
+                                    Success _ status ->
+                                        Expect.equal Merged status.merge
+
+                                    _ ->
+                                        Expect.fail "expected the replaced status"
         ]
+
+
+grace : Candidate
+grace =
+    { reviewer = User "grace", title = Just "Grace Hopper", source = Suggested }
+
+
+linus : Candidate
+linus =
+    { reviewer = User "linus", title = Nothing, source = Match }
 
 
 expectJust : String -> Maybe a -> (a -> Expectation) -> Expectation

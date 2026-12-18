@@ -2307,6 +2307,101 @@ test("filters resolved threads and jumps to my reply from the keyboard", async (
   ]);
 });
 
+test("requests a reviewer from the native picker on a phone", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.route("**/api/diff?**", (route) =>
+    fulfillJson(route, reviewResponse),
+  );
+  await mockReviewAnalysis(page);
+  const status = (requested: string[]) => ({
+    merge: {
+      _tag: "Open",
+      readiness: { _tag: "Ready" },
+      landing: { _tag: "Merge", methods: ["SQUASH"] },
+    },
+    access: "Write",
+    reviewers: [
+      { name: { _tag: "User", login: "ada" }, state: "Approved" },
+      ...requested.map((login) => ({
+        name: { _tag: "User", login },
+        state: "Requested",
+      })),
+    ],
+    approval: { _tag: "Allowed" },
+    stack: { trunk: "main", pulls: [] },
+  });
+  await page.route("**/api/pull/status?**", (route) =>
+    fulfillJson(route, status([])),
+  );
+  const changes: unknown[] = [];
+  await page.route("**/api/pull/reviewers**", (route) => {
+    if (route.request().method() === "POST") {
+      changes.push(route.request().postDataJSON());
+      return fulfillJson(route, status(["linus-with-a-rather-long-login"]));
+    }
+    return fulfillJson(route, {
+      candidates: [
+        {
+          reviewer: { _tag: "User", login: "linus-with-a-rather-long-login" },
+          title: "Linus Torvalds the Second of Many Names",
+          source: "Suggested",
+        },
+        {
+          reviewer: { _tag: "Team", slug: "example/platform" },
+          title: null,
+          source: "YourTeam",
+        },
+      ],
+    });
+  });
+  await page.goto("/example/hunker/pull/42/files/src/other.ts");
+  const toggle = page.getByRole("button", { name: "Request", exact: true });
+  await toggle.click();
+  const picker = page.locator("#reviewer-picker");
+  await expect(picker).toBeVisible();
+  // The browser focuses the search field when the popover opens.
+  await expect(page.locator("#reviewer-picker-search")).toBeFocused();
+  await expect(picker.locator(".reviewer-candidate")).toHaveCount(2);
+  const box = await picker.boundingBox();
+  expect(box).not.toBeNull();
+  expect((box?.x ?? -1) >= 0 && (box?.x ?? 0) + (box?.width ?? 0) <= 390).toBe(
+    true,
+  );
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+  await page.keyboard.press("Enter");
+  await expect
+    .poll(() => changes)
+    .toEqual([
+      {
+        url: "https://github.com/example/hunker/pull/42",
+        change: {
+          _tag: "Request",
+          reviewer: { _tag: "User", login: "linus-with-a-rather-long-login" },
+        },
+      },
+    ]);
+  // A requested reviewer leaves the picker and joins the header.
+  await expect(picker.locator(".reviewer-candidate")).toHaveCount(1);
+  await expect(
+    page.getByRole("button", {
+      name: "Withdraw review request from @linus-with-a-rather-long-login",
+    }),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(picker).toBeHidden();
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+});
+
 test("navigates unresolved conversations, resolves once and reopens in place", async ({
   page,
 }) => {

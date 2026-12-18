@@ -26,7 +26,7 @@ import Hunker.Domain.Activity as Activity
 import Hunker.Domain.Definition as Definition
 import Hunker.Domain.FileRole as FileRole
 import Hunker.Domain.Git as Git
-import Hunker.Domain.Landing exposing (MergeAction, MergeMethod, PullStatus)
+import Hunker.Domain.Landing exposing (Candidate, MergeAction, MergeMethod, PullStatus, ReviewerChange)
 import Hunker.Domain.Navigation as Navigation
 import Hunker.Domain.Review exposing (AnalysisSnapshot, CommentAnchor(..), FileChange, FullFile, HeadFreshness(..), PullCommit, ReviewAction, ReviewComment, ReviewDocument, ReviewSource(..), Revision(..))
 import Hunker.Domain.Settings as Settings exposing (Change, Feature(..), ReviewScope(..), Settings, ViewMode(..), Visibility(..), Whitespace(..))
@@ -41,6 +41,7 @@ import Hunker.Review.FileIndex as FileIndex
 import Hunker.Review.Highlights as Highlights
 import Hunker.Review.Landing as Landing
 import Hunker.Review.Outline as Outline
+import Hunker.Review.ReviewerRequests as ReviewerRequests
 import Hunker.Review.Session as Session
 import Hunker.Review.View.Collaboration as CollaborationView
 import Hunker.Review.View.Conversation as Conversation
@@ -214,6 +215,14 @@ type ReadyMsg
     | SubmittedLanding MergeAction
     | LandingSucceeded Landing.Request PullStatus
     | LandingFailed Landing.Request ApiError
+    | ToggledReviewerPicker Bool
+    | ChangedReviewerQuery String
+    | ReviewerSearchDue ReviewerRequests.SearchRequest
+    | ReviewerCandidatesLoaded ReviewerRequests.SearchRequest (List Candidate)
+    | ReviewerCandidatesFailed ReviewerRequests.SearchRequest ApiError
+    | SubmittedReviewerChange ReviewerChange
+    | ReviewerChangeSucceeded ReviewerRequests.ChangeRequest PullStatus
+    | ReviewerChangeFailed ReviewerRequests.ChangeRequest ApiError
 
 
 {-| A cached review has no route, focus, or outstanding actions. Its file
@@ -1338,6 +1347,65 @@ updateReady settings msg ready model =
         LandingFailed request error ->
             mapPull (Collaboration.mapLanding (Landing.landingFailed request error))
 
+        ToggledReviewerPicker True ->
+            startPull
+                (Collaboration.startReviewerRequests ReviewerRequests.open
+                    >> Maybe.map (\( next, request ) -> ( next, searchReviewers (Collaboration.pull next) request "" ))
+                )
+
+        ToggledReviewerPicker False ->
+            mapPull (Collaboration.mapReviewerRequests ReviewerRequests.close)
+
+        ChangedReviewerQuery query ->
+            startPull
+                (Collaboration.startReviewerRequests (ReviewerRequests.search query >> Just)
+                    >> Maybe.map (Tuple.mapSecond (\request -> Effect.After reviewerSearchPause (ReadyMsg (ReviewerSearchDue request))))
+                )
+
+        ReviewerSearchDue request ->
+            startPull
+                (\collaboration ->
+                    Collaboration.startReviewerRequests (ReviewerRequests.searchDue request) collaboration
+                        |> Maybe.map (Tuple.mapSecond (searchReviewers (Collaboration.pull collaboration) request))
+                )
+
+        ReviewerCandidatesLoaded request candidates ->
+            mapPull (Collaboration.mapReviewerRequests (ReviewerRequests.searchLoaded request candidates))
+
+        ReviewerCandidatesFailed request error ->
+            mapPull (Collaboration.mapReviewerRequests (ReviewerRequests.searchFailed request error))
+
+        SubmittedReviewerChange change ->
+            startPull
+                (\collaboration ->
+                    Collaboration.startReviewerRequests (ReviewerRequests.beginChange change) collaboration
+                        |> Maybe.map
+                            (Tuple.mapSecond
+                                (\request ->
+                                    Api.changeReviewers (Collaboration.pull collaboration)
+                                        change
+                                        (ReadyMsg << ReviewerChangeSucceeded request)
+                                        (ReadyMsg << ReviewerChangeFailed request)
+                                )
+                            )
+                )
+
+        ReviewerChangeSucceeded request status ->
+            mapPull
+                (\collaboration ->
+                    case ReviewerRequests.changed request (Collaboration.reviewerRequests collaboration) of
+                        Just settled ->
+                            collaboration
+                                |> Collaboration.mapReviewerRequests (always settled)
+                                |> Collaboration.mapLanding (Landing.replaceStatus status)
+
+                        Nothing ->
+                            collaboration
+                )
+
+        ReviewerChangeFailed request error ->
+            mapPull (Collaboration.mapReviewerRequests (ReviewerRequests.changeFailed request error))
+
         ReviewSubmitted request accepted ->
             case ready.kind of
                 PullReview collaboration ->
@@ -2216,6 +2284,21 @@ revisionEffect ready =
             Effect.none
 
 
+{-| How long typing must pause before the picker searches GitHub.
+-}
+reviewerSearchPause : Float
+reviewerSearchPause =
+    250
+
+
+searchReviewers : Route.PullRequestRef -> ReviewerRequests.SearchRequest -> String -> Effect Msg
+searchReviewers pull request query =
+    Api.fetchReviewerCandidates pull
+        query
+        (ReadyMsg << ReviewerCandidatesLoaded request)
+        (ReadyMsg << ReviewerCandidatesFailed request)
+
+
 {-| Reads whether and how the pull request can land, and its stack. It runs
 with the revision poll, so a check that passes on GitHub shows up here.
 -}
@@ -2424,7 +2507,7 @@ reviewHeader settings reviewLocation ready =
                     text ""
             , case ready.kind of
                 PullReview collaboration ->
-                    LandingView.reviewers (Collaboration.landing collaboration)
+                    LandingView.reviewers reviewerActions (Collaboration.reviewerRequests collaboration) (Collaboration.landing collaboration)
 
                 ChangeReview ->
                     text ""
@@ -2511,6 +2594,14 @@ reviewHeader settings reviewLocation ready =
             ChangeReview ->
                 text ""
         ]
+
+
+reviewerActions : LandingView.ReviewerActions Msg
+reviewerActions =
+    { togglePicker = ReadyMsg << ToggledReviewerPicker
+    , search = ReadyMsg << ChangedReviewerQuery
+    , change = ReadyMsg << SubmittedReviewerChange
+    }
 
 
 landingActions : LandingView.Actions Msg

@@ -37,6 +37,10 @@ type Icon
     | ArrowDown
     | SidebarCollapse
     | SidebarExpand
+    | X
+    | Sync
+    | Person
+    | People
 
 
 view : Icon -> Html msg
@@ -138,6 +142,18 @@ name icon =
 
         Gear ->
             "gear"
+
+        X ->
+            "x"
+
+        Sync ->
+            "sync"
+
+        Person ->
+            "person"
+
+        People ->
+            "people"
 
         LinkExternal ->
             "link-external"

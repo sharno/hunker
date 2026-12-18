@@ -15,10 +15,11 @@ use crate::{
     error::{AppError, AppResult},
     file_role::FileRole,
     github::{
-        Access, Approval, ApprovalBlock, Blocker, CommentAnchor, CommentSide, Landing, MergeMethod,
-        MergeState, PullNumber, PullRequestState, PullRequestStatus, PullReviewer, PullStage,
-        PullStatus, PullsPage, Readiness, RepositoryPullRequest, RepositoryPullsPage,
-        ReviewComment, ReviewRequests, ReviewerName, ReviewerState, Stack, StackEntry,
+        Access, Approval, ApprovalBlock, Blocker, Bot, Candidate, CandidateSource, Candidates,
+        CommentAnchor, CommentSide, Landing, MergeMethod, MergeState, PullNumber, PullRequestState,
+        PullRequestStatus, PullReviewer, PullStage, PullStatus, PullsPage, Readiness,
+        RepositoryPullRequest, RepositoryPullsPage, Requestable, ReviewComment, ReviewRequests,
+        ReviewerName, ReviewerState, Stack, StackEntry, TeamSlug,
         activity::{Activity, Check, Detail, Event, ViewResult, ViewState, ViewedFile},
         review_requests::{Account, Ci, Repository, RequestedPull, Reviewer, Round, Summary},
         reviews::ThreadStatus,
@@ -196,6 +197,33 @@ const FIXTURES: &[Fixture] = &[
             },
             landing: Landing::Unavailable,
         }))
+    }),
+    ("reviewerCandidates", || {
+        json(&Candidates {
+            candidates: vec![
+                Candidate {
+                    reviewer: Requestable::User {
+                        login: "grace".to_owned(),
+                    },
+                    title: Some("Grace Hopper".to_owned()),
+                    source: CandidateSource::Suggested,
+                },
+                Candidate {
+                    reviewer: Requestable::User {
+                        login: "linus".to_owned(),
+                    },
+                    title: None,
+                    source: CandidateSource::Match,
+                },
+                Candidate {
+                    reviewer: Requestable::Team {
+                        slug: TeamSlug::try_from("acme/web".to_owned()).expect("a team slug"),
+                    },
+                    title: Some("Web Team".to_owned()),
+                    source: CandidateSource::YourTeam,
+                },
+            ],
+        })
     }),
     ("pullStatusClosed", || {
         json(&PullStatus {
@@ -532,8 +560,10 @@ fn revision_behind() -> RevisionResponse {
 }
 
 fn pull_status(merge: MergeState) -> PullStatus {
-    let user = |login: &str| ReviewerName::User {
-        login: login.to_owned(),
+    let user = |login: &str| {
+        ReviewerName::Requestable(Requestable::User {
+            login: login.to_owned(),
+        })
     };
     PullStatus {
         merge,
@@ -552,9 +582,15 @@ fn pull_status(merge: MergeState) -> PullStatus {
                 state: ReviewerState::Commented,
             },
             PullReviewer {
-                name: ReviewerName::Team {
-                    name: "platform".to_owned(),
-                },
+                name: ReviewerName::Bot(Bot {
+                    login: "review-bot".to_owned(),
+                }),
+                state: ReviewerState::Commented,
+            },
+            PullReviewer {
+                name: ReviewerName::Requestable(Requestable::Team {
+                    slug: TeamSlug::try_from("acme/platform".to_owned()).expect("a team slug"),
+                }),
                 state: ReviewerState::Requested,
             },
             PullReviewer {

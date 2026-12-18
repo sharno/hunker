@@ -7,7 +7,7 @@ import Hunker.Domain.Activity as Activity
 import Hunker.Domain.Definition as Definition
 import Hunker.Domain.FileRole as FileRole
 import Hunker.Domain.Git as Git
-import Hunker.Domain.Landing as Landing exposing (Access(..), Approval(..), ApprovalBlock(..), Blocker(..), Landing(..), MergeMethod(..), MergeState(..), Readiness(..), ReviewerName(..), ReviewerState(..))
+import Hunker.Domain.Landing as Landing exposing (Access(..), Approval(..), ApprovalBlock(..), Blocker(..), CandidateSource(..), Landing(..), MergeMethod(..), MergeState(..), Readiness(..), Requestable(..), ReviewerChange(..), ReviewerName(..), ReviewerState(..))
 import Hunker.Domain.Repository as Repository exposing (PullRequestState(..), SearchMode(..))
 import Hunker.Domain.Review as Review exposing (MovedBlock)
 import Hunker.Domain.ReviewRequests as Requests
@@ -526,7 +526,7 @@ suite =
                                     Expect.equal
                                         ( Write
                                         , ApprovalAllowed
-                                        , [ ( User "ada", Approved ), ( User "grace", RequestedChanges ), ( User "linus", Commented ), ( Team "platform", Requested ), ( User "ken", Dismissed ) ]
+                                        , [ ( Requestable (User "ada"), Approved ), ( Requestable (User "grace"), RequestedChanges ), ( Requestable (User "linus"), Commented ), ( Bot "review-bot", Commented ), ( Requestable (Team "acme/platform"), Requested ), ( Requestable (User "ken"), Dismissed ) ]
                                         )
                                         ( status.access, status.approval, List.map (\reviewer -> ( reviewer.name, reviewer.state )) status.reviewers )
                         , \_ ->
@@ -539,6 +539,27 @@ suite =
                         , \_ -> expectDecodes Landing.pullStatusDecoder ContractFixtures.pullStatusQueued (.approval >> Expect.equal (ApprovalUnavailable InMergeQueue))
                         , \_ -> expectDecodes Landing.pullStatusDecoder ContractFixtures.pullStatusMerged (.approval >> Expect.equal (ApprovalUnavailable AlreadyMerged))
                         , \_ -> expectDecodes Landing.pullStatusDecoder ContractFixtures.pullStatusClosed (.approval >> Expect.equal (ApprovalUnavailable AlreadyClosed))
+                        ]
+                        ()
+            , test "decodes reviewer candidates and encodes reviewer changes" <|
+                \() ->
+                    Expect.all
+                        [ \_ ->
+                            expectDecodes Landing.candidatesDecoder ContractFixtures.reviewerCandidates <|
+                                List.map (\candidate -> ( candidate.reviewer, candidate.title, candidate.source ))
+                                    >> Expect.equal
+                                        [ ( User "grace", Just "Grace Hopper", Suggested )
+                                        , ( User "linus", Nothing, Match )
+                                        , ( Team "acme/web", Just "Web Team", YourTeam )
+                                        ]
+                        , \_ ->
+                            Landing.encodeReviewerChange (WithdrawRequest (Team "acme/web"))
+                                |> Encode.encode 0
+                                |> Expect.equal """{"_tag":"Withdraw","reviewer":{"_tag":"Team","slug":"acme/web"}}"""
+                        , \_ ->
+                            Landing.encodeReviewerChange (RequestReview (User "grace"))
+                                |> Encode.encode 0
+                                |> Expect.equal """{"_tag":"Request","reviewer":{"_tag":"User","login":"grace"}}"""
                         ]
                         ()
             , test "decodes pull request commits with optional author details" <|

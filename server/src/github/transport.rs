@@ -131,6 +131,13 @@ impl GitHub {
             .await
     }
 
+    /// Sends a DELETE with a JSON body and ignores the answer.
+    pub(super) async fn delete<B: Serialize + ?Sized>(&self, url: &str, body: &B) -> AppResult<()> {
+        self.request_with_json(Method::DELETE, url, JSON, body)
+            .await
+            .map(drop)
+    }
+
     /// Runs one GraphQL operation. GitHub answers refusals with HTTP 200 and an
     /// `errors` list; the first error's message reaches the user, so a refused
     /// merge says why.

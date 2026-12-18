@@ -1,6 +1,7 @@
 module Hunker.Api exposing
     ( FileRequest
     , InlineComment
+    , changeReviewers
     , checkRevision
     , checkUpdates
     , cloneRepository
@@ -19,6 +20,7 @@ module Hunker.Api exposing
     , fetchReview
     , fetchReviewComments
     , fetchReviewRequests
+    , fetchReviewerCandidates
     , generateHighlights
     , installUpdate
     , land
@@ -42,7 +44,7 @@ import Hunker.Diff as Diff
 import Hunker.Domain.Activity as Activity exposing (Resolution(..))
 import Hunker.Domain.Definition as Definition
 import Hunker.Domain.Git as Git exposing (BranchName, Oid, RepositoryId)
-import Hunker.Domain.Landing as Landing exposing (MergeAction, PullStatus)
+import Hunker.Domain.Landing as Landing exposing (Candidate, MergeAction, PullStatus, ReviewerChange)
 import Hunker.Domain.Repository as Repository exposing (PullRequestState, RepositoryRoot, SearchMode)
 import Hunker.Domain.Review as Review exposing (ReviewAction, ReviewRevision)
 import Hunker.Domain.ReviewRequests as ReviewRequests
@@ -450,5 +452,25 @@ land pull headOid action =
         [ ( "url", Encode.string (Route.pullRequestUrl pull) )
         , ( "headOid", Encode.string (Git.oidToString headOid) )
         , ( "action", Landing.encodeAction action )
+        ]
+        Landing.pullStatusDecoder
+
+
+{-| People and teams the viewer may ask to review. An empty query lists
+GitHub's suggestions and the viewer's teams.
+-}
+fetchReviewerCandidates : PullRequestRef -> String -> (List Candidate -> msg) -> (ApiError -> msg) -> Effect msg
+fetchReviewerCandidates pull query =
+    get [ "pull", "reviewers" ] [ pullParameter pull, string "query" query ] Landing.candidatesDecoder
+
+
+{-| Requests or withdraws a review; the answer is the status read afterwards.
+-}
+changeReviewers : PullRequestRef -> ReviewerChange -> (PullStatus -> msg) -> (ApiError -> msg) -> Effect msg
+changeReviewers pull change =
+    send Post
+        [ "pull", "reviewers" ]
+        [ ( "url", Encode.string (Route.pullRequestUrl pull) )
+        , ( "change", Landing.encodeReviewerChange change )
         ]
         Landing.pullStatusDecoder

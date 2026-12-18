@@ -14,6 +14,7 @@ module Hunker.Review.Landing exposing
     , landed
     , landingAction
     , landingFailed
+    , replaceStatus
     , snapshot
     , status
     , statusFailed
@@ -281,6 +282,18 @@ landed request value ((Model details) as model) =
 
         Confirming _ ->
             model
+
+
+{-| Shows a status another action answered with, such as a reviewer request.
+It retires every check started before it.
+-}
+replaceStatus : PullStatus -> Model -> Model
+replaceStatus value (Model details) =
+    let
+        checks =
+            details.checks + 1
+    in
+    Model { details | checks = checks, status = Success (StatusRequest details.session checks) value }
 
 
 landingFailed : Request -> ApiError -> Model -> Model

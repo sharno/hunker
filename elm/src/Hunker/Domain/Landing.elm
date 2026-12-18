@@ -3,6 +3,8 @@ module Hunker.Domain.Landing exposing
     , Approval(..)
     , ApprovalBlock(..)
     , Blocker(..)
+    , Candidate
+    , CandidateSource(..)
     , Landing(..)
     , MergeAction(..)
     , MergeMethod(..)
@@ -10,16 +12,21 @@ module Hunker.Domain.Landing exposing
     , Methods
     , PullStatus
     , Readiness(..)
+    , Requestable(..)
     , Reviewer
+    , ReviewerChange(..)
     , ReviewerName(..)
     , ReviewerState(..)
     , Stack
     , StackEntry
     , Stage(..)
+    , candidatesDecoder
     , encodeAction
+    , encodeReviewerChange
     , methodLabel
     , methodToString
     , pullStatusDecoder
+    , requestableLabel
     )
 
 {-| Whether and how a pull request can land, and the stack it sits in, as the
@@ -71,9 +78,50 @@ type Access
     | ReadOnly
 
 
+{-| An app reviewer is listed only: GitHub requests apps apart from people.
+-}
 type ReviewerName
+    = Requestable Requestable
+    | Bot String
+
+
+{-| An account GitHub can ask for a review. A team is its `org/team` slug.
+-}
+type Requestable
     = User String
     | Team String
+
+
+requestableLabel : Requestable -> String
+requestableLabel reviewer =
+    case reviewer of
+        User login ->
+            "@" ++ login
+
+        Team slug ->
+            "@" ++ slug
+
+
+{-| Requesting someone who already reviewed asks them again.
+-}
+type ReviewerChange
+    = RequestReview Requestable
+    | WithdrawRequest Requestable
+
+
+type CandidateSource
+    = Suggested
+    | YourTeam
+    | Match
+
+
+{-| Someone the viewer may ask; `title` is a full or team display name.
+-}
+type alias Candidate =
+    { reviewer : Requestable
+    , title : Maybe String
+    , source : CandidateSource
+    }
 
 
 {-| A reviewer's latest stance; a re-requested reviewer is `Requested`.
@@ -254,8 +302,9 @@ reviewerDecoder =
         (Decode.field "name"
             (Hunker.Decode.tagged "_tag"
                 "reviewer"
-                [ ( "User", Decode.map User (Decode.field "login" Decode.string) )
-                , ( "Team", Decode.map Team (Decode.field "name" Decode.string) )
+                [ ( "User", Decode.map (Requestable << User) (Decode.field "login" Decode.string) )
+                , ( "Team", Decode.map (Requestable << Team) (Decode.field "slug" Decode.string) )
+                , ( "Bot", Decode.map Bot (Decode.field "login" Decode.string) )
                 ]
             )
         )
@@ -269,6 +318,54 @@ reviewerDecoder =
                 ]
             )
         )
+
+
+requestableDecoder : Decoder Requestable
+requestableDecoder =
+    Hunker.Decode.tagged "_tag"
+        "requestable reviewer"
+        [ ( "User", Decode.map User (Decode.field "login" Decode.string) )
+        , ( "Team", Decode.map Team (Decode.field "slug" Decode.string) )
+        ]
+
+
+candidatesDecoder : Decoder (List Candidate)
+candidatesDecoder =
+    Decode.field "candidates"
+        (Decode.list
+            (Decode.map3 Candidate
+                (Decode.field "reviewer" requestableDecoder)
+                (Decode.field "title" (Decode.nullable Decode.string))
+                (Decode.field "source"
+                    (Hunker.Decode.enum "candidate source"
+                        [ ( "Suggested", Suggested )
+                        , ( "YourTeam", YourTeam )
+                        , ( "Match", Match )
+                        ]
+                    )
+                )
+            )
+        )
+
+
+encodeRequestable : Requestable -> Encode.Value
+encodeRequestable reviewer =
+    case reviewer of
+        User login ->
+            Encode.object [ ( "_tag", Encode.string "User" ), ( "login", Encode.string login ) ]
+
+        Team slug ->
+            Encode.object [ ( "_tag", Encode.string "Team" ), ( "slug", Encode.string slug ) ]
+
+
+encodeReviewerChange : ReviewerChange -> Encode.Value
+encodeReviewerChange change =
+    case change of
+        RequestReview reviewer ->
+            Encode.object [ ( "_tag", Encode.string "Request" ), ( "reviewer", encodeRequestable reviewer ) ]
+
+        WithdrawRequest reviewer ->
+            Encode.object [ ( "_tag", Encode.string "Withdraw" ), ( "reviewer", encodeRequestable reviewer ) ]
 
 
 approvalDecoder : Decoder Approval

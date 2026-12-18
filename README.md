@@ -158,6 +158,10 @@ It assumes the default port, 5173; edit the URL if you run Hunker elsewhere.
   reviews, requested changes, failing or running checks, or a branch rule.
   **Approve** is disabled with a reason when approving can't change anything:
   the PR is merged, closed, queued, yours, or you already approved its head.
+- **Request** in the reviewers row opens a picker with GitHub's suggestions and
+  your teams; type to search people and teams, then click or press Enter to ask
+  for a review. Each reviewer has a button to withdraw a pending request or ask
+  again after they reviewed.
 - Stacked PRs: a PR whose base is another open PR's branch shows the whole
   stack, down to the branch it lands on, with links to switch between them
 - Local clones: reviews read diffs from your checkout when one exists and fall

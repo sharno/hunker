@@ -51,6 +51,7 @@ module Hunker.Review.Collaboration exposing
     , isThreadCollapsed
     , landing
     , mapLanding
+    , mapReviewerRequests
     , matchingThreads
     , noFileState
     , openInline
@@ -68,6 +69,7 @@ module Hunker.Review.Collaboration exposing
     , reviewFailed
     , reviewLoaded
     , reviewRequestAction
+    , reviewerRequests
     , revision
     , revisionFailed
     , revisionLoaded
@@ -75,6 +77,7 @@ module Hunker.Review.Collaboration exposing
     , setThreadFilter
     , snapshot
     , startLanding
+    , startReviewerRequests
     , submitInline
     , threadFilter
     , threadsAt
@@ -101,6 +104,7 @@ import Hunker.Domain.Activity exposing (Activity, Resolution(..))
 import Hunker.Domain.Review exposing (CommentAnchor(..), CommentSide(..), PullCommit, ReviewAction(..), ReviewComment, Revision)
 import Hunker.Remote exposing (Remote(..))
 import Hunker.Review.Landing as Landing
+import Hunker.Review.ReviewerRequests as ReviewerRequests
 import Hunker.Review.Session as Session
 import Hunker.Route exposing (PullRequestRef)
 import Hunker.Target as Target
@@ -122,6 +126,7 @@ type alias Details =
     , files : Dict String FileState
     , review : ReviewDraft
     , landing : Landing.Model
+    , reviewers : ReviewerRequests.Model
     }
 
 
@@ -253,6 +258,7 @@ init sessionId pullRequest =
         , files = Dict.empty
         , review = DraftingReview "" Nothing
         , landing = Landing.init sessionId pullRequest
+        , reviewers = ReviewerRequests.init sessionId
         }
 
 
@@ -385,7 +391,7 @@ settle requested result current =
 
 snapshot : Model -> Model
 snapshot (Model details) =
-    Model { details | activity = snapshotRead details.activity, commits = snapshotRead details.commits, comments = snapshotRead details.comments, revision = snapshotRead details.revision, landing = Landing.snapshot details.landing }
+    Model { details | activity = snapshotRead details.activity, commits = snapshotRead details.commits, comments = snapshotRead details.comments, revision = snapshotRead details.revision, landing = Landing.snapshot details.landing, reviewers = ReviewerRequests.init details.session }
 
 
 {-| Unsent edits may be restored on a warm visit. Sending a write twice
@@ -467,13 +473,21 @@ work (Model details) =
 
                 Landing.Confirming _ ->
                     Editing
+
+        reviewerWork =
+            case ReviewerRequests.change details.reviewers of
+                ReviewerRequests.Idle _ ->
+                    Idle
+
+                ReviewerRequests.Sending _ ->
+                    Sending
     in
     case details.review of
         SubmittingReview _ _ ->
             Sending
 
         DraftingReview body _ ->
-            Dict.foldl (\_ file -> combine (fileWork file)) (combine (draft body) landingWork) details.files
+            Dict.foldl (\_ file -> combine (fileWork file)) (combine (draft body) (combine landingWork reviewerWork)) details.files
 
 
 
@@ -488,6 +502,22 @@ landing (Model details) =
 mapLanding : (Landing.Model -> Landing.Model) -> Model -> Model
 mapLanding transform (Model details) =
     Model { details | landing = transform details.landing }
+
+
+reviewerRequests : Model -> ReviewerRequests.Model
+reviewerRequests (Model details) =
+    details.reviewers
+
+
+mapReviewerRequests : (ReviewerRequests.Model -> ReviewerRequests.Model) -> Model -> Model
+mapReviewerRequests transform (Model details) =
+    Model { details | reviewers = transform details.reviewers }
+
+
+startReviewerRequests : (ReviewerRequests.Model -> Maybe ( ReviewerRequests.Model, start )) -> Model -> Maybe ( Model, start )
+startReviewerRequests start (Model details) =
+    start details.reviewers
+        |> Maybe.map (Tuple.mapFirst (\next -> Model { details | reviewers = next }))
 
 
 startLanding : (Landing.Model -> Maybe ( Landing.Model, start )) -> Model -> Maybe ( Model, start )

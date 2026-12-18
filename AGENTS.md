@@ -172,6 +172,11 @@
 - `Effect.ScrollIntoView` stops aligning once the page is no longer where it
   left it, so a newer jump or the reader's own scroll wins. Two jumps in flight
   must never pull the page back and forth.
+- `Hunker.Review.ReviewerRequests` owns the reviewer picker and the one request
+  change in flight. Searches are numbered and sent after a typing pause; a
+  change answers with the pull status, which `Landing.replaceStatus` shows.
+  Requests take users and `org/team` slugs only; app reviewers are listed
+  without actions.
 - Render GitHub Markdown with sanitization enabled. Resolved threads are tagged
   and collapsed by default.
 - Cross-file move annotations use one stable identity with distinct source and
