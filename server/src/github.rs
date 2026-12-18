@@ -17,7 +17,8 @@ pub mod reviews;
 mod transport;
 
 pub use landing::{
-    Landing, MergeAction, MergeMethod, MergeState, PullStage, PullStatus, Readiness, Stack,
+    Access, Approval, ApprovalBlock, Blocker, Landing, MergeAction, MergeMethod, MergeState,
+    PullStage, PullStatus, Readiness, Reviewer as PullReviewer, ReviewerName, ReviewerState, Stack,
     StackEntry,
 };
 pub use repository::{

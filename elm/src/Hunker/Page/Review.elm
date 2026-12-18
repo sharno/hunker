@@ -1344,7 +1344,16 @@ updateReady settings msg ready model =
                     case Collaboration.reviewDraft collaboration of
                         Collaboration.SubmittingReview active _ ->
                             if active == request then
-                                withoutChanges (reloadActivity ready (Collaboration.reviewLoaded request accepted collaboration) model)
+                                let
+                                    -- The review changes who approved and whether approving
+                                    -- still means anything, so the merge box is read again.
+                                    ( reviewed, activity ) =
+                                        beginActivity ready (Collaboration.reviewLoaded request accepted collaboration)
+
+                                    ( checked, landing ) =
+                                        checkLanding reviewed
+                                in
+                                withoutChanges ( { model | review = ReviewReady checked }, Effect.batch [ activity, landing ] )
 
                             else
                                 unchanged model
@@ -2397,10 +2406,25 @@ reviewHeader settings reviewLocation ready =
                 , backingBadge ready.document
                 ]
             , h1 [] [ text ready.document.title ]
-            , p [] (changeSummary reviewLocation ready.document)
+            , p []
+                ((case ready.kind of
+                    PullReview collaboration ->
+                        LandingView.state (Collaboration.landing collaboration)
+
+                    ChangeReview ->
+                        text ""
+                 )
+                    :: changeSummary reviewLocation ready.document
+                )
             , case ready.kind of
                 PullReview collaboration ->
                     LandingView.stack (stackPath reviewLocation) (Collaboration.pull collaboration).number (Collaboration.landing collaboration)
+
+                ChangeReview ->
+                    text ""
+            , case ready.kind of
+                PullReview collaboration ->
+                    LandingView.reviewers (Collaboration.landing collaboration)
 
                 ChangeReview ->
                     text ""

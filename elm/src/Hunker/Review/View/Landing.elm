@@ -1,13 +1,14 @@
-module Hunker.Review.View.Landing exposing (Actions, controls, stack)
+module Hunker.Review.View.Landing exposing (Actions, approvalBlock, controls, reviewers, stack, state)
 
-{-| The merge box and the stack switcher of a pull-request review.
+{-| The merge box, the state pill, the reviewers and the stack switcher of a
+pull-request review.
 -}
 
 import Html exposing (Html, a, button, code, div, li, nav, ol, option, select, span, strong, text)
 import Html.Attributes exposing (attribute, class, classList, disabled, href, selected, title, type_, value)
 import Html.Events exposing (on, onClick)
 import Hunker.ApiError as ApiError
-import Hunker.Domain.Landing as Landing exposing (Landing(..), MergeAction(..), MergeMethod, MergeState(..), Methods, Readiness(..), StackEntry, Stage(..))
+import Hunker.Domain.Landing as Landing exposing (Access(..), Approval(..), ApprovalBlock(..), Blocker(..), Landing(..), MergeAction(..), MergeMethod, MergeState(..), Methods, PullStatus, Readiness(..), Reviewer, ReviewerName(..), ReviewerState(..), StackEntry, Stage(..))
 import Hunker.Remote exposing (Remote(..))
 import Hunker.Review.Landing as ReviewLanding exposing (Action(..))
 import Hunker.View.Icon as Icon
@@ -71,6 +72,141 @@ stackEntry pullPath current entry =
         ]
 
 
+loaded : ReviewLanding.Model -> Maybe PullStatus
+loaded model =
+    case ReviewLanding.status model of
+        Success _ status ->
+            Just status
+
+        Loading _ ->
+            Nothing
+
+        NotAsked ->
+            Nothing
+
+        Failure _ _ ->
+            Nothing
+
+
+{-| GitHub's state pill: open, draft, merged or closed. A queued or
+auto-merging pull request is still open.
+-}
+state : ReviewLanding.Model -> Html msg
+state model =
+    case Maybe.map .merge (loaded model) of
+        Just Merged ->
+            pill "is-merged" Icon.Merge "Merged"
+
+        Just Closed ->
+            pill "is-closed" Icon.PullRequest "Closed"
+
+        Just Draft ->
+            pill "is-draft" Icon.PullRequest "Draft"
+
+        Just (Queued _) ->
+            pill "is-open" Icon.PullRequest "Open"
+
+        Just (AutoMergeEnabled _) ->
+            pill "is-open" Icon.PullRequest "Open"
+
+        Just (Open _ _) ->
+            pill "is-open" Icon.PullRequest "Open"
+
+        Nothing ->
+            text ""
+
+
+pill : String -> Icon.Icon -> String -> Html msg
+pill kind icon label =
+    span [ class ("pull-state " ++ kind) ] [ Icon.view icon, text label ]
+
+
+{-| Who approved, asked for changes or commented, and who is asked to review.
+-}
+reviewers : ReviewLanding.Model -> Html msg
+reviewers model =
+    case Maybe.map .reviewers (loaded model) of
+        Just ((_ :: _) as all) ->
+            div [ class "pull-reviewers", attribute "aria-label" "Reviewers" ]
+                (span [ class "pull-reviewers-label" ] [ text "Reviewers" ] :: List.map reviewer all)
+
+        Just [] ->
+            text ""
+
+        Nothing ->
+            text ""
+
+
+reviewer : Reviewer -> Html msg
+reviewer item =
+    let
+        name =
+            case item.name of
+                User login ->
+                    "@" ++ login
+
+                Team team ->
+                    team
+
+        ( kind, icon, stance ) =
+            case item.state of
+                Approved ->
+                    ( "is-approved", Just Icon.Check, "approved" )
+
+                RequestedChanges ->
+                    ( "is-changes", Just Icon.Diff, "requested changes" )
+
+                Commented ->
+                    ( "is-commented", Just Icon.Discussion, "commented" )
+
+                Requested ->
+                    ( "is-requested", Nothing, "review requested" )
+
+                Dismissed ->
+                    ( "is-dismissed", Nothing, "review dismissed" )
+    in
+    span [ class ("pull-reviewer " ++ kind), title (name ++ " " ++ stance) ]
+        [ case icon of
+            Just glyph ->
+                Icon.view glyph
+
+            Nothing ->
+                span [ class "pull-reviewer-dot", attribute "aria-hidden" "true" ] []
+        , text name
+        ]
+
+
+{-| Why approving cannot change anything now, when it cannot.
+-}
+approvalBlock : ReviewLanding.Model -> Maybe String
+approvalBlock model =
+    case Maybe.map .approval (loaded model) of
+        Just (ApprovalUnavailable reason) ->
+            Just
+                (case reason of
+                    AlreadyMerged ->
+                        "This pull request is already merged."
+
+                    AlreadyClosed ->
+                        "This pull request is closed."
+
+                    OwnPullRequest ->
+                        "GitHub does not let you approve your own pull request."
+
+                    InMergeQueue ->
+                        "This pull request is already in the merge queue."
+
+                    AlreadyApproved ->
+                        "You already approved the latest commit."
+                )
+
+        Just ApprovalAllowed ->
+            Nothing
+
+        Nothing ->
+            Nothing
+
+
 {-| What landing the pull request takes, and the control that starts it.
 -}
 controls : Actions msg -> ReviewLanding.Model -> Html msg
@@ -91,7 +227,7 @@ controls actions model =
                     ReviewLanding.landingAction model
             in
             div [ class "landing" ]
-                (mergeState actions model action status.merge
+                (mergeState actions model action status.access status.merge
                     ++ [ case action of
                             Idle (Just error) ->
                                 div [ class "landing-error", attribute "role" "alert" ] [ text (ApiError.message error) ]
@@ -108,23 +244,29 @@ controls actions model =
                 )
 
 
-mergeState : Actions msg -> ReviewLanding.Model -> Action -> MergeState -> List (Html msg)
-mergeState actions model action state =
-    case state of
+mergeState : Actions msg -> ReviewLanding.Model -> Action -> Access -> MergeState -> List (Html msg)
+mergeState actions model action access merge =
+    let
+        writable controls_ =
+            case access of
+                Write ->
+                    controls_
+
+                ReadOnly ->
+                    []
+    in
+    case merge of
         Merged ->
-            [ badge "is-merged" Icon.Merge "Merged" ]
+            []
 
         Closed ->
-            [ badge "is-closed" Icon.PullRequest "Closed" ]
-
-        ReadOnly ->
             []
 
         Draft ->
-            [ badge "is-draft" Icon.PullRequest "Draft", note "Mark it ready for review on GitHub to merge." ]
+            writable [ note "Mark it ready for review on GitHub to merge." ]
 
         Queued position ->
-            [ badge "is-queued"
+            badge "is-queued"
                 Icon.MergeQueue
                 (case position of
                     Just place ->
@@ -133,11 +275,10 @@ mergeState actions model action state =
                     Nothing ->
                         "Queued"
                 )
-            , undo actions action RemoveFromQueue "Remove from queue"
-            ]
+                :: writable [ undo actions action RemoveFromQueue "Remove from queue" ]
 
         AutoMergeEnabled method ->
-            [ badge "is-auto"
+            badge "is-auto"
                 Icon.Merge
                 (case method of
                     Just chosen ->
@@ -146,30 +287,52 @@ mergeState actions model action state =
                     Nothing ->
                         "Merges when ready"
                 )
-            , undo actions action DisableAutoMerge "Disable auto-merge"
-            ]
+                :: writable [ undo actions action DisableAutoMerge "Disable auto-merge" ]
 
         Open readiness landing ->
-            readinessNote readiness :: landingControls actions model action landing
+            readinessNotes readiness ++ landingControls actions model action landing
 
 
-readinessNote : Readiness -> Html msg
-readinessNote readiness =
+readinessNotes : Readiness -> List (Html msg)
+readinessNotes readiness =
     case readiness of
         Ready ->
-            badge "is-ready" Icon.Check "Ready to merge"
+            [ badge "is-ready" Icon.Check "Ready to merge" ]
 
         Behind ->
-            note "The branch is behind its base."
+            [ note "The branch is behind its base." ]
 
-        Blocked ->
-            note "Required reviews or checks are missing."
+        Blocked blockers ->
+            List.map blocker blockers
 
         Pending ->
-            note "Checks are still running."
+            [ note "Checks are still running." ]
 
         Conflicts ->
-            note "This branch has conflicts to resolve on GitHub."
+            [ note "This branch has conflicts to resolve on GitHub." ]
+
+
+blocker : Blocker -> Html msg
+blocker item =
+    let
+        ( kind, label ) =
+            case item of
+                ReviewRequired ->
+                    ( "is-review", "Review required" )
+
+                ChangesRequested ->
+                    ( "is-changes", "Changes requested" )
+
+                ChecksFailing ->
+                    ( "is-failing", "Checks failing" )
+
+                ChecksPending ->
+                    ( "is-pending", "Checks running" )
+
+                BranchRule ->
+                    ( "is-rule", "Blocked by a branch rule" )
+    in
+    span [ class ("landing-blocker " ++ kind) ] [ text label ]
 
 
 landingControls : Actions msg -> ReviewLanding.Model -> Action -> Landing -> List (Html msg)

@@ -167,9 +167,12 @@ test.beforeEach(async ({ page }) => {
     fulfillJson(route, {
       merge: {
         _tag: "Open",
-        readiness: "Ready",
+        readiness: { _tag: "Ready" },
         landing: { _tag: "Merge", methods: ["SQUASH"] },
       },
+      access: "Write",
+      reviewers: [],
+      approval: { _tag: "Allowed" },
       stack: { trunk: "main", pulls: [] },
     }),
   );

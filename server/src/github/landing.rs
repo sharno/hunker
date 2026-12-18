@@ -2,7 +2,7 @@
 //! requests it sits in, and the merge actions GitHub offers on it. Everything
 //! runs through GraphQL, whose refusals carry GitHub's own reason.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use futures::{StreamExt, stream};
 use serde::{Deserialize, Serialize, de::IgnoredAny};
@@ -17,7 +17,7 @@ use super::{GitHub, PullTarget};
 /// Pull requests a stack shows on each side of the current one.
 const MAX_STACK: usize = 12;
 
-const STATUS_QUERY: &str = "query HunkerPullStatus($owner: String!, $repo: String!, $number: Int!) { repository(owner: $owner, name: $repo) { viewerPermission mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed autoMergeAllowed viewerDefaultMergeMethod pullRequest(number: $number) { id number title state isDraft mergeStateStatus isInMergeQueue mergeQueueEntry { position } autoMergeRequest { mergeMethod } headRefName baseRefName } } }";
+const STATUS_QUERY: &str = "query HunkerPullStatus($owner: String!, $repo: String!, $number: Int!) { repository(owner: $owner, name: $repo) { viewerPermission mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed autoMergeAllowed viewerDefaultMergeMethod pullRequest(number: $number) { id number title state isDraft mergeStateStatus isInMergeQueue mergeQueueEntry { position } autoMergeRequest { mergeMethod } headRefName baseRefName headRefOid reviewDecision viewerDidAuthor viewerLatestReview { state commit { oid } } commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } reviewRequests(first: 50) { nodes { requestedReviewer { __typename ... on User { login } ... on Bot { login } ... on Mannequin { login } ... on Team { name } } } } latestOpinionatedReviews(first: 50) { nodes { state author { login } } } latestReviews(first: 50) { nodes { state author { login } } } } } }";
 
 const QUEUE_QUERY: &str = "query HunkerMergeQueue($owner: String!, $repo: String!, $branch: String!) { repository(owner: $owner, name: $repo) { mergeQueue(branch: $branch) { id } } }";
 
@@ -50,16 +50,84 @@ pub enum MergeMethod {
 }
 
 /// Whether GitHub's requirements let the pull request merge now.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "_tag")]
 pub enum Readiness {
     Ready,
     /// The base moved on and the branch must be updated first.
     Behind,
-    /// Required reviews or checks are missing.
-    Blocked,
+    /// A requirement is unmet; `by` names each one GitHub reports, and is
+    /// never empty.
+    Blocked {
+        by: Vec<Blocker>,
+    },
     /// GitHub is still computing mergeability, or checks are running.
     Pending,
     Conflicts,
+}
+
+/// A requirement that keeps a pull request from merging.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum Blocker {
+    ReviewRequired,
+    ChangesRequested,
+    ChecksFailing,
+    ChecksPending,
+    /// Reviews and checks pass; another branch rule, such as unresolved
+    /// conversations or signed commits, is unmet.
+    BranchRule,
+}
+
+/// Whether the viewer may land or undo a landing in this repository.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum Access {
+    Write,
+    ReadOnly,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(tag = "_tag")]
+pub enum ReviewerName {
+    User { login: String },
+    Team { name: String },
+}
+
+/// A reviewer's latest stance. A re-requested reviewer is `Requested`: their
+/// earlier review predates what they were asked to read again. The order is
+/// the display order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub enum ReviewerState {
+    Approved,
+    ChangesRequested,
+    Commented,
+    Requested,
+    Dismissed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Reviewer {
+    pub name: ReviewerName,
+    pub state: ReviewerState,
+}
+
+/// Whether approving the pull request means anything now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(tag = "_tag")]
+pub enum Approval {
+    Allowed,
+    Unavailable { reason: ApprovalBlock },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum ApprovalBlock {
+    Merged,
+    Closed,
+    /// GitHub refuses an author's approval of their own pull request.
+    OwnPullRequest,
+    Queued,
+    /// The viewer already approved the current head.
+    AlreadyApproved,
 }
 
 /// What landing an open pull request takes, given its readiness and the
@@ -84,8 +152,6 @@ pub enum Landing {
 pub enum MergeState {
     Merged,
     Closed,
-    /// The viewer cannot merge in this repository.
-    ReadOnly,
     Draft,
     Queued {
         position: Option<u32>,
@@ -126,6 +192,9 @@ pub struct Stack {
 #[serde(rename_all = "camelCase")]
 pub struct PullStatus {
     pub merge: MergeState,
+    pub access: Access,
+    pub reviewers: Vec<Reviewer>,
+    pub approval: Approval,
     pub stack: Stack,
 }
 
@@ -181,6 +250,9 @@ impl GitHub {
         };
         Ok(PullStatus {
             merge: merge_state(&repository, &pull, queue),
+            access: access(repository.viewer_permission),
+            reviewers: reviewers(&pull),
+            approval: approval(&pull),
             stack: Stack {
                 trunk: parents
                     .first()
@@ -356,58 +428,142 @@ fn stage(is_draft: bool) -> PullStage {
     }
 }
 
-fn merge_state(repository: &RepositoryNode, pull: &PullNode, queue: QueueRule) -> MergeState {
-    match (pull.state, repository.viewer_permission) {
-        (PullState::Merged, _) => MergeState::Merged,
-        (PullState::Closed, _) => MergeState::Closed,
-        (PullState::Open, Some(Permission::Read | Permission::Triage) | None) => {
-            MergeState::ReadOnly
-        }
-        (PullState::Open, Some(Permission::Write | Permission::Maintain | Permission::Admin)) => {
-            if pull.is_draft {
-                MergeState::Draft
-            } else if pull.is_in_merge_queue {
-                MergeState::Queued {
-                    position: pull
-                        .merge_queue_entry
-                        .as_ref()
-                        .and_then(|entry| entry.position),
-                }
-            } else if let Some(request) = &pull.auto_merge_request {
-                MergeState::AutoMergeEnabled {
-                    method: request.merge_method,
-                }
-            } else {
-                let readiness = readiness(pull.merge_state_status);
-                MergeState::Open {
-                    readiness,
-                    landing: landing(
-                        readiness,
-                        queue,
-                        repository.auto_merge,
-                        repository.methods(),
-                    ),
-                }
-            }
-        }
+fn access(permission: Option<Permission>) -> Access {
+    match permission {
+        Some(Permission::Write | Permission::Maintain | Permission::Admin) => Access::Write,
+        Some(Permission::Read | Permission::Triage) | None => Access::ReadOnly,
     }
 }
 
-fn readiness(status: MergeStateStatus) -> Readiness {
+fn merge_state(repository: &RepositoryNode, pull: &PullNode, queue: QueueRule) -> MergeState {
+    match pull.state {
+        PullState::Merged => MergeState::Merged,
+        PullState::Closed => MergeState::Closed,
+        PullState::Open if pull.is_draft => MergeState::Draft,
+        PullState::Open if pull.is_in_merge_queue => MergeState::Queued {
+            position: pull
+                .merge_queue_entry
+                .as_ref()
+                .and_then(|entry| entry.position),
+        },
+        PullState::Open => match &pull.auto_merge_request {
+            Some(request) => MergeState::AutoMergeEnabled {
+                method: request.merge_method,
+            },
+            None => open_state(repository, pull, queue),
+        },
+    }
+}
+
+fn open_state(repository: &RepositoryNode, pull: &PullNode, queue: QueueRule) -> MergeState {
+    let readiness = readiness(pull.merge_state_status, pull.review_decision, pull.checks());
+    let landing = match access(repository.viewer_permission) {
+        Access::Write => landing(
+            &readiness,
+            queue,
+            repository.auto_merge,
+            repository.methods(),
+        ),
+        Access::ReadOnly => Landing::Unavailable,
+    };
+    MergeState::Open { readiness, landing }
+}
+
+fn readiness(
+    status: MergeStateStatus,
+    review: Option<ReviewDecision>,
+    checks: Option<RollupState>,
+) -> Readiness {
     match status {
         // UNSTABLE: only checks that are not required failed.
         MergeStateStatus::Clean | MergeStateStatus::HasHooks | MergeStateStatus::Unstable => {
             Readiness::Ready
         }
         MergeStateStatus::Behind => Readiness::Behind,
-        MergeStateStatus::Blocked => Readiness::Blocked,
+        MergeStateStatus::Blocked => Readiness::Blocked {
+            by: blockers(review, checks),
+        },
         MergeStateStatus::Dirty => Readiness::Conflicts,
         MergeStateStatus::Draft | MergeStateStatus::Unknown => Readiness::Pending,
     }
 }
 
+/// What GitHub's review decision and check rollup say is unmet. A blocked
+/// pull request that passes both is held by another branch rule.
+fn blockers(review: Option<ReviewDecision>, checks: Option<RollupState>) -> Vec<Blocker> {
+    let review = match review {
+        Some(ReviewDecision::ReviewRequired) => Some(Blocker::ReviewRequired),
+        Some(ReviewDecision::ChangesRequested) => Some(Blocker::ChangesRequested),
+        Some(ReviewDecision::Approved) | None => None,
+    };
+    let checks = match checks {
+        Some(RollupState::Failure | RollupState::Error) => Some(Blocker::ChecksFailing),
+        Some(RollupState::Pending | RollupState::Expected) => Some(Blocker::ChecksPending),
+        Some(RollupState::Success) | None => None,
+    };
+    let unmet = review.into_iter().chain(checks).collect::<Vec<_>>();
+    if unmet.is_empty() {
+        vec![Blocker::BranchRule]
+    } else {
+        unmet
+    }
+}
+
+/// Everyone who reviewed or is asked to, once each. A stance (approval,
+/// requested changes) outranks a later comment, as on GitHub, and a pending
+/// request outranks an earlier review.
+fn reviewers(pull: &PullNode) -> Vec<Reviewer> {
+    let requested = pull
+        .review_requests
+        .nodes
+        .iter()
+        .filter_map(|request| request.requested_reviewer.as_ref())
+        .map(RequestedReviewer::name)
+        .collect::<BTreeSet<_>>();
+    pull.latest_opinionated_reviews
+        .nodes
+        .iter()
+        .chain(&pull.latest_reviews.nodes)
+        .filter_map(|review| {
+            let login = review.author.as_ref()?.login.clone();
+            Some((ReviewerName::User { login }, review.state.stance()?))
+        })
+        .filter(|(name, _)| !requested.contains(name))
+        .fold(BTreeMap::new(), |mut stances, (name, state)| {
+            stances.entry(name).or_insert(state);
+            stances
+        })
+        .into_iter()
+        .chain(
+            requested
+                .into_iter()
+                .map(|name| (name, ReviewerState::Requested)),
+        )
+        .map(|(name, state)| (state, name))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .map(|(state, name)| Reviewer { name, state })
+        .collect()
+}
+
+fn approval(pull: &PullNode) -> Approval {
+    let approved_head = pull.viewer_latest_review.as_ref().is_some_and(|review| {
+        review.state == ReviewState::Approved
+            && review.commit.as_ref().map(|commit| &commit.oid) == Some(&pull.head_ref_oid)
+    });
+    let reason = match pull.state {
+        PullState::Merged => Some(ApprovalBlock::Merged),
+        PullState::Closed => Some(ApprovalBlock::Closed),
+        PullState::Open if pull.viewer_did_author => Some(ApprovalBlock::OwnPullRequest),
+        PullState::Open if pull.is_in_merge_queue => Some(ApprovalBlock::Queued),
+        PullState::Open if approved_head => Some(ApprovalBlock::AlreadyApproved),
+        PullState::Open => None,
+    };
+    reason.map_or(Approval::Allowed, |reason| Approval::Unavailable { reason })
+}
+
 fn landing(
-    readiness: Readiness,
+    readiness: &Readiness,
     queue: QueueRule,
     auto_merge: AutoMergeRule,
     methods: Vec<MergeMethod>,
@@ -418,17 +574,17 @@ fn landing(
         (Readiness::Ready, QueueRule::Required, _) => Landing::Enqueue,
         (Readiness::Ready, QueueRule::NotRequired, _) => Landing::Merge { methods },
         (
-            Readiness::Behind | Readiness::Blocked | Readiness::Pending,
+            Readiness::Behind | Readiness::Blocked { .. } | Readiness::Pending,
             QueueRule::Required,
             AutoMergeRule::Allowed,
         ) => Landing::EnqueueWhenReady,
         (
-            Readiness::Behind | Readiness::Blocked | Readiness::Pending,
+            Readiness::Behind | Readiness::Blocked { .. } | Readiness::Pending,
             QueueRule::NotRequired,
             AutoMergeRule::Allowed,
         ) => Landing::AutoMerge { methods },
         (
-            Readiness::Behind | Readiness::Blocked | Readiness::Pending,
+            Readiness::Behind | Readiness::Blocked { .. } | Readiness::Pending,
             _,
             AutoMergeRule::NotAllowed,
         ) => Landing::Unavailable,
@@ -571,6 +727,141 @@ struct PullNode {
     auto_merge_request: Option<AutoMergeRequest>,
     head_ref_name: String,
     base_ref_name: String,
+    head_ref_oid: Oid,
+    review_decision: Option<ReviewDecision>,
+    viewer_did_author: bool,
+    viewer_latest_review: Option<ViewerReview>,
+    commits: Nodes<CommitNode>,
+    review_requests: Nodes<ReviewRequestNode>,
+    latest_opinionated_reviews: Nodes<ReviewNode>,
+    latest_reviews: Nodes<ReviewNode>,
+}
+
+impl PullNode {
+    /// The check rollup of the head commit; `None` when it has no checks.
+    fn checks(&self) -> Option<RollupState> {
+        self.commits
+            .nodes
+            .last()
+            .and_then(|node| node.commit.status_check_rollup.as_ref())
+            .map(|rollup| rollup.state)
+    }
+}
+
+#[derive(Deserialize)]
+struct Nodes<T> {
+    nodes: Vec<T>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+enum ReviewDecision {
+    Approved,
+    ChangesRequested,
+    ReviewRequired,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+enum RollupState {
+    Error,
+    Expected,
+    Failure,
+    Pending,
+    Success,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CommitNode {
+    commit: CommitChecks,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CommitChecks {
+    status_check_rollup: Option<Rollup>,
+}
+
+#[derive(Deserialize)]
+struct Rollup {
+    state: RollupState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+enum ReviewState {
+    Approved,
+    ChangesRequested,
+    Commented,
+    Dismissed,
+    Pending,
+}
+
+impl ReviewState {
+    /// What a submitted review says about its author; a pending review is
+    /// not submitted yet.
+    fn stance(self) -> Option<ReviewerState> {
+        match self {
+            Self::Approved => Some(ReviewerState::Approved),
+            Self::ChangesRequested => Some(ReviewerState::ChangesRequested),
+            Self::Commented => Some(ReviewerState::Commented),
+            Self::Dismissed => Some(ReviewerState::Dismissed),
+            Self::Pending => None,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct ViewerReview {
+    state: ReviewState,
+    commit: Option<CommitOid>,
+}
+
+#[derive(Deserialize)]
+struct CommitOid {
+    oid: Oid,
+}
+
+#[derive(Deserialize)]
+struct ReviewNode {
+    state: ReviewState,
+    /// `None` for a deleted account.
+    author: Option<Author>,
+}
+
+#[derive(Deserialize)]
+struct Author {
+    login: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReviewRequestNode {
+    /// `None` when the requested account is gone.
+    requested_reviewer: Option<RequestedReviewer>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "__typename")]
+enum RequestedReviewer {
+    User { login: String },
+    Bot { login: String },
+    Mannequin { login: String },
+    Team { name: String },
+}
+
+impl RequestedReviewer {
+    fn name(&self) -> ReviewerName {
+        match self {
+            Self::User { login } | Self::Bot { login } | Self::Mannequin { login } => {
+                ReviewerName::User {
+                    login: login.clone(),
+                }
+            }
+            Self::Team { name } => ReviewerName::Team { name: name.clone() },
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -636,7 +927,15 @@ impl StackNode {
 mod tests {
     use super::*;
 
-    const WAITING: [Readiness; 3] = [Readiness::Behind, Readiness::Blocked, Readiness::Pending];
+    fn waiting() -> [Readiness; 3] {
+        [
+            Readiness::Behind,
+            Readiness::Blocked {
+                by: vec![Blocker::ReviewRequired],
+            },
+            Readiness::Pending,
+        ]
+    }
 
     fn methods() -> Vec<MergeMethod> {
         vec![MergeMethod::Squash, MergeMethod::Rebase]
@@ -647,14 +946,14 @@ mod tests {
         for queue in [QueueRule::Required, QueueRule::NotRequired] {
             for auto in [AutoMergeRule::Allowed, AutoMergeRule::NotAllowed] {
                 assert_eq!(
-                    landing(Readiness::Conflicts, queue, auto, methods()),
+                    landing(&Readiness::Conflicts, queue, auto, methods()),
                     Landing::Unavailable
                 );
             }
         }
         assert_eq!(
             landing(
-                Readiness::Ready,
+                &Readiness::Ready,
                 QueueRule::NotRequired,
                 AutoMergeRule::NotAllowed,
                 methods()
@@ -663,17 +962,17 @@ mod tests {
         );
         assert_eq!(
             landing(
-                Readiness::Ready,
+                &Readiness::Ready,
                 QueueRule::Required,
                 AutoMergeRule::NotAllowed,
                 methods()
             ),
             Landing::Enqueue
         );
-        for readiness in WAITING {
+        for readiness in waiting() {
             assert_eq!(
                 landing(
-                    readiness,
+                    &readiness,
                     QueueRule::NotRequired,
                     AutoMergeRule::Allowed,
                     methods()
@@ -682,7 +981,7 @@ mod tests {
             );
             assert_eq!(
                 landing(
-                    readiness,
+                    &readiness,
                     QueueRule::Required,
                     AutoMergeRule::Allowed,
                     methods()
@@ -691,14 +990,14 @@ mod tests {
             );
             for queue in [QueueRule::Required, QueueRule::NotRequired] {
                 assert_eq!(
-                    landing(readiness, queue, AutoMergeRule::NotAllowed, methods()),
+                    landing(&readiness, queue, AutoMergeRule::NotAllowed, methods()),
                     Landing::Unavailable
                 );
             }
         }
         assert_eq!(
             landing(
-                Readiness::Ready,
+                &Readiness::Ready,
                 QueueRule::NotRequired,
                 AutoMergeRule::Allowed,
                 vec![]
@@ -709,14 +1008,51 @@ mod tests {
 
     #[test]
     fn readiness_reads_github_merge_state() {
-        assert_eq!(readiness(MergeStateStatus::Unstable), Readiness::Ready);
-        assert_eq!(readiness(MergeStateStatus::HasHooks), Readiness::Ready);
-        assert_eq!(readiness(MergeStateStatus::Dirty), Readiness::Conflicts);
-        assert_eq!(readiness(MergeStateStatus::Unknown), Readiness::Pending);
+        let ready = |status| readiness(status, None, None);
+        assert_eq!(ready(MergeStateStatus::Unstable), Readiness::Ready);
+        assert_eq!(ready(MergeStateStatus::HasHooks), Readiness::Ready);
+        assert_eq!(ready(MergeStateStatus::Dirty), Readiness::Conflicts);
+        assert_eq!(ready(MergeStateStatus::Unknown), Readiness::Pending);
         assert_eq!(
             serde_json::from_str::<MergeStateStatus>(r#""SOMETHING_NEW""#).unwrap(),
             MergeStateStatus::Unknown
         );
+    }
+
+    #[test]
+    fn a_blocked_pull_request_names_what_is_unmet() {
+        use {ReviewDecision as R, RollupState as C};
+        let cases = [
+            (
+                Some(R::ReviewRequired),
+                Some(C::Success),
+                vec![Blocker::ReviewRequired],
+            ),
+            (
+                Some(R::ChangesRequested),
+                Some(C::Failure),
+                vec![Blocker::ChangesRequested, Blocker::ChecksFailing],
+            ),
+            (
+                Some(R::Approved),
+                Some(C::Error),
+                vec![Blocker::ChecksFailing],
+            ),
+            (None, Some(C::Pending), vec![Blocker::ChecksPending]),
+            (None, Some(C::Expected), vec![Blocker::ChecksPending]),
+            (
+                Some(R::Approved),
+                Some(C::Success),
+                vec![Blocker::BranchRule],
+            ),
+            (None, None, vec![Blocker::BranchRule]),
+        ];
+        for (review, checks, by) in cases {
+            assert_eq!(
+                readiness(MergeStateStatus::Blocked, review, checks),
+                Readiness::Blocked { by }
+            );
+        }
     }
 
     fn repository(permission: Option<Permission>) -> RepositoryNode {
@@ -728,6 +1064,10 @@ mod tests {
             auto_merge: AutoMergeRule::Allowed,
             viewer_default_merge_method: MergeMethod::Rebase,
         }
+    }
+
+    fn head() -> Oid {
+        Oid::parse("f".repeat(40)).unwrap()
     }
 
     fn pull() -> PullNode {
@@ -743,11 +1083,19 @@ mod tests {
             auto_merge_request: None,
             head_ref_name: "feature".to_owned(),
             base_ref_name: "main".to_owned(),
+            head_ref_oid: head(),
+            review_decision: None,
+            viewer_did_author: false,
+            viewer_latest_review: None,
+            commits: Nodes { nodes: vec![] },
+            review_requests: Nodes { nodes: vec![] },
+            latest_opinionated_reviews: Nodes { nodes: vec![] },
+            latest_reviews: Nodes { nodes: vec![] },
         }
     }
 
     #[test]
-    fn merge_state_checks_state_then_permission_then_progress() {
+    fn merge_state_checks_state_then_progress() {
         let writer = repository(Some(Permission::Write));
         assert_eq!(
             merge_state(
@@ -759,14 +1107,6 @@ mod tests {
                 QueueRule::NotRequired
             ),
             MergeState::Merged
-        );
-        assert_eq!(
-            merge_state(
-                &repository(Some(Permission::Read)),
-                &pull(),
-                QueueRule::NotRequired
-            ),
-            MergeState::ReadOnly
         );
         assert_eq!(
             merge_state(
@@ -801,6 +1141,208 @@ mod tests {
                 }
             }
         );
+    }
+
+    #[test]
+    fn a_reader_sees_the_state_without_a_landing() {
+        for permission in [None, Some(Permission::Read), Some(Permission::Triage)] {
+            let reader = repository(permission);
+            assert_eq!(access(permission), Access::ReadOnly);
+            assert_eq!(
+                merge_state(&reader, &pull(), QueueRule::NotRequired),
+                MergeState::Open {
+                    readiness: Readiness::Ready,
+                    landing: Landing::Unavailable
+                }
+            );
+            assert_eq!(
+                merge_state(
+                    &reader,
+                    &PullNode {
+                        is_draft: true,
+                        ..pull()
+                    },
+                    QueueRule::NotRequired
+                ),
+                MergeState::Draft
+            );
+        }
+    }
+
+    fn review(state: ReviewState, login: &str) -> ReviewNode {
+        ReviewNode {
+            state,
+            author: Some(Author {
+                login: login.to_owned(),
+            }),
+        }
+    }
+
+    #[test]
+    fn reviewers_keep_each_stance_once_and_list_requests() {
+        let user = |login: &str| ReviewerName::User {
+            login: login.to_owned(),
+        };
+        let pull = PullNode {
+            review_requests: Nodes {
+                nodes: vec![
+                    ReviewRequestNode {
+                        requested_reviewer: Some(RequestedReviewer::Team {
+                            name: "platform".to_owned(),
+                        }),
+                    },
+                    ReviewRequestNode {
+                        requested_reviewer: Some(RequestedReviewer::User {
+                            login: "grace".to_owned(),
+                        }),
+                    },
+                    ReviewRequestNode {
+                        requested_reviewer: None,
+                    },
+                ],
+            },
+            latest_opinionated_reviews: Nodes {
+                nodes: vec![
+                    review(ReviewState::Approved, "ada"),
+                    review(ReviewState::ChangesRequested, "grace"),
+                    review(ReviewState::Dismissed, "ken"),
+                ],
+            },
+            latest_reviews: Nodes {
+                nodes: vec![
+                    // Ada commented after approving: the approval stands.
+                    review(ReviewState::Commented, "ada"),
+                    review(ReviewState::Commented, "linus"),
+                    review(ReviewState::Pending, "margaret"),
+                    ReviewNode {
+                        state: ReviewState::Approved,
+                        author: None,
+                    },
+                ],
+            },
+            ..pull()
+        };
+        assert_eq!(
+            reviewers(&pull)
+                .into_iter()
+                .map(|reviewer| (reviewer.name, reviewer.state))
+                .collect::<Vec<_>>(),
+            [
+                (user("ada"), ReviewerState::Approved),
+                (user("linus"), ReviewerState::Commented),
+                // Grace was asked again after requesting changes.
+                (user("grace"), ReviewerState::Requested),
+                (
+                    ReviewerName::Team {
+                        name: "platform".to_owned()
+                    },
+                    ReviewerState::Requested
+                ),
+                (user("ken"), ReviewerState::Dismissed),
+            ]
+        );
+    }
+
+    #[test]
+    fn approval_is_unavailable_when_it_cannot_change_anything() {
+        let viewer_review = |state, oid: Oid| {
+            Some(ViewerReview {
+                state,
+                commit: Some(CommitOid { oid }),
+            })
+        };
+        let older = Oid::parse("e".repeat(40)).unwrap();
+        let blocked = |reason| Approval::Unavailable { reason };
+        let cases = [
+            (pull(), Approval::Allowed),
+            (
+                PullNode {
+                    state: PullState::Merged,
+                    viewer_did_author: true,
+                    ..pull()
+                },
+                blocked(ApprovalBlock::Merged),
+            ),
+            (
+                PullNode {
+                    state: PullState::Closed,
+                    ..pull()
+                },
+                blocked(ApprovalBlock::Closed),
+            ),
+            (
+                PullNode {
+                    viewer_did_author: true,
+                    is_in_merge_queue: true,
+                    ..pull()
+                },
+                blocked(ApprovalBlock::OwnPullRequest),
+            ),
+            (
+                PullNode {
+                    is_in_merge_queue: true,
+                    ..pull()
+                },
+                blocked(ApprovalBlock::Queued),
+            ),
+            (
+                PullNode {
+                    viewer_latest_review: viewer_review(ReviewState::Approved, head()),
+                    ..pull()
+                },
+                blocked(ApprovalBlock::AlreadyApproved),
+            ),
+            // An approval of an older head, or a later stance, can be renewed.
+            (
+                PullNode {
+                    viewer_latest_review: viewer_review(ReviewState::Approved, older),
+                    ..pull()
+                },
+                Approval::Allowed,
+            ),
+            (
+                PullNode {
+                    viewer_latest_review: viewer_review(ReviewState::ChangesRequested, head()),
+                    ..pull()
+                },
+                Approval::Allowed,
+            ),
+        ];
+        for (pull, expected) in cases {
+            assert_eq!(approval(&pull), expected);
+        }
+    }
+
+    #[test]
+    fn decodes_the_status_query_response() {
+        let pull: PullNode = serde_json::from_value(serde_json::json!({
+            "id": "PR_1", "number": 7, "title": "t", "state": "OPEN", "isDraft": false,
+            "mergeStateStatus": "BLOCKED", "isInMergeQueue": false, "mergeQueueEntry": null,
+            "autoMergeRequest": null, "headRefName": "f", "baseRefName": "main",
+            "headRefOid": "f".repeat(40), "reviewDecision": "APPROVED", "viewerDidAuthor": false,
+            "viewerLatestReview": { "state": "APPROVED", "commit": { "oid": "f".repeat(40) } },
+            "commits": { "nodes": [{ "commit": { "statusCheckRollup": { "state": "FAILURE" } } }] },
+            "reviewRequests": { "nodes": [
+                { "requestedReviewer": { "__typename": "User", "login": "leo" } },
+                { "requestedReviewer": { "__typename": "Bot", "login": "copilot" } }
+            ] },
+            "latestOpinionatedReviews": { "nodes": [{ "state": "APPROVED", "author": { "login": "mo" } }] },
+            "latestReviews": { "nodes": [{ "state": "COMMENTED", "author": { "login": "jas" } }] }
+        }))
+        .unwrap();
+        assert_eq!(
+            readiness(pull.merge_state_status, pull.review_decision, pull.checks()),
+            Readiness::Blocked {
+                by: vec![Blocker::ChecksFailing]
+            }
+        );
+        assert_eq!(
+            approval(&pull),
+            Approval::Unavailable {
+                reason: ApprovalBlock::AlreadyApproved
+            }
+        );
+        assert_eq!(reviewers(&pull).len(), 4);
     }
 
     #[test]

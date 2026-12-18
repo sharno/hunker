@@ -7,7 +7,7 @@ import Hunker.Domain.Activity as Activity
 import Hunker.Domain.Definition as Definition
 import Hunker.Domain.FileRole as FileRole
 import Hunker.Domain.Git as Git
-import Hunker.Domain.Landing as Landing exposing (Landing(..), MergeMethod(..), MergeState(..), Readiness(..))
+import Hunker.Domain.Landing as Landing exposing (Access(..), Approval(..), ApprovalBlock(..), Blocker(..), Landing(..), MergeMethod(..), MergeState(..), Readiness(..), ReviewerName(..), ReviewerState(..))
 import Hunker.Domain.Repository as Repository exposing (PullRequestState(..), SearchMode(..))
 import Hunker.Domain.Review as Review exposing (MovedBlock)
 import Hunker.Domain.ReviewRequests as Requests
@@ -511,7 +511,34 @@ suite =
                     Expect.all
                         [ \_ -> expectDecodes Landing.pullStatusDecoder ContractFixtures.pullStatusQueued (.merge >> Expect.equal (Queued (Just 2)))
                         , \_ -> expectDecodes Landing.pullStatusDecoder ContractFixtures.pullStatusAutoMerge (.merge >> Expect.equal (AutoMergeEnabled (Just Squash)))
-                        , \_ -> expectDecodes Landing.pullStatusDecoder ContractFixtures.pullStatusWaiting (.merge >> Expect.equal (Open Blocked EnqueueWhenReady))
+                        , \_ -> expectDecodes Landing.pullStatusDecoder ContractFixtures.pullStatusWaiting (.merge >> Expect.equal (Open (Blocked [ ReviewRequired, ChecksFailing ]) EnqueueWhenReady))
+                        , \_ -> expectDecodes Landing.pullStatusDecoder ContractFixtures.pullStatusHeldByRule (.merge >> Expect.equal (Open (Blocked [ BranchRule ]) Unavailable))
+                        , \_ -> expectDecodes Landing.pullStatusDecoder ContractFixtures.pullStatusMerged (.merge >> Expect.equal Merged)
+                        , \_ -> expectDecodes Landing.pullStatusDecoder ContractFixtures.pullStatusClosed (.merge >> Expect.equal Closed)
+                        ]
+                        ()
+            , test "decodes reviewers, access and whether the viewer can approve" <|
+                \() ->
+                    Expect.all
+                        [ \_ ->
+                            expectDecodes Landing.pullStatusDecoder ContractFixtures.pullStatus <|
+                                \status ->
+                                    Expect.equal
+                                        ( Write
+                                        , ApprovalAllowed
+                                        , [ ( User "ada", Approved ), ( User "grace", RequestedChanges ), ( User "linus", Commented ), ( Team "platform", Requested ), ( User "ken", Dismissed ) ]
+                                        )
+                                        ( status.access, status.approval, List.map (\reviewer -> ( reviewer.name, reviewer.state )) status.reviewers )
+                        , \_ ->
+                            expectDecodes Landing.pullStatusDecoder ContractFixtures.pullStatusReadOnly <|
+                                \status ->
+                                    Expect.equal
+                                        ( ReadOnly, ApprovalUnavailable OwnPullRequest, Open (Blocked [ ChangesRequested, ChecksPending ]) Unavailable )
+                                        ( status.access, status.approval, status.merge )
+                        , \_ -> expectDecodes Landing.pullStatusDecoder ContractFixtures.pullStatusWaiting (.approval >> Expect.equal (ApprovalUnavailable AlreadyApproved))
+                        , \_ -> expectDecodes Landing.pullStatusDecoder ContractFixtures.pullStatusQueued (.approval >> Expect.equal (ApprovalUnavailable InMergeQueue))
+                        , \_ -> expectDecodes Landing.pullStatusDecoder ContractFixtures.pullStatusMerged (.approval >> Expect.equal (ApprovalUnavailable AlreadyMerged))
+                        , \_ -> expectDecodes Landing.pullStatusDecoder ContractFixtures.pullStatusClosed (.approval >> Expect.equal (ApprovalUnavailable AlreadyClosed))
                         ]
                         ()
             , test "decodes pull request commits with optional author details" <|

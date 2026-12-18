@@ -7,7 +7,7 @@ import Hunker.Diff as Diff
 import Hunker.Domain.Activity as Activity
 import Hunker.Domain.FileRole as FileRole
 import Hunker.Domain.Git as Git
-import Hunker.Domain.Landing exposing (Landing(..), MergeAction(..), MergeMethod(..), MergeState(..), PullStatus, Readiness(..))
+import Hunker.Domain.Landing exposing (Access(..), Approval(..), Landing(..), MergeAction(..), MergeMethod(..), MergeState(..), PullStatus, Readiness(..))
 import Hunker.Domain.Navigation as Navigation
 import Hunker.Domain.Review exposing (CommentAnchor(..), CommentSide(..), FileChange, FileStatus(..), ReviewAction(..), ReviewComment)
 import Hunker.Domain.Settings exposing (AnalysisOptions, Feature(..), HighlightModel(..), InlineDiffMode(..), Visibility(..), Whitespace(..))
@@ -618,4 +618,9 @@ openStatus =
 
 withMerge : MergeState -> PullStatus
 withMerge merge =
-    { merge = merge, stack = { trunk = "main", pulls = [] } }
+    { merge = merge
+    , access = Write
+    , reviewers = []
+    , approval = ApprovalAllowed
+    , stack = { trunk = "main", pulls = [] }
+    }

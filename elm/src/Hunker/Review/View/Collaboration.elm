@@ -6,7 +6,7 @@ module Hunker.Review.View.Collaboration exposing
     , reviewComposer
     )
 
-import Html exposing (Html, a, article, button, div, form, h2, header, span, strong, text, textarea)
+import Html exposing (Html, a, article, button, div, form, h2, header, p, span, strong, text, textarea)
 import Html.Attributes exposing (attribute, class, classList, disabled, href, id, placeholder, title, type_, value)
 import Html.Events exposing (onClick, onInput, onSubmit)
 import Hunker.ApiError as ApiError exposing (ApiError)
@@ -15,6 +15,7 @@ import Hunker.Domain.Review as Review exposing (CommentSide, ReviewAction(..), R
 import Hunker.Keyboard as Keyboard
 import Hunker.Remote exposing (Remote(..))
 import Hunker.Review.Collaboration as Collaboration exposing (Inline(..), ReplyDraft(..), ReviewDraft(..), ReviewOutcome(..), Thread)
+import Hunker.Review.View.Landing as LandingView
 import Hunker.Target as Target
 import Hunker.View.GitHubMarkdown as GitHubMarkdown
 import Hunker.View.Icon as Icon
@@ -118,6 +119,9 @@ inlineComposer actions collaboration fileAnchor path =
 reviewComposer : Actions msg -> Collaboration.Model -> Html msg
 reviewComposer actions collaboration =
     let
+        approvalBlock =
+            LandingView.approvalBlock (Collaboration.landing collaboration)
+
         draft =
             Collaboration.reviewDraft collaboration
 
@@ -132,14 +136,35 @@ reviewComposer actions collaboration =
     form [ class "github-review-composer" ]
         [ h2 [] [ text "Submit review" ]
         , textarea [ placeholder "Leave an overall review…", value body, disabled (submitting /= Nothing), onInput actions.changeReviewBody, Keyboard.onSubmitShortcut (actions.submitReview CommentReview) ] []
-        , div [] (List.map (reviewButton actions draft body) [ CommentReview, ApproveReview, RequestChangesReview ])
+        , div [] (List.map (reviewButton actions draft body approvalBlock) [ CommentReview, ApproveReview, RequestChangesReview ])
+        , case approvalBlock of
+            Just reason ->
+                p [ class "form-note" ] [ text reason ]
+
+            Nothing ->
+                text ""
         , reviewFeedback draft
         ]
 
 
-reviewButton : Actions msg -> ReviewDraft -> String -> ReviewAction -> Html msg
-reviewButton actions draft body action =
+{-| A button is disabled while a review is in flight, while a comment or
+change request has no summary, and Approve while the server says approving
+cannot change anything.
+-}
+reviewButton : Actions msg -> ReviewDraft -> String -> Maybe String -> ReviewAction -> Html msg
+reviewButton actions draft body approvalBlock action =
     let
+        blocked =
+            case action of
+                ApproveReview ->
+                    approvalBlock
+
+                CommentReview ->
+                    Nothing
+
+                RequestChangesReview ->
+                    Nothing
+
         ( label, submitting ) =
             case draft of
                 SubmittingReview _ _ ->
@@ -153,13 +178,18 @@ reviewButton actions draft body action =
     in
     button
         [ type_ "button"
-        , disabled (submitting || needsSummary)
+        , disabled (submitting || needsSummary || blocked /= Nothing)
         , title
-            (if needsSummary then
-                "Write a review summary first"
+            (case blocked of
+                Just reason ->
+                    reason
 
-             else
-                label
+                Nothing ->
+                    if needsSummary then
+                        "Write a review summary first"
+
+                    else
+                        label
             )
         , onClick (actions.submitReview action)
         ]

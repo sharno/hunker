@@ -1,11 +1,18 @@
 module Hunker.Domain.Landing exposing
-    ( Landing(..)
+    ( Access(..)
+    , Approval(..)
+    , ApprovalBlock(..)
+    , Blocker(..)
+    , Landing(..)
     , MergeAction(..)
     , MergeMethod(..)
     , MergeState(..)
     , Methods
     , PullStatus
     , Readiness(..)
+    , Reviewer
+    , ReviewerName(..)
+    , ReviewerState(..)
     , Stack
     , StackEntry
     , Stage(..)
@@ -19,6 +26,7 @@ module Hunker.Domain.Landing exposing
 server decides them from GitHub.
 -}
 
+import Hunker.Decode
 import Json.Decode as Decode exposing (Decoder)
 import Json.Encode as Encode
 
@@ -41,9 +49,62 @@ type alias Methods =
 type Readiness
     = Ready
     | Behind
-    | Blocked
+    | Blocked (List Blocker)
     | Pending
     | Conflicts
+
+
+{-| A requirement that keeps the pull request from merging.
+-}
+type Blocker
+    = ReviewRequired
+    | ChangesRequested
+    | ChecksFailing
+    | ChecksPending
+    | BranchRule
+
+
+{-| Whether the viewer may land the pull request or undo a landing.
+-}
+type Access
+    = Write
+    | ReadOnly
+
+
+type ReviewerName
+    = User String
+    | Team String
+
+
+{-| A reviewer's latest stance; a re-requested reviewer is `Requested`.
+-}
+type ReviewerState
+    = Approved
+    | RequestedChanges
+    | Commented
+    | Requested
+    | Dismissed
+
+
+type alias Reviewer =
+    { name : ReviewerName
+    , state : ReviewerState
+    }
+
+
+{-| Whether approving can change anything, as the server decides it.
+-}
+type Approval
+    = ApprovalAllowed
+    | ApprovalUnavailable ApprovalBlock
+
+
+type ApprovalBlock
+    = AlreadyMerged
+    | AlreadyClosed
+    | OwnPullRequest
+    | InMergeQueue
+    | AlreadyApproved
 
 
 type Landing
@@ -57,7 +118,6 @@ type Landing
 type MergeState
     = Merged
     | Closed
-    | ReadOnly
     | Draft
     | Queued (Maybe Int)
     | AutoMergeEnabled (Maybe MergeMethod)
@@ -87,6 +147,9 @@ type alias Stack =
 
 type alias PullStatus =
     { merge : MergeState
+    , access : Access
+    , reviewers : List Reviewer
+    , approval : Approval
     , stack : Stack
     }
 
@@ -162,28 +225,70 @@ methodsDecoder =
 
 readinessDecoder : Decoder Readiness
 readinessDecoder =
-    Decode.string
-        |> Decode.andThen
-            (\value ->
-                case value of
-                    "Ready" ->
-                        Decode.succeed Ready
+    Hunker.Decode.tagged "_tag"
+        "readiness"
+        [ ( "Ready", Decode.succeed Ready )
+        , ( "Behind", Decode.succeed Behind )
+        , ( "Blocked"
+          , Decode.field "by"
+                (Decode.list
+                    (Hunker.Decode.enum "blocker"
+                        [ ( "ReviewRequired", ReviewRequired )
+                        , ( "ChangesRequested", ChangesRequested )
+                        , ( "ChecksFailing", ChecksFailing )
+                        , ( "ChecksPending", ChecksPending )
+                        , ( "BranchRule", BranchRule )
+                        ]
+                    )
+                )
+                |> Decode.map Blocked
+          )
+        , ( "Pending", Decode.succeed Pending )
+        , ( "Conflicts", Decode.succeed Conflicts )
+        ]
 
-                    "Behind" ->
-                        Decode.succeed Behind
 
-                    "Blocked" ->
-                        Decode.succeed Blocked
-
-                    "Pending" ->
-                        Decode.succeed Pending
-
-                    "Conflicts" ->
-                        Decode.succeed Conflicts
-
-                    _ ->
-                        Decode.fail ("Unknown readiness " ++ value)
+reviewerDecoder : Decoder Reviewer
+reviewerDecoder =
+    Decode.map2 Reviewer
+        (Decode.field "name"
+            (Hunker.Decode.tagged "_tag"
+                "reviewer"
+                [ ( "User", Decode.map User (Decode.field "login" Decode.string) )
+                , ( "Team", Decode.map Team (Decode.field "name" Decode.string) )
+                ]
             )
+        )
+        (Decode.field "state"
+            (Hunker.Decode.enum "reviewer state"
+                [ ( "Approved", Approved )
+                , ( "ChangesRequested", RequestedChanges )
+                , ( "Commented", Commented )
+                , ( "Requested", Requested )
+                , ( "Dismissed", Dismissed )
+                ]
+            )
+        )
+
+
+approvalDecoder : Decoder Approval
+approvalDecoder =
+    Hunker.Decode.tagged "_tag"
+        "approval"
+        [ ( "Allowed", Decode.succeed ApprovalAllowed )
+        , ( "Unavailable"
+          , Decode.field "reason"
+                (Hunker.Decode.enum "approval block"
+                    [ ( "Merged", AlreadyMerged )
+                    , ( "Closed", AlreadyClosed )
+                    , ( "OwnPullRequest", OwnPullRequest )
+                    , ( "Queued", InMergeQueue )
+                    , ( "AlreadyApproved", AlreadyApproved )
+                    ]
+                )
+                |> Decode.map ApprovalUnavailable
+          )
+        ]
 
 
 landingDecoder : Decoder Landing
@@ -223,9 +328,6 @@ mergeStateDecoder =
 
                     "Closed" ->
                         Decode.succeed Closed
-
-                    "ReadOnly" ->
-                        Decode.succeed ReadOnly
 
                     "Draft" ->
                         Decode.succeed Draft
@@ -278,8 +380,11 @@ stackDecoder =
 
 pullStatusDecoder : Decoder PullStatus
 pullStatusDecoder =
-    Decode.map2 PullStatus
+    Decode.map5 PullStatus
         (Decode.field "merge" mergeStateDecoder)
+        (Decode.field "access" (Hunker.Decode.enum "access" [ ( "Write", Write ), ( "ReadOnly", ReadOnly ) ]))
+        (Decode.field "reviewers" (Decode.list reviewerDecoder))
+        (Decode.field "approval" approvalDecoder)
         (Decode.field "stack" stackDecoder)
 
 

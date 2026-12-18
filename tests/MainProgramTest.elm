@@ -461,6 +461,25 @@ suite =
                     |> ProgramTest.ensureHttpRequests "POST" "/api/reviews/submit" (List.length >> Expect.equal 1)
                     |> ProgramTest.simulateHttpOk "POST" "/api/reviews/submit" "{\"event\":\"APPROVE\"}"
                     |> ProgramTest.expectViewHas [ text "Review approved on GitHub." ]
+        , test "lists reviewers and disables Approve when approving cannot change the pull request" <|
+            \() ->
+                startedAt "/example/hunker/pull/42/files/src/greet.ts"
+                    |> ProgramTest.simulateHttpOk "GET" "/api/settings" settingsJson
+                    |> ProgramTest.simulateHttpOk "GET" reviewRequest reviewJson
+                    |> ProgramTest.ensureViewHas [ tag "button", containing [ text "Approve" ], disabled False ]
+                    |> ProgramTest.simulateHttpOk "GET" pullStatusRequest ContractFixtures.pullStatusWaiting
+                    |> ProgramTest.ensureView
+                        (Query.find [ class "pull-reviewers" ]
+                            >> Query.has [ text "ada", text "grace", text "platform" ]
+                        )
+                    |> ProgramTest.ensureView
+                        (Query.find [ class "pull-state" ] >> Query.has [ text "Open" ])
+                    |> ProgramTest.expectViewHas
+                        [ tag "button"
+                        , containing [ text "Approve" ]
+                        , disabled True
+                        , attribute (Html.Attributes.title "You already approved the latest commit.")
+                        ]
         , test "merges a pull request after a confirming click, pinned to the reviewed head" <|
             \() ->
                 startedAt "/example/hunker/pull/42/files/src/greet.ts"
@@ -484,15 +503,16 @@ suite =
                                     ++ "\",\"action\":{\"_tag\":\"Merge\",\"method\":\"SQUASH\"}}"
                                 )
                         )
-                    |> ProgramTest.simulateHttpOk "POST" "/api/pull/land" """{"merge":{"_tag":"Merged"},"stack":{"trunk":"main","pulls":[]}}"""
-                    |> ProgramTest.expectViewHas [ class "landing-badge", text "Merged" ]
+                    |> ProgramTest.simulateHttpOk "POST" "/api/pull/land" ContractFixtures.pullStatusMerged
+                    |> ProgramTest.expectView
+                        (Query.find [ class "pull-state" ] >> Query.has [ text "Merged" ])
         , test "keeps the merge box and shows GitHub's refusal when a landing fails" <|
             \() ->
                 startedAt "/example/hunker/pull/42/files/src/greet.ts"
                     |> ProgramTest.simulateHttpOk "GET" "/api/settings" settingsJson
                     |> ProgramTest.simulateHttpOk "GET" reviewRequest reviewJson
                     |> ProgramTest.simulateHttpOk "GET" pullStatusRequest ContractFixtures.pullStatusWaiting
-                    |> ProgramTest.ensureViewHas [ text "Required reviews or checks are missing." ]
+                    |> ProgramTest.ensureViewHas [ text "Review required", text "Checks failing" ]
                     |> ProgramTest.clickButton "Merge when ready"
                     |> ProgramTest.clickButton "Confirm: Merge when ready"
                     |> ProgramTest.simulateHttpResponse "POST"

@@ -15,9 +15,10 @@ use crate::{
     error::{AppError, AppResult},
     file_role::FileRole,
     github::{
-        CommentAnchor, CommentSide, Landing, MergeMethod, MergeState, PullNumber, PullRequestState,
-        PullRequestStatus, PullStage, PullStatus, PullsPage, Readiness, RepositoryPullRequest,
-        RepositoryPullsPage, ReviewComment, ReviewRequests, Stack, StackEntry,
+        Access, Approval, ApprovalBlock, Blocker, CommentAnchor, CommentSide, Landing, MergeMethod,
+        MergeState, PullNumber, PullRequestState, PullRequestStatus, PullReviewer, PullStage,
+        PullStatus, PullsPage, Readiness, RepositoryPullRequest, RepositoryPullsPage,
+        ReviewComment, ReviewRequests, ReviewerName, ReviewerState, Stack, StackEntry,
         activity::{Activity, Check, Detail, Event, ViewResult, ViewState, ViewedFile},
         review_requests::{Account, Ci, Repository, RequestedPull, Reviewer, Round, Summary},
         reviews::ThreadStatus,
@@ -145,14 +146,64 @@ const FIXTURES: &[Fixture] = &[
             method: Some(MergeMethod::Squash),
         }))
     }),
+    ("pullStatusMerged", || {
+        json(&PullStatus {
+            approval: Approval::Unavailable {
+                reason: ApprovalBlock::Merged,
+            },
+            ..pull_status(MergeState::Merged)
+        })
+    }),
     ("pullStatusQueued", || {
-        json(&pull_status(MergeState::Queued { position: Some(2) }))
+        json(&PullStatus {
+            approval: Approval::Unavailable {
+                reason: ApprovalBlock::Queued,
+            },
+            ..pull_status(MergeState::Queued { position: Some(2) })
+        })
+    }),
+    ("pullStatusReadOnly", || {
+        json(&PullStatus {
+            access: Access::ReadOnly,
+            approval: Approval::Unavailable {
+                reason: ApprovalBlock::OwnPullRequest,
+            },
+            ..pull_status(MergeState::Open {
+                readiness: Readiness::Blocked {
+                    by: vec![Blocker::ChangesRequested, Blocker::ChecksPending],
+                },
+                landing: Landing::Unavailable,
+            })
+        })
     }),
     ("pullStatusWaiting", || {
+        json(&PullStatus {
+            approval: Approval::Unavailable {
+                reason: ApprovalBlock::AlreadyApproved,
+            },
+            ..pull_status(MergeState::Open {
+                readiness: Readiness::Blocked {
+                    by: vec![Blocker::ReviewRequired, Blocker::ChecksFailing],
+                },
+                landing: Landing::EnqueueWhenReady,
+            })
+        })
+    }),
+    ("pullStatusHeldByRule", || {
         json(&pull_status(MergeState::Open {
-            readiness: Readiness::Blocked,
-            landing: Landing::EnqueueWhenReady,
+            readiness: Readiness::Blocked {
+                by: vec![Blocker::BranchRule],
+            },
+            landing: Landing::Unavailable,
         }))
+    }),
+    ("pullStatusClosed", || {
+        json(&PullStatus {
+            approval: Approval::Unavailable {
+                reason: ApprovalBlock::Closed,
+            },
+            ..pull_status(MergeState::Closed)
+        })
     }),
     ("repositoryCommits", || json(&repository_commits())),
     ("repositoryPulls", || json(&repository_pulls())),
@@ -481,8 +532,37 @@ fn revision_behind() -> RevisionResponse {
 }
 
 fn pull_status(merge: MergeState) -> PullStatus {
+    let user = |login: &str| ReviewerName::User {
+        login: login.to_owned(),
+    };
     PullStatus {
         merge,
+        access: Access::Write,
+        reviewers: vec![
+            PullReviewer {
+                name: user("ada"),
+                state: ReviewerState::Approved,
+            },
+            PullReviewer {
+                name: user("grace"),
+                state: ReviewerState::ChangesRequested,
+            },
+            PullReviewer {
+                name: user("linus"),
+                state: ReviewerState::Commented,
+            },
+            PullReviewer {
+                name: ReviewerName::Team {
+                    name: "platform".to_owned(),
+                },
+                state: ReviewerState::Requested,
+            },
+            PullReviewer {
+                name: user("ken"),
+                state: ReviewerState::Dismissed,
+            },
+        ],
+        approval: Approval::Allowed,
         stack: Stack {
             trunk: "main".to_owned(),
             pulls: vec![

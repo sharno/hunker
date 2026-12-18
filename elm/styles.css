@@ -567,12 +567,14 @@
 
   .save-feedback,
   .form-status,
+  .form-note,
   .form-success,
   .form-error {
     @apply text-xs;
   }
 
-  .form-status {
+  .form-status,
+  .form-note {
     @apply text-muted;
   }
 
@@ -1227,6 +1229,74 @@
     @apply primer-input w-auto py-1;
   }
 
+  /* GitHub's state label before "wants to merge". */
+  .pull-state {
+    @apply mr-2 inline-flex items-center gap-1 rounded-full px-3 py-1 align-middle text-sm font-medium text-white;
+  }
+
+  .pull-state.is-open {
+    @apply bg-success;
+  }
+
+  .pull-state.is-merged {
+    @apply bg-done;
+  }
+
+  .pull-state.is-closed {
+    @apply bg-danger;
+  }
+
+  .pull-state.is-draft {
+    @apply bg-muted;
+  }
+
+  .pull-reviewers {
+    @apply mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs;
+  }
+
+  .pull-reviewers-label {
+    @apply font-semibold text-muted;
+  }
+
+  .pull-reviewer {
+    @apply inline-flex items-center gap-1 text-ink;
+  }
+
+  .pull-reviewer.is-approved .octicon {
+    @apply text-success-fg;
+  }
+
+  .pull-reviewer.is-changes .octicon {
+    @apply text-danger;
+  }
+
+  .pull-reviewer.is-commented .octicon,
+  .pull-reviewer.is-dismissed {
+    @apply text-muted;
+  }
+
+  .pull-reviewer-dot {
+    @apply mx-1 inline-block size-2 rounded-full bg-[#bf8700];
+  }
+
+  .pull-reviewer.is-dismissed .pull-reviewer-dot {
+    @apply bg-line;
+  }
+
+  .landing-blocker {
+    @apply primer-label;
+  }
+
+  .landing-blocker.is-failing,
+  .landing-blocker.is-changes {
+    @apply border-danger-border text-danger;
+  }
+
+  .landing-blocker.is-review,
+  .landing-blocker.is-pending {
+    @apply border-[#d4a72c66] text-attention;
+  }
+
   .landing-badge {
     @apply flex items-center gap-1 rounded-full px-2.5 py-1 font-semibold text-white;
   }
@@ -1235,18 +1305,9 @@
     @apply bg-transparent px-0 text-success-fg;
   }
 
-  .landing-badge.is-merged,
   .landing-badge.is-queued,
   .landing-badge.is-auto {
     @apply bg-done;
-  }
-
-  .landing-badge.is-closed {
-    @apply bg-danger;
-  }
-
-  .landing-badge.is-draft {
-    @apply bg-muted;
   }
 
   .settings-save-banner {

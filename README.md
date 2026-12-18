@@ -153,6 +153,11 @@ It assumes the default port, 5173; edit the URL if you run Hunker elsewhere.
 - Merge, squash, or rebase a PR, add it to the merge queue, or turn on
   auto-merge, as `gh pr merge` does. Every merge is pinned to the head you
   reviewed, so GitHub refuses it if the branch moved.
+- The PR header shows its state (open, draft, merged, closed), each reviewer's
+  latest stance or pending request, and what still blocks the merge: missing
+  reviews, requested changes, failing or running checks, or a branch rule.
+  **Approve** is disabled with a reason when approving can't change anything:
+  the PR is merged, closed, queued, yours, or you already approved its head.
 - Stacked PRs: a PR whose base is another open PR's branch shows the whole
   stack, down to the branch it lands on, with links to switch between them
 - Local clones: reviews read diffs from your checkout when one exists and fall
