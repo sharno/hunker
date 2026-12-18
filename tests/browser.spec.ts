@@ -2281,7 +2281,7 @@ test("filters resolved threads and jumps to my reply from the keyboard", async (
   await select("Resolved");
   await expect(sidebar.locator(".thread-jump")).toHaveCount(2);
   await select("Mine");
-  await expect(sidebar.locator(".thread-jump")).toContainText("My answer");
+  await expect(sidebar.locator(".thread-jump")).toContainText(["My answer"]);
   await expect(sidebar.getByRole("button", { name: "Mine" })).toHaveAttribute(
     "aria-pressed",
     "true",
@@ -2298,11 +2298,13 @@ test("filters resolved threads and jumps to my reply from the keyboard", async (
   await expect(page.locator("#discussion_r92.is-linked")).toBeInViewport();
   await select("Tree");
   await select("Threads (1)");
-  await expect(sidebar.locator(".thread-jump")).toContainText("My answer");
+  await expect(sidebar.locator(".thread-jump")).toContainText(["My answer"]);
   await select("Unresolved");
   await expect(sidebar.locator(".thread-jump")).toHaveCount(0);
   await select("Mine");
-  await expect(sidebar.locator(".thread-jump")).toContainText("Open question");
+  await expect(sidebar.locator(".thread-jump")).toContainText([
+    "Open question",
+  ]);
 });
 
 test("navigates unresolved conversations, resolves once and reopens in place", async ({
