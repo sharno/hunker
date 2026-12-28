@@ -1,4 +1,4 @@
-module Hunker.Domain.Activity exposing (Activity, Check, Detail(..), Event, Resolution(..), ReviewState(..), Viewed(..), decoder, resolvedDecoder, viewedDecoder)
+module Hunker.Domain.Activity exposing (Activity, Check, Detail(..), Event, Resolution(..), ReviewEvent, ReviewState(..), Viewed(..), decoder, resolvedDecoder, viewedDecoder)
 
 import Hunker.Decode as DecodeHelp
 import Hunker.Domain.Git as Git exposing (Oid)
@@ -38,9 +38,16 @@ type ReviewState
     | Pending
 
 
+{-| `id` is GitHub's review ID, which its inline comments carry as their
+`reviewId`.
+-}
+type alias ReviewEvent =
+    { id : Maybe Int, bodyHtml : String, url : String, state : ReviewState }
+
+
 type Detail
     = Comment String String
-    | Review String String ReviewState
+    | Review ReviewEvent
     | Commit Oid String
     | Action String
 
@@ -79,7 +86,15 @@ eventDecoder =
         (DecodeHelp.tagged "_tag"
             "event"
             [ ( "Comment", Decode.map2 Comment (str "bodyHtml") (str "url") )
-            , ( "Review", Decode.map3 Review (str "bodyHtml") (str "url") (Decode.field "state" (DecodeHelp.enum "review state" [ ( "APPROVED", Approved ), ( "CHANGES_REQUESTED", ChangesRequested ), ( "COMMENTED", Commented ), ( "DISMISSED", DismissedReview ), ( "PENDING", Pending ) ])) )
+            , ( "Review"
+              , Decode.map Review
+                    (Decode.map4 ReviewEvent
+                        (Decode.field "id" (Decode.nullable Decode.int))
+                        (str "bodyHtml")
+                        (str "url")
+                        (Decode.field "state" (DecodeHelp.enum "review state" [ ( "APPROVED", Approved ), ( "CHANGES_REQUESTED", ChangesRequested ), ( "COMMENTED", Commented ), ( "DISMISSED", DismissedReview ), ( "PENDING", Pending ) ]))
+                    )
+              )
             , ( "Commit", Decode.map2 Commit (Decode.field "oid" Git.oidDecoder) (str "title") )
             , ( "Action", Decode.map Action (str "label") )
             ]

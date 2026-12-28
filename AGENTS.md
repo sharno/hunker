@@ -182,6 +182,10 @@
   `/assets/mermaid.js` on first use and render as `<img>` SVG data URLs.
 - The app-bar GitHub link opens the current screen's tab only, never the
   selected file, line range or comment.
+- The Conversation tab shows each review's inline threads under the review
+  that opened them (matched by `reviewId`, through
+  `Collaboration.reviewThreads`), with the same reply and resolve controls as
+  the diff. A review that only replied to threads opened elsewhere is hidden.
 - Cross-file move annotations use one stable identity with distinct source and
   destination anchors; color and navigation derive from that identity.
 - Tailwind v4 is CSS-first in `elm/styles.css`. Keep semantic class names for

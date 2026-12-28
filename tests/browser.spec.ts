@@ -1518,7 +1518,9 @@ function reviewComment(id: number, body: string) {
   return {
     id,
     rootId: id,
+    reviewId: null,
     path: "src/long.ts",
+    diffHunk: null,
     bodyText: body,
     bodyHtml: body,
     author: "reviewer",

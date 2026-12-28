@@ -2384,7 +2384,15 @@ readyView settings reviewLocation ready =
                     [ Description.view ready.document.author ready.document.descriptionHtml
                     , case ready.kind of
                         PullReview collaboration ->
-                            Conversation.view (\oid -> ReadyMsg (SelectedPullView (PullCommitFiles (Git.oidToString oid) (Route.DiffFiles Nothing)))) anchor (Collaboration.activity collaboration)
+                            Conversation.view
+                                { openCommit = \oid -> ReadyMsg (SelectedPullView (PullCommitFiles (Git.oidToString oid) (Route.DiffFiles Nothing)))
+                                , reviewThreads = \id -> Collaboration.reviewThreads id collaboration
+                                , thread =
+                                    \path thread ->
+                                        Html.map ReadyMsg (CollaborationView.conversationThread collaborationActions SelectedThread (Collaboration.fileState path collaboration) path thread)
+                                }
+                                anchor
+                                (Collaboration.activity collaboration)
 
                         ChangeReview ->
                             text ""

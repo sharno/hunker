@@ -1833,6 +1833,30 @@
   .timeline {
     @apply ml-2 border-l-2 border-line-muted pl-4;
   }
+  .conversation-thread {
+    @apply mx-3 mb-3 overflow-hidden rounded-md border border-line;
+  }
+  .conversation-thread-file {
+    @apply border-b border-line bg-subtle px-3 py-2;
+  }
+  .conversation-thread-file button {
+    @apply cursor-pointer font-mono text-xs wrap-anywhere text-accent hover:underline;
+  }
+  .conversation-hunk {
+    @apply block border-b border-line font-mono text-xs leading-5;
+  }
+  .conversation-hunk > div {
+    @apply px-3 wrap-anywhere whitespace-pre-wrap;
+  }
+  .conversation-hunk > .is-addition {
+    @apply bg-add;
+  }
+  .conversation-hunk > .is-deletion {
+    @apply bg-remove;
+  }
+  .conversation-thread .github-review-thread {
+    @apply m-0 rounded-none border-0;
+  }
   .timeline-entry,
   .pr-check {
     @apply block w-full border-t border-line-muted px-3 py-3 text-left text-muted wrap-anywhere;

@@ -229,7 +229,9 @@ type alias FullFile =
 type alias ReviewComment =
     { id : Int
     , rootId : Int
+    , reviewId : Maybe Int
     , path : String
+    , diffHunk : Maybe String
     , bodyText : String
     , bodyHtml : String
     , author : String
@@ -591,7 +593,9 @@ commentDecoder =
     Decode.succeed ReviewComment
         |> andMap (Decode.field "id" Decode.int)
         |> andMap (Decode.field "rootId" Decode.int)
+        |> andMap (Decode.field "reviewId" (Decode.nullable Decode.int))
         |> andMap (Decode.field "path" Decode.string)
+        |> andMap (Decode.field "diffHunk" (Decode.nullable Decode.string))
         |> andMap (Decode.field "bodyText" Decode.string)
         |> andMap (Decode.field "bodyHtml" Decode.string)
         |> andMap (Decode.field "author" Decode.string)

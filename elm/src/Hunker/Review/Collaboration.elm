@@ -15,6 +15,7 @@ module Hunker.Review.Collaboration exposing
     , ReviewOutcome(..)
     , ReviewRequest
     , ReviewSubmission
+    , ReviewThreads(..)
     , Thread
     , ThreadFilter
     , ThreadMatch
@@ -69,6 +70,7 @@ module Hunker.Review.Collaboration exposing
     , reviewFailed
     , reviewLoaded
     , reviewRequestAction
+    , reviewThreads
     , reviewerRequests
     , revision
     , revisionFailed
@@ -774,6 +776,38 @@ threadsAt side line (FileState file) =
 detachedThreads : FileState -> List Thread
 detachedThreads (FileState file) =
     file.threads.detached
+
+
+{-| What a submitted review posted inline. GitHub lists the threads a review
+opened under it in the conversation, and a review that only replied to
+threads opened elsewhere has nothing of its own to show there.
+-}
+type ReviewThreads
+    = Opened (List ( String, Thread ))
+    | RepliesOnly
+    | NoThreads
+
+
+reviewThreads : Int -> Model -> ReviewThreads
+reviewThreads reviewId (Model details) =
+    let
+        posted comment =
+            comment.reviewId == Just reviewId
+
+        threads =
+            Dict.toList details.files
+                |> List.concatMap (\( path, FileState file ) -> List.map (Tuple.pair path) (allThreads file.threads))
+    in
+    case threads |> List.filter (Tuple.second >> .root >> posted) |> List.sortBy (Tuple.second >> .root >> .id) of
+        [] ->
+            if List.any (Tuple.second >> .replies >> List.any posted) threads then
+                RepliesOnly
+
+            else
+                NoThreads
+
+        opened ->
+            Opened opened
 
 
 {-| Replies inherit the root's placement, even if the original line is outdated.

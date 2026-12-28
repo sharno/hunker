@@ -431,6 +431,21 @@ suite =
                     |> ProgramTest.simulateHttpOk "GET" reviewRequest reviewJson
                     |> ProgramTest.simulateHttpOk "GET" "/api/reviews?url=https%3A%2F%2Fgithub.com%2Fexample%2Fhunker%2Fpull%2F42" resolvedCommentsJson
                     |> ProgramTest.expectViewHas [ text "Resolved", text "reviewer" ]
+        , test "shows a review's inline threads under it in the conversation and replies there" <|
+            \() ->
+                startedAt "/example/hunker/pull/42/conversation#pullrequestreview-7"
+                    |> ProgramTest.simulateHttpOk "GET" "/api/settings" settingsJson
+                    |> ProgramTest.simulateHttpOk "GET" reviewRequest reviewJson
+                    |> ProgramTest.simulateHttpOk "GET" "/api/reviews?url=https%3A%2F%2Fgithub.com%2Fexample%2Fhunker%2Fpull%2F42" ContractFixtures.reviewComments
+                    |> ProgramTest.simulateHttpOk "GET" ("/api/activity?url=https%3A%2F%2Fgithub.com%2Fexample%2Fhunker%2Fpull%2F42&headOid=" ++ headOid) ContractFixtures.activity
+                    |> ProgramTest.ensureView (Query.find [ attribute (Html.Attributes.id "pullrequestreview-7") ] >> Query.findAll [ class "conversation-thread" ] >> Query.count (Expect.equal 5))
+                    |> ProgramTest.ensureViewHas [ class "conversation-hunk", containing [ text "+    new(value);" ] ]
+                    |> ProgramTest.within (Query.find [ attribute (Html.Attributes.id "discussion_r8") ])
+                        (ProgramTest.fillInTextarea "Thanks, typed now."
+                            >> ProgramTest.clickButton "Reply"
+                        )
+                    |> ProgramTest.ensureViewHas [ tag "button", containing [ text "Replying…" ], disabled True ]
+                    |> ProgramTest.expectHttpRequestWasMade "POST" "/api/reviews/reply"
         , test "disables full-file expansion while its request is active" <|
             \() ->
                 startedAt "/example/hunker/pull/42/files/src/greet.ts"
@@ -1461,4 +1476,4 @@ analysisJson =
 
 resolvedCommentsJson : String
 resolvedCommentsJson =
-    """{"comments":[{"id":7,"rootId":7,"path":"src/greet.ts","bodyText":"This thread is resolved.","bodyHtml":"<p>This <strong>thread</strong> is resolved.</p>","author":"reviewer","avatarUrl":null,"htmlUrl":"https://github.com/example/hunker/pull/42#discussion_r7","createdAt":1786104000000,"anchor":{"_tag":"Current","line":1,"side":"RIGHT"},"resolved":true,"viewerDidAuthor":true}]}"""
+    """{"comments":[{"id":7,"rootId":7,"reviewId":null,"path":"src/greet.ts","diffHunk":null,"bodyText":"This thread is resolved.","bodyHtml":"<p>This <strong>thread</strong> is resolved.</p>","author":"reviewer","avatarUrl":null,"htmlUrl":"https://github.com/example/hunker/pull/42#discussion_r7","createdAt":1786104000000,"anchor":{"_tag":"Current","line":1,"side":"RIGHT"},"resolved":true,"viewerDidAuthor":true}]}"""

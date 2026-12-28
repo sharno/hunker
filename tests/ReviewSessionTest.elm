@@ -67,6 +67,32 @@ suite =
                                                     , \_ -> Expect.equal Nothing (Highlights.begin first Qwen2B (Failure request error))
                                                     ]
                                                     ()
+        , test "a review owns the threads it opened, and one that only replied owns none" <|
+            \() ->
+                withSessions <|
+                    \first _ ->
+                        let
+                            inReview id posted =
+                                { posted | reviewId = Just id }
+
+                            later =
+                                inReview 5 (comment 11 "src/b.elm")
+
+                            earlier =
+                                inReview 5 (comment 3 "src/a.elm")
+
+                            answer =
+                                inReview 6 (reply 12 11 "src/b.elm")
+
+                            model =
+                                loadedCollaboration first [ later, earlier, answer ]
+                        in
+                        Expect.all
+                            [ \_ -> Expect.equal (Collaboration.Opened [ ( "src/a.elm", { root = earlier, replies = [] } ), ( "src/b.elm", { root = later, replies = [ answer ] } ) ]) (Collaboration.reviewThreads 5 model)
+                            , \_ -> Expect.equal Collaboration.RepliesOnly (Collaboration.reviewThreads 6 model)
+                            , \_ -> Expect.equal Collaboration.NoThreads (Collaboration.reviewThreads 7 model)
+                            ]
+                            ()
         , test "outline shares a file, discards stale results and keeps a closed body closed when the response arrives" <|
             \() ->
                 withSessions <|
@@ -695,7 +721,9 @@ reply : Int -> Int -> String -> ReviewComment
 reply id rootId path =
     { id = id
     , rootId = rootId
+    , reviewId = Nothing
     , path = path
+    , diffHunk = Nothing
     , bodyText = "comment"
     , bodyHtml = "<p>comment</p>"
     , author = "reviewer"

@@ -22,7 +22,7 @@ use crate::{
         ReviewerName, ReviewerState, Stack, StackEntry, TeamSlug,
         activity::{Activity, Check, Detail, Event, ViewResult, ViewState, ViewedFile},
         review_requests::{Account, Ci, Repository, RequestedPull, Reviewer, Round, Summary},
-        reviews::ThreadStatus,
+        reviews::{ReviewId, ThreadStatus},
     },
     hunks::{FunctionTarget, HunkKind, HunkNote},
     local::{
@@ -273,6 +273,7 @@ const FIXTURES: &[Fixture] = &[
                     oid: oid('1'),
                 }),
                 event(Detail::Review {
+                    id: ReviewId::parse("7"),
                     body_html: "<p>Looks good</p>".into(),
                     url: "https://github.com/acme/demo/pull/42#pullrequestreview-7".into(),
                     state: "APPROVED".into(),
@@ -492,10 +493,16 @@ fn source_control(remote: RemoteState) -> SourceControlResponse {
 }
 
 fn review_comments() -> CommentsResponse {
-    let comment = |id: &str, anchor: CommentAnchor, resolved: bool| ReviewComment {
+    let comment = |id: &str, anchor: CommentAnchor, resolved: bool| {
+        ReviewComment {
         id: serde_json::from_str(id).expect("fixture comment ID is valid"),
         root_id: serde_json::from_str(id).expect("fixture comment ID is valid"),
+        review_id: ReviewId::parse("7"),
         path: "src/main.rs".to_owned(),
+        diff_hunk: match anchor {
+            CommentAnchor::File => None,
+            _ => Some("@@ -10,3 +10,3 @@ fn main() {\n     let value = 1;\n-    old(value);\n+    new(value);".to_owned()),
+        },
         body_text: "Please keep this typed.".to_owned(),
         body_html: "<p>Please keep this typed.</p>".to_owned(),
         author: "reviewer".to_owned(),
@@ -505,6 +512,7 @@ fn review_comments() -> CommentsResponse {
         anchor,
         resolved,
         viewer_did_author: false,
+    }
     };
     CommentsResponse {
         comments: vec![

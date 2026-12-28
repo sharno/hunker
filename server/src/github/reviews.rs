@@ -243,6 +243,19 @@ impl GitHub {
 #[serde(transparent)]
 pub struct CommentId(u64);
 
+/// A submitted (or pending) review, which groups the inline comments it posted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ReviewId(u64);
+
+impl ReviewId {
+    /// GraphQL sends a review's `fullDatabaseId` as a `BigInt` string; review
+    /// IDs already exceed GraphQL's 32-bit `databaseId`.
+    pub fn parse(value: &str) -> Option<Self> {
+        value.parse().ok().map(Self)
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 pub struct ThreadStatus {
     pub resolved: bool,
@@ -345,6 +358,8 @@ struct ReviewCommentResponse {
     html_url: String,
     created_at: Timestamp,
     in_reply_to_id: Option<CommentId>,
+    pull_request_review_id: Option<ReviewId>,
+    diff_hunk: Option<String>,
     line: Option<usize>,
     original_line: Option<usize>,
     side: Option<CommentSide>,
@@ -365,7 +380,11 @@ struct CommentUser {
 pub struct ReviewComment {
     pub id: CommentId,
     pub root_id: CommentId,
+    /// The review that posted this comment; replies usually get their own.
+    pub review_id: Option<ReviewId>,
     pub path: String,
+    /// The patch lines GitHub shows above the comment, ending at its line.
+    pub diff_hunk: Option<String>,
     pub body_text: String,
     pub body_html: String,
     pub author: String,
@@ -476,7 +495,9 @@ impl ReviewComment {
         Self {
             id: value.id,
             root_id,
+            review_id: value.pull_request_review_id,
             path: value.path,
+            diff_hunk: value.diff_hunk.filter(|hunk| !hunk.trim().is_empty()),
             body_text: value.body_text,
             body_html: value.body_html,
             author,

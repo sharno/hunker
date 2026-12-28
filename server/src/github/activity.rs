@@ -1,5 +1,5 @@
 //! Viewer-specific state must never enter an immutable diff cache.
-use super::{GitHub, PullTarget};
+use super::{GitHub, PullTarget, reviews::ReviewId};
 use crate::{
     error::{AppError, AppResult},
     types::{Oid, RelativePath, Timestamp},
@@ -19,7 +19,7 @@ query ReviewActivity($owner:String!, $repo:String!, $number:Int!, $events:String
       nodes {
         __typename
         ... on IssueComment { author { login } createdAt bodyHtml: bodyHTML url }
-        ... on PullRequestReview { author { login } submittedAt bodyHtml: bodyHTML url state viewerDidAuthor commit { oid } }
+        ... on PullRequestReview { fullDatabaseId author { login } submittedAt bodyHtml: bodyHTML url state viewerDidAuthor commit { oid } }
         ... on PullRequestCommit { commit { oid committedDate messageHeadline author { name } } }
         ... on MergedEvent { actor { login } createdAt }
         ... on ClosedEvent { actor { login } createdAt }
@@ -155,6 +155,7 @@ enum Item {
         url: String,
     },
     PullRequestReview {
+        full_database_id: Option<String>,
         author: Option<Actor>,
         submitted_at: Option<Timestamp>,
         body_html: String,
@@ -207,6 +208,7 @@ pub enum Detail {
         url: String,
     },
     Review {
+        id: Option<ReviewId>,
         body_html: String,
         state: String,
         url: String,
@@ -239,6 +241,7 @@ impl Item {
                 detail: Detail::Comment { body_html, url },
             },
             Self::PullRequestReview {
+                full_database_id,
                 author: actor,
                 submitted_at,
                 body_html,
@@ -249,6 +252,7 @@ impl Item {
                 author: author(actor),
                 at: submitted_at?,
                 detail: Detail::Review {
+                    id: full_database_id.as_deref().and_then(ReviewId::parse),
                     body_html,
                     url,
                     state,

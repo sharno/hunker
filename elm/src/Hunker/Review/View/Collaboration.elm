@@ -1,5 +1,6 @@
 module Hunker.Review.View.Collaboration exposing
     ( Actions
+    , conversationThread
     , detachedThreads
     , inlineComposer
     , lineThreads
@@ -362,6 +363,45 @@ threadView selection actions collaboration path thread =
                     ++ [ replyComposer actions collaboration path root.id ]
                 )
         ]
+
+
+{-| A thread as GitHub's conversation shows it under the review that opened
+it: the file, the patch lines above the comment, then the thread itself.
+-}
+conversationThread : Actions msg -> (ReviewComment -> msg) -> Collaboration.FileState -> String -> Thread -> Html msg
+conversationThread actions open collaboration path thread =
+    div [ class "conversation-thread" ]
+        [ header [ class "conversation-thread-file" ]
+            [ button [ type_ "button", onClick (open thread.root), title "Show in Files changed" ] [ text path ] ]
+        , case thread.root.diffHunk of
+            Just hunk ->
+                hunkContext hunk
+
+            Nothing ->
+                text ""
+        , threadView Nothing actions collaboration path thread
+        ]
+
+
+{-| GitHub's hunk ends at the commented line; like GitHub, show its last
+four lines.
+-}
+hunkContext : String -> Html msg
+hunkContext hunk =
+    let
+        lines =
+            String.lines hunk |> List.filter (String.startsWith "@@" >> not)
+
+        line source =
+            div
+                [ classList
+                    [ ( "is-addition", String.startsWith "+" source )
+                    , ( "is-deletion", String.startsWith "-" source )
+                    ]
+                ]
+                [ text source ]
+    in
+    Html.code [ class "conversation-hunk" ] (List.map line (List.drop (List.length lines - 4) lines))
 
 
 commentMeta : ReviewComment -> Html msg
