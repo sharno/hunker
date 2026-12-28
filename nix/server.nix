@@ -86,6 +86,7 @@ craneLib.buildPackage (
       mkdir -p node_modules/@highlightjs
       ln -s ${assets}/highlight node_modules/@highlightjs/cdn-assets
       ln -s ${assets}/dompurify node_modules/dompurify
+      ln -s ${assets}/mermaid node_modules/mermaid
     '';
     passthru = { inherit core deps; };
   }

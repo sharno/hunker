@@ -49,10 +49,14 @@ let
     url = "https://registry.npmjs.org/dompurify/-/dompurify-${package.devDependencies.dompurify}.tgz";
     hash = "sha512-9fRTM0QJhaSDzR2y4Ym59AW3J3wvNIsQrFQmDilCsExEA/Daks2t5UXh75tE38PB7v8S2/3+JP1UT89Zo9YvEg==";
   };
+  mermaid = pkgs.fetchurl {
+    url = "https://registry.npmjs.org/mermaid/-/mermaid-${package.devDependencies.mermaid}.tgz";
+    hash = "sha512-8uCLCSeow+N6CrNzAB54lbNFipC1DOPXZeOTeSlfvJaNUohg0A9eebmJNxs4Ik/OyEDqmF2thvyCzkwkmNnTtg==";
+  };
 in
 {
   assets = pkgs.runCommand "hunker-assets" { } ''
-    mkdir -p $out/highlight $out/dompurify
+    mkdir -p $out/highlight $out/dompurify $out/mermaid
     cp ${../elm/markdown.js} $out/markdown.js
     tar -xzf ${dompurify} --strip-components=1 -C $out/dompurify package/LICENSE package/dist/purify.min.js
     # Keep both outputs reachable when CI collects the rest of the store.
@@ -61,6 +65,7 @@ in
     cp ${../elm/viewport.js} $out/viewport.js
     cp ${../elm/time.js} $out/time.js
     tar -xzf ${highlight} --strip-components=1 -C $out/highlight package/LICENSE package/highlight.min.js
+    tar -xzf ${mermaid} --strip-components=1 -C $out/mermaid package/LICENSE package/dist/mermaid.min.js
   '';
 
   extension = pkgs.runCommand "hunker-extension" { nativeBuildInputs = [ pkgs.bun ]; } ''

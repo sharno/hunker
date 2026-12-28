@@ -286,7 +286,9 @@
   rendering.
 - `server/build.rs` compiles optimized Elm and Tailwind into `OUT_DIR`;
   `server/src/frontend.rs` embeds them. `bun install` is a prerequisite for a
-  Cargo build.
+  Cargo build. The Nix release build has no `node_modules`: every npm file
+  `frontend.rs` embeds must also be fetched in `nix/frontend.nix` and linked in
+  `nix/server.nix`. Run `nix build .#default` before tagging.
 - Read Git diffs, commits, and files from immutable OIDs. Worktree branch
   mutations are explicit repository actions; never switch a checkout merely to
   render a review.
