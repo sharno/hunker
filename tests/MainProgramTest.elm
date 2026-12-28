@@ -431,7 +431,7 @@ suite =
                     |> ProgramTest.simulateHttpOk "GET" reviewRequest reviewJson
                     |> ProgramTest.simulateHttpOk "GET" "/api/reviews?url=https%3A%2F%2Fgithub.com%2Fexample%2Fhunker%2Fpull%2F42" resolvedCommentsJson
                     |> ProgramTest.expectViewHas [ text "Resolved", text "reviewer" ]
-        , test "shows a review's inline threads under it in the conversation and replies there" <|
+        , test "lists the conversation newest first with each review's inline threads, and replies there" <|
             \() ->
                 startedAt "/example/hunker/pull/42/conversation#pullrequestreview-7"
                     |> ProgramTest.simulateHttpOk "GET" "/api/settings" settingsJson
@@ -440,6 +440,7 @@ suite =
                     |> ProgramTest.simulateHttpOk "GET" ("/api/activity?url=https%3A%2F%2Fgithub.com%2Fexample%2Fhunker%2Fpull%2F42&headOid=" ++ headOid) ContractFixtures.activity
                     |> ProgramTest.ensureView (Query.find [ attribute (Html.Attributes.id "pullrequestreview-7") ] >> Query.findAll [ class "conversation-thread" ] >> Query.count (Expect.equal 5))
                     |> ProgramTest.ensureViewHas [ class "conversation-hunk", containing [ text "+    new(value);" ] ]
+                    |> ProgramTest.ensureView (Query.find [ class "timeline" ] >> Query.children [] >> Query.first >> Query.has [ attribute (Html.Attributes.id "pullrequestreview-7") ])
                     |> ProgramTest.within (Query.find [ attribute (Html.Attributes.id "discussion_r8") ])
                         (ProgramTest.fillInTextarea "Thanks, typed now."
                             >> ProgramTest.clickButton "Reply"

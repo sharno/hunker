@@ -30,7 +30,10 @@ view config selected activity =
             Success _ data ->
                 [ Html.details [ class "pr-description" ]
                     (Html.summary [] [ text ("Checks (" ++ String.fromInt (List.length data.checks) ++ ")") ] :: List.map check data.checks)
-                , div [ class "timeline" ] (List.filterMap (event config selected) data.events)
+                , -- Newest first. GitHub sends its timeline order, which reversing
+                  -- keeps; sorting by time would misplace commits, whose dates
+                  -- are authoring dates.
+                  div [ class "timeline" ] (List.filterMap (event config selected) (List.reverse data.events))
                 ]
 
             Failure _ error ->
