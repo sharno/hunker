@@ -82,7 +82,7 @@ suite =
                             ]
                     in
                     Expect.equal (List.map (Tuple.second >> (++) "/acme/demo/" >> Ok) cases) (List.map (Tuple.first >> canonical) cases)
-            , test "outbound GitHub links preserve the view and omit local-only state" <|
+            , test "outbound GitHub links open the view without a file, line or comment" <|
                 \() ->
                     let
                         anchor =
@@ -90,12 +90,13 @@ suite =
 
                         cases =
                             [ ( "/pull/7/description", "/pull/7" )
-                            , ( "/pull/7/conversation#issuecomment-42", "/pull/7#issuecomment-42" )
+                            , ( "/pull/7/conversation#issuecomment-42", "/pull/7" )
                             , ( "/pull/7/commits", "/pull/7/commits" )
-                            , ( "/pull/7/commits/abc?file=a" ++ anchor, "/pull/7/commits/abc" ++ anchor )
-                            , ( "/pull/7/files/a#discussion_r27", "/pull/7/changes#discussion_r27" )
-                            , ( "/commit/abc?file=a" ++ anchor, "/commit/abc" ++ anchor )
-                            , ( "/compare/main...dev?file=a" ++ anchor, "/compare/main...dev" ++ anchor )
+                            , ( "/pull/7/commits/abc?file=a" ++ anchor, "/pull/7/commits/abc" )
+                            , ( "/pull/7/files/a#discussion_r27", "/pull/7/changes" )
+                            , ( "/pull/7/files/a" ++ anchor, "/pull/7/changes" )
+                            , ( "/commit/abc?file=a" ++ anchor, "/commit/abc" )
+                            , ( "/compare/main...dev?file=a" ++ anchor, "/compare/main...dev" )
                             , ( "/blob/main/a%20b.rs?q=x#L1-L3", "/blob/main/a%20b.rs#L1-L3" )
                             , ( "/pulls?state=closed", "/pulls?q=is%3Apr%20is%3Aclosed" )
                             ]

@@ -452,6 +452,45 @@ test("renders sanitized PR Markdown and keeps the diff reachable on mobile", asy
   await expectNoHorizontalOverflow(page);
 });
 
+// GitHub sends diagrams as source for its own viewer to draw.
+const mermaidSection = (source: string) =>
+  '<section class="js-render-needs-enrichment" data-type="mermaid"><div class="js-render-enrichment-target"><div class="render-plaintext-hidden"><pre lang="mermaid" aria-label="Raw mermaid code">' +
+  source +
+  "</pre></div></div></section>";
+
+test("draws Mermaid diagrams from PR Markdown and keeps broken ones as source", async ({
+  page,
+}) => {
+  const descriptionHtml = [
+    mermaidSection("flowchart TD\n  A[Upload] --&gt; B{Clean?}"),
+    mermaidSection("not a diagram"),
+  ].join("\n");
+  await page.route("**/api/diff?**", (route) =>
+    fulfillJson(route, { ...reviewResponse, descriptionHtml }),
+  );
+  await mockReviewAnalysis(page);
+  await page.setViewportSize({ width: 360, height: 740 });
+  await page.goto("/example/hunker/pull/42/conversation");
+  const diagrams = page
+    .getByRole("article", { name: "Pull request description" })
+    .locator(".markdown-mermaid");
+  await expect(diagrams).toHaveCount(2);
+  const image = diagrams.first().locator("img");
+  await expect(image).toHaveAttribute("src", /^data:image\/svg\+xml/);
+  await expect(image).toHaveJSProperty("complete", true);
+  const [natural, shown] = await image.evaluate((el: HTMLImageElement) => [
+    el.naturalWidth,
+    el.clientWidth,
+  ]);
+  expect(natural).toBeGreaterThan(0);
+  expect(shown).toBeGreaterThan(0);
+  await expect(diagrams.last().locator("pre")).toHaveText("not a diagram");
+  await expect(diagrams.last().locator("figcaption")).toContainText(
+    "Unable to render the diagram",
+  );
+  await expectNoHorizontalOverflow(page);
+});
+
 test("Back restores a cached review while its replacement is in flight", async ({
   page,
 }) => {
@@ -1791,8 +1830,8 @@ test("Shift-click selects a range and posts one pinned comment below its last li
 }) => {
   await commentRangeFixture(page, "split");
   const github = page.getByRole("link", { name: "Open in GitHub" });
-  const githubFile = reviewUrl + "/changes#" + diffAnchor(rangeFile);
-  await expect(github).toHaveAttribute("href", githubFile);
+  const githubChanges = reviewUrl + "/changes";
+  await expect(github).toHaveAttribute("href", githubChanges);
   const gutter = (number: number) =>
     page.locator('[data-review-line="R' + number + '"]');
   await gutter(2).locator("a").click();
@@ -1804,7 +1843,7 @@ test("Shift-click selects a range and posts one pinned comment below its last li
   await expect(page).toHaveURL(
     rangeUrl + "#" + diffAnchor(rangeFile) + "R2-R4",
   );
-  await expect(github).toHaveAttribute("href", githubFile + "R2-R4");
+  await expect(github).toHaveAttribute("href", githubChanges);
   await expect(page.locator(".right.is-target")).toHaveCount(3);
   const composer = page
     .locator(".split-cell.right")

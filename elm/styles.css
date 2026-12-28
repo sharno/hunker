@@ -2456,6 +2456,18 @@
     @apply overflow-x-auto rounded-md bg-subtle p-4 text-[85%] leading-[1.45] whitespace-pre;
   }
 
+  .github-markdown .markdown-mermaid {
+    @apply mb-4;
+  }
+
+  .github-markdown .markdown-mermaid img {
+    @apply mx-auto block h-auto max-w-full;
+  }
+
+  .github-markdown .markdown-mermaid figcaption {
+    @apply text-xs text-muted;
+  }
+
   .pr-description {
     @apply mx-auto my-6 w-[calc(100%-2rem)] max-w-3xl overflow-hidden rounded-md border border-line;
   }

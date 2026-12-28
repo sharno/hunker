@@ -178,7 +178,10 @@
   Requests take users and `org/team` slugs only; app reviewers are listed
   without actions.
 - Render GitHub Markdown with sanitization enabled. Resolved threads are tagged
-  and collapsed by default.
+  and collapsed by default. Mermaid diagrams (`pre lang="mermaid"`) load
+  `/assets/mermaid.js` on first use and render as `<img>` SVG data URLs.
+- The app-bar GitHub link opens the current screen's tab only, never the
+  selected file, line range or comment.
 - Cross-file move annotations use one stable identity with distinct source and
   destination anchors; color and navigation derive from that identity.
 - Tailwind v4 is CSS-first in `elm/styles.css`. Keep semantic class names for
@@ -371,9 +374,9 @@
   type problems.
 - Hunker ships as one `hunker` binary with every asset embedded. Runtime
   dependencies stay limited to `git` (and optionally `gh`).
-- Cut a release whenever a substantial user-facing change or batch of features
-  lands on main. Check the changes since the latest release and include a short
-  summary for users in the release notes.
+- Finish every change by committing it to main, cutting a release, and running
+  `bun run install:local`. Check the changes since the latest release and
+  include a short summary for users in the release notes.
 - Bump the version in `server/Cargo.toml`, `extension/manifest.json`, and
   `package.json`, update Hunker's entry in `Cargo.lock`, run the checks below,
   and push the release commit and matching `vX.Y.Z` tag. Verify that the GitHub

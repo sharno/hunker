@@ -61,6 +61,7 @@ pub struct Assets {
     pub index: &'static str,
     pub javascript: &'static str,
     pub markdown: &'static str,
+    pub mermaid: &'static str,
     pub viewport: &'static str,
     pub time: &'static str,
     pub stylesheet: &'static str,
@@ -221,6 +222,7 @@ fn router(assets: Assets, version: &'static str) -> Router<Arc<AppState>> {
         )
         .route("/assets/app.js", script(assets.javascript))
         .route("/assets/markdown.js", script(assets.markdown))
+        .route("/assets/mermaid.js", script(assets.mermaid))
         .route(
             "/assets/app.css",
             asset("text/css; charset=utf-8", assets.stylesheet),
@@ -284,6 +286,7 @@ mod tests {
                 index: "",
                 javascript: "",
                 markdown: "",
+                mermaid: "",
                 stylesheet: "",
                 viewport: "",
                 time: "",

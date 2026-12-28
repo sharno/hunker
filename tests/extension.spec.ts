@@ -162,7 +162,7 @@ test("opens the current Hunker view and repository destinations in GitHub tabs",
   const page = await visit(context, local);
   await page.setViewportSize({ width: 375, height: 780 });
   const current = page.getByRole("link", { name: "Open in GitHub" });
-  const destination = "/pull/7/changes#discussion_r27";
+  const destination = "/pull/7/changes";
   await expect(current).toHaveAttribute(
     "href",
     `${github}/demo/widgets${destination}`,

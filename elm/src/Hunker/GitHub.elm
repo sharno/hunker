@@ -7,7 +7,6 @@ import Hunker.Domain.Repository exposing (PullRequestState(..))
 import Hunker.Domain.ReviewRequests as Requests
 import Hunker.Keyboard as Keyboard
 import Hunker.Route as Route exposing (PullView(..), RepositoryView(..), ReviewSubject(..), Route(..))
-import Hunker.Target as Target
 import Hunker.View.Icon as Icon
 import Url
 import Url.Builder as Builder
@@ -79,15 +78,12 @@ query filter =
     Builder.toQuery [ Builder.string "q" filter ]
 
 
-{-| The API's diff URL identifies the source, while GitHub's web UI uses
-separate tabs and file fragments, never Hunker's selected path or ?file=.
+{-| The GitHub screen showing the same review: its tab, never Hunker's
+selected file, line range or comment. Those live in Hunker's own URL, and
+GitHub's equivalents would land the reader mid-page instead of on the PR.
 -}
 reviewUrl : Route.ReviewLocation -> String
 reviewUrl location =
-    let
-        fragment =
-            location.target |> Maybe.map (Target.fragment >> (++) "#") |> Maybe.withDefault ""
-    in
     case location.subject of
         PullRequest number view ->
             let
@@ -95,26 +91,26 @@ reviewUrl location =
                     Route.pullRequestUrl { repository = location.repository, number = number }
             in
             case view of
-                PullConversation anchor ->
-                    pull ++ (anchor |> Maybe.map ((++) "#") |> Maybe.withDefault "")
+                PullConversation _ ->
+                    pull
 
                 PullCommits ->
                     pull ++ "/commits"
 
                 PullFiles _ ->
-                    pull ++ "/changes" ++ fragment
+                    pull ++ "/changes"
 
                 PullCommitFiles sha _ ->
-                    pull ++ "/commits/" ++ Url.percentEncode sha ++ fragment
+                    pull ++ "/commits/" ++ Url.percentEncode sha
 
                 PullSince _ _ _ ->
-                    Route.diffUrl location ++ fragment
+                    Route.diffUrl location
 
         Commit _ _ ->
-            Route.diffUrl location ++ fragment
+            Route.diffUrl location
 
         Compare _ _ ->
-            Route.diffUrl location ++ fragment
+            Route.diffUrl location
 
 
 navigation : Maybe RepositoryId -> String -> Html msg

@@ -3,7 +3,6 @@ module Hunker.Page.Review exposing
     , Msg(..)
     , ReadyMsg(..)
     , Snapshot
-    , githubLocation
     , init
     , location
     , navigate
@@ -309,27 +308,6 @@ nextLoad model =
 location : Model -> ReviewLocation
 location model =
     model.location
-
-
-{-| A file selected from the tree only has a path in the local URL.
-GitHub needs the diff anchor we received with the file.
--}
-githubLocation : Model -> ReviewLocation
-githubLocation model =
-    let
-        current =
-            model.location
-    in
-    case ( current.target, model.review, Route.selectedPath current ) of
-        ( Nothing, ReviewReady ready, Just path ) ->
-            { current
-                | target =
-                    FileIndex.get path (Analysis.files ready.analysis)
-                        |> Maybe.map (FileIndex.change >> .diffAnchor >> File)
-            }
-
-        _ ->
-            current
 
 
 {-| Moves within the same immutable diff without reloading it. A location

@@ -15,6 +15,14 @@ const MARKDOWN_JAVASCRIPT: &str = concat!(
     include_str!("../../elm/markdown.js")
 );
 
+// Loaded by markdown.js only when a comment contains a Mermaid diagram.
+const MERMAID_JAVASCRIPT: &str = concat!(
+    "/*\n",
+    include_str!("../../node_modules/mermaid/LICENSE"),
+    "*/\n",
+    include_str!("../../node_modules/mermaid/dist/mermaid.min.js"),
+);
+
 const INDEX: &str = r#"<!doctype html>
 <html lang="en">
   <head>
@@ -43,6 +51,7 @@ pub const ASSETS: hunker_core::Assets = hunker_core::Assets {
     index: INDEX,
     javascript: APPLICATION_JAVASCRIPT,
     markdown: MARKDOWN_JAVASCRIPT,
+    mermaid: MERMAID_JAVASCRIPT,
     viewport: VIEWPORT_JAVASCRIPT,
     time: TIME_JAVASCRIPT,
     stylesheet: APPLICATION_CSS,

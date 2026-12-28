@@ -1,6 +1,6 @@
 {
   "name": "hunker",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -36,6 +36,7 @@
     "elm": "0.19.2-0",
     "elm-format": "0.8.8",
     "elm-test": "0.19.2-0",
+    "mermaid": "12.4.1",
     "oxfmt": "0.61.0",
     "oxlint": "1.77.0",
     "oxlint-tsgolint": "7.0.2001",

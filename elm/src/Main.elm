@@ -641,12 +641,7 @@ toggleHelp model =
 
 githubDestination : Page -> Maybe String
 githubDestination page =
-    case page of
-        ReviewPage review ->
-            GitHub.url (Route.Review (Review.githubLocation review))
-
-        _ ->
-            GitHub.url (pageRoute page)
+    GitHub.url (pageRoute page)
 
 
 pageRepository : Page -> Maybe Git.RepositoryId
