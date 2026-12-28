@@ -178,7 +178,9 @@
   Requests take users and `org/team` slugs only; app reviewers are listed
   without actions.
 - Render GitHub Markdown with sanitization enabled. Resolved threads are tagged
-  and collapsed by default. Mermaid diagrams (`pre lang="mermaid"`) load
+  and collapsed by default. Clicking anywhere on a thread header toggles it,
+  through the one toggle button's stretched hit area; the header's links and
+  resolve button sit above it. Mermaid diagrams (`pre lang="mermaid"`) load
   `/assets/mermaid.js` on first use and render as `<img>` SVG data URLs.
 - The app-bar GitHub link opens the current screen's tab only, never the
   selected file, line range or comment.

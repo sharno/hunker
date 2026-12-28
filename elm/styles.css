@@ -2360,6 +2360,22 @@
     @apply flex w-full flex-wrap items-center gap-x-2 gap-y-1 px-3 pt-2;
   }
 
+  /* The whole header toggles the thread: the toggle button's hit area is
+     stretched over it, so it stays one real button for keyboards and screen
+     readers. The header's links and resolve button sit above that area. */
+  .review-thread-header {
+    @apply relative;
+  }
+
+  .review-thread-header button[aria-expanded]::after {
+    @apply absolute inset-0 content-[''];
+  }
+
+  .review-thread-header a,
+  .review-thread-header button:not([aria-expanded]) {
+    @apply relative z-1;
+  }
+
   .review-thread-header button {
     @apply ml-auto flex min-h-7 flex-1 cursor-pointer items-center justify-end gap-2 text-muted hover:text-accent;
   }

@@ -1790,9 +1790,32 @@ test("keeps highlighted code and the compact reply field inside a review thread"
   const toggle = thread.getByRole("button", { name: /reviewer/ });
   await toggle.click();
   await expect(field).toBeHidden();
-  await toggle.click();
+  // The toggle's hit area covers the author's name, so click where it shows.
+  const author = await thread
+    .locator(".review-comment-meta strong")
+    .boundingBox();
+  if (author === null) throw new Error("The thread author is not rendered");
+  await page.mouse.click(
+    author.x + author.width / 2,
+    author.y + author.height / 2,
+  );
   await expect(field).toHaveValue("A draft");
   await expect(reply).toBeVisible();
+  await thread.locator(".review-thread-header a").click();
+  await expect(page).toHaveURL(/#discussion_r91$/);
+  await expect(field).toBeVisible();
+  const resolve = thread.getByRole("button", { name: "Resolve conversation" });
+  expect(
+    await resolve.evaluate((button) => {
+      const box = button.getBoundingClientRect();
+      return (
+        document.elementFromPoint(
+          box.x + box.width / 2,
+          box.y + box.height / 2,
+        ) === button
+      );
+    }),
+  ).toBe(true);
 });
 
 const rangeFile = "src/long.ts";
